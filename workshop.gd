@@ -373,7 +373,7 @@ func _input(event:InputEvent)->void:
 
 func _unhandled_input(event:InputEvent)->void:
 	if not active: return
-	if assets.tabs.current_tab!=3:
+	if assets.tabs.current_tab!=5:
 		if assets.tabs.current_tab==0: assets.pointer(event)
 		if assets.tabs.current_tab==2 and event is InputEventMouseButton and event.pressed and event.button_index==1: assets.pick_face(event.position)
 		assets.handles.queue_redraw()

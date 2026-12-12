@@ -26,6 +26,7 @@ var chosen:=[]
 var corner:=OptionButton.new()
 var u:=SpinBox.new()
 var v:=SpinBox.new()
+var slots:=preload("res://slot_editor.gd").new()
 var mapper:=preload("res://sheet_mapper.gd").new()
 var mapping_view:=Control.new()
 var handles:=Control.new()
@@ -44,7 +45,6 @@ var voxel_shapes:=OptionButton.new()
 var voxel_list:=OptionButton.new()
 var voxel_id:=LineEdit.new()
 var face:=OptionButton.new()
-var tile:=SpinBox.new()
 var tile_id:=SpinBox.new()
 var picker:=ColorPickerButton.new()
 var faces:=[]
@@ -86,11 +86,11 @@ func note(text:String)->void:
 func setup(owner)->void:
 	host=owner
 	Lib.initialize()
-	for name in ["Shapes","Spritesheet","Voxels","Prefabs"]: tabs.add_tab(name)
+	for name in ["Shapes","Spritesheet","Shape UV","Materials","Voxels","Prefabs"]: tabs.add_tab(name)
 	tabs.position=Vector2(334,12)
-	tabs.size=Vector2(600,40)
+	tabs.size=Vector2(900,40)
 	host.hud.add_child(tabs)
-	for i in 3:
+	for i in 5:
 		panel=VBoxContainer.new()
 		panel.position=Vector2(14,12)
 		panel.custom_minimum_size.x=294
@@ -203,46 +203,6 @@ func setup(owner)->void:
 	host.button(r,"Undo",undo_sprite)
 	host.button(r,"Save atlas",save_sheet)
 	note("Left drag   Paint pixels\nRight click   Sample colour\nSelect a tile in the sheet above.")
-	panel=panels[2]
-	note("VOXEL    /    Catalog")
-	r=row()
-	option(r,voxel_list,Lib.voxels.keys())
-	host.button(r,"Load",func(): load_voxel(selected(voxel_list)))
-	host.button(r,"New",func():
-		voxel_id.text=""
-		change_shape())
-	panel.add_child(voxel_id)
-	voxel_id.placeholder_text="Voxel ID"
-	note("Shape")
-	option(panel,voxel_shapes,Lib.shapes.keys())
-	voxel_shapes.item_selected.connect(func(_i): change_shape())
-	note("Face and vertex")
-	option(panel,face,[])
-	face.item_selected.connect(func(_i): sync_face())
-	option(panel,corner,[])
-	corner.item_selected.connect(func(_i): sync_uv())
-	note("Tile   /   U   /   V")
-	r=row()
-	field(r,tile,0,63,1)
-	decimal(r,u)
-	decimal(r,v)
-	tile.value_changed.connect(func(_value): set_face())
-	u.value_changed.connect(func(_value): set_face())
-	v.value_changed.connect(func(_value): set_face())
-	r=row()
-	host.button(r,"Apply to all",all_faces)
-	host.button(r,"Rotate",rotate_uv)
-	host.button(r,"Flip U",flip_uv)
-	r=row()
-	host.button(r,"Copy face",func(): mapper.copied=faces[face.selected].duplicate(true))
-	host.button(r,"Paste face",paste_face)
-	host.button(r,"Reset",reset_face)
-	r=row()
-	host.button(r,"Undo",func(): mapper.restore(mapper.remembered,mapper.undone))
-	host.button(r,"Redo",func(): mapper.restore(mapper.undone,mapper.remembered))
-	host.button(panel,"Auto UV   •   project sprite on all faces",project_all)
-	host.button(panel,"Save voxel",save_voxel)
-	note("Click a face in 3D.\nPick a tile or a region on the sheet.\nEdit UV to move individual points.\n\nMiddle drag   Orbit model\nWheel   Zoom")
 	host.hud.add_child(mapper)
 	mapper.setup(self)
 	handles.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -259,11 +219,12 @@ func setup(owner)->void:
 	host.hud.add_child(status)
 	draft=Lib.atlas.duplicate()
 	sheet_view.texture=ImageTexture.create_from_image(draft)
+	slots.setup(self)
 	load_shape("")
 	load_voxel("brick")
-	tabs.current_tab=3
+	tabs.current_tab=5
 	tabs.tab_changed.connect(switch)
-	switch(3)
+	switch(5)
 
 func selected(list:OptionButton)->String:
 	return list.get_item_text(list.selected)
@@ -277,20 +238,21 @@ func select_id(list:OptionButton,id:String)->void:
 	list.select(list.item_count-1)
 
 func switch(index:int)->void:
-	for i in 3: panels[i].visible=i==index
-	host.column.visible=index==3
-	status.visible=index!=3
-	host.grid.visible=index==3
-	host.marker.visible=index==3
-	host.model.visible=index!=1
+	for i in 5: panels[i].visible=i==index
+	host.column.visible=index==5
+	status.visible=index!=5
+	host.grid.visible=index==5
+	host.marker.visible=index==5
+	host.model.visible=index not in [1,3]
 	host.ghost.visible=false
 	handles.visible=index in [0,2]
-	mapper.visible=index==2
+	mapper.visible=index==3
+	slots.local.visible=index==2
 	canvas.visible=index==1
 	canvas.position=Vector2(525,118)
 	canvas.size=Vector2.ONE*480
 	status.text=""
-	if index==3:
+	if index==5:
 		host.frame()
 		host.rebuild()
 	else:
@@ -501,19 +463,43 @@ func save_shape()->void:
 	if not Store.valid_id(id) or meshes[0].faces.is_empty() or not Poly.valid(meshes[0]) or not Poly.valid(meshes[1]):
 		status.text="Check the ID, missing faces or degenerate triangles."
 		return
-	Lib.shapes[id]={"visual":meshes[0].duplicate(true),"collision":meshes[1].duplicate(true)}
-	for spec in Lib.voxels.values():
-		if spec.shape==id and not Poly.compatible(meshes[0],spec.faces): spec.faces=Poly.mappings(meshes[0],0)
+	var previous:Dictionary=Lib.shapes.get(id,{})
+	var layout:=Lib.Slots.defaults(meshes[0])
+	if not previous.is_empty():
+		for i in mini(previous.visual.faces.size(),layout.size()):
+			if previous.visual.faces[i]==meshes[0].faces[i]:
+				layout[i]=previous.surfaces[i]
+	var definitions:=Lib.voxels.duplicate(true)
+	Lib.shapes[id]={"visual":meshes[0].duplicate(true),"collision":meshes[1].duplicate(true),"surfaces":layout}
+	if Lib.save()!=OK:
+		if previous.is_empty(): Lib.shapes.erase(id)
+		else: Lib.shapes[id]=previous
+		Lib.voxels=definitions
+		Lib.rebuild_bindings()
+		status.text="Could not write shape."
+		return
 	select_id(shape_list,id)
 	select_id(voxel_shapes,id)
+	slots.load_layout()
+	select_id(slots.shape,id)
 	voxel_id.text=id+"_voxel"
-	change_shape()
-	status.text="Saved shape "+id if Lib.save()==OK else "Could not write shape."
+	slots.bindings={}
+	slots.change_shape()
+	status.text="Saved shape "+id
 
 func refresh()->void:
 	handles.queue_redraw()
 	canvas.queue_redraw()
 	mapping_view.queue_redraw()
+	slots.local.queue_redraw()
+	if tabs.current_tab==4:
+		var geometry:Dictionary=Lib.shapes[selected(slots.shape)]
+		var resolved:=Lib.Slots.resolve(geometry.surfaces,slots.bindings,Lib.materials)
+		if resolved.is_empty(): return
+		var preview_volume:=Volume.new()
+		preview_volume.custom(geometry,resolved,Vector3.ZERO,Vector3.ONE,0,"ffffff")
+		host.model.mesh=preview_volume.surface.commit()
+		return
 	if tabs.current_tab not in [0,2]: return
 	var volume:=Volume.new()
 	var editing:=tabs.current_tab==0
@@ -524,7 +510,12 @@ func refresh()->void:
 	if not editing and not Poly.compatible(m,faces): return
 	var tint:="ffffff"
 	if editing: tint="67c5b6" if layer.selected==0 else "ffab57"
-	volume.custom({"visual":m,"collision":Poly.empty()},Poly.mappings(m,0) if editing else faces,Vector3.ZERO,Vector3.ONE,0,tint)
+	var mapping:=Poly.mappings(m,0)
+	if not editing:
+		var surfaces:=slots.surfaces()
+		var bindings:=Lib.Slots.bindings(surfaces,{},selected(slots.preview))
+		mapping=Lib.Slots.resolve(surfaces,bindings,Lib.materials)
+	volume.custom({"visual":m,"collision":Poly.empty()},mapping,Vector3.ZERO,Vector3.ONE,0,tint)
 	host.model.mesh=volume.surface.commit() if not m.faces.is_empty() else null
 	if editing:
 		status.text="%d vertices   •   %d faces"%[m.vertices.size(),m.faces.size()]
@@ -615,18 +606,11 @@ func pointer(event:InputEvent)->void:
 func load_voxel(id:String)->void:
 	voxel_id.text=id
 	select_id(voxel_list,id)
-	select_id(voxel_shapes,Lib.voxels[id].shape)
-	faces=Lib.voxels[id].faces.duplicate(true)
-	mapper.change_source(1 if faces[0][0]<0 and Lib.imported else 0)
-	update_faces()
-
-func change_shape()->void:
-	faces=Poly.mappings(Lib.shapes[selected(voxel_shapes)].visual,int(tile.value))
-	update_faces()
+	select_id(slots.shape,Lib.voxels[id].shape)
+	slots.bindings=Lib.voxels[id].slots.duplicate()
+	slots.change_shape()
 
 func update_faces()->void:
-	mapper.remembered.clear()
-	mapper.undone.clear()
 	face.clear()
 	for i in faces.size(): face.add_item("Face %d"%i)
 	sync_face()
@@ -636,13 +620,7 @@ func sync_face()->void:
 	if face.selected<0: return
 	var f:Array=Lib.shapes[selected(voxel_shapes)].visual.faces[face.selected]
 	for n in f: corner.add_item("Vertex %d"%n)
-	var external:bool=faces[face.selected][0]<0
-	tile.editable=not external
-	tile.set_value_no_signal(maxi(0,faces[face.selected][0]))
-	var index:=1 if external and Lib.imported else 0
-	if mapper.source.selected!=index and mapper.mode.selected==1:
-		mapper.change_source(index)
-		mapper.mode.select(1)
+	slots.sync()
 	sync_uv()
 
 func sync_uv()->void:
@@ -653,44 +631,18 @@ func sync_uv()->void:
 
 func set_face()->void:
 	if face.selected<0 or corner.selected<0: return
-	mapper.remember()
-	var item:Array=faces[face.selected]
-	if item[0]>=0 and item[0]!=int(tile.value): item[0]=int(tile.value)
-	else:
-		item[1][corner.selected]=[u.value,v.value]
+	slots.remember()
+	faces[face.selected][1][corner.selected]=[u.value,v.value]
 	refresh()
-
-func all_faces()->void:
-	mapper.remember()
-	var source:Array=faces[face.selected]
-	for i in faces.size():
-		var count:int=faces[i][1].size()
-		var result:=source.duplicate(true)
-		if count==4 and result[1].size()==3:
-			var a:Array=result[1]
-			a.append([clampf(a[0][0]+a[2][0]-a[1][0],0,1),clampf(a[0][1]+a[2][1]-a[1][1],0,1)])
-		result[1].resize(count)
-		faces[i]=result
-	refresh()
-
-func project_all()->void:
-	mapper.remember()
-	var item:Array=faces[face.selected]
-	var bounds:=Rect2(Vector2(item[1][0][0],item[1][0][1]),Vector2.ZERO)
-	for uv in item[1]: bounds=bounds.expand(Vector2(uv[0],uv[1]))
-	var geometry:Dictionary=Lib.shapes[selected(voxel_shapes)].visual
-	for i in faces.size():
-		faces[i]=[item[0],Poly.project_face(geometry,i,bounds)]
-	sync_uv()
 
 func rotate_uv()->void:
-	mapper.remember()
+	slots.remember()
 	var coords:Array=faces[face.selected][1]
 	coords.push_front(coords.pop_back())
 	sync_uv()
 
 func flip_uv()->void:
-	mapper.remember()
+	slots.remember()
 	var coords:Array=faces[face.selected][1]
 	var bounds:=Rect2(Vector2(coords[0][0],coords[0][1]),Vector2.ZERO)
 	for uv in coords: bounds=bounds.expand(Vector2(uv[0],uv[1]))
@@ -698,17 +650,17 @@ func flip_uv()->void:
 	sync_uv()
 
 func paste_face()->void:
-	if mapper.copied.is_empty() or mapper.copied[1].size()!=faces[face.selected][1].size():
+	if slots.copied.is_empty() or slots.copied.size()!=faces[face.selected][1].size():
 		status.text="Copy a face with the same vertex count."
 		return
-	mapper.remember()
-	faces[face.selected]=mapper.copied.duplicate(true)
+	slots.remember()
+	faces[face.selected][1]=slots.copied.duplicate(true)
 	sync_face()
 
 func reset_face()->void:
-	mapper.remember()
+	slots.remember()
 	var f:Array=Lib.shapes[selected(voxel_shapes)].visual.faces[face.selected]
-	faces[face.selected]=Poly.mapping(f,int(tile.value))
+	faces[face.selected][1]=Poly.project_face(Lib.shapes[selected(voxel_shapes)].visual,face.selected,Rect2(0,0,1,1))
 	sync_face()
 
 func save_voxel()->void:
@@ -716,14 +668,13 @@ func save_voxel()->void:
 	if not Store.valid_id(id):
 		status.text="Use a lowercase voxel ID."
 		return
-	if not Poly.compatible(Lib.shapes[selected(voxel_shapes)].visual,faces):
-		status.text="Invalid UV coordinates. Check the face mappings."
-		return
+	var shape_name:=selected(slots.shape)
 	var old:Variant=Lib.voxels.get(id)
-	Lib.voxels[id]={"shape":selected(voxel_shapes),"faces":faces.duplicate(true)}
+	Lib.voxels[id]={"shape":shape_name,"slots":slots.bindings.duplicate()}
 	if Lib.save()!=OK:
 		if old==null: Lib.voxels.erase(id)
 		else: Lib.voxels[id]=old
+		Lib.rebuild_bindings()
 		status.text="Could not write voxel."
 		return
 	select_id(voxel_list,id)

@@ -1,6 +1,10 @@
 extends RefCounted
 const Poly=preload("res://poly.gd")
-const FILE:="user://polygon_library.json"
+const LEGACY:="user://polygon_library.json"
+const FILE:="user://voxel_slots.json"
+const Slots=preload("res://surface_slots.gd")
+static var materials:Dictionary={}
+static var resolved:Dictionary={}
 const SHEET:="user://sprites.png"
 static var shapes:Dictionary={}
 static var voxels:Dictionary={}
@@ -24,6 +28,10 @@ static func initialize()->void:
 			atlas.set_pixel(80+x,y,wood)
 			var r:=Vector2(x-7.5,y-7.5).length()
 			atlas.set_pixel(96+x,y,Color("d19a54").darkened(0.19 if int(r)%3==0 else 0.04))
+			for i in 4:
+				var c:=Color(["ac6737","445564","633735","efb43e"][i])
+				var stripe:=0.28 if i%2==0 and x%8==0 else 0.0
+				atlas.set_pixel(112+x,i*16+y,c.darkened(stripe+(1.0-shade)))
 	if FileAccess.file_exists(SHEET):
 		var saved:=Image.load_from_file(SHEET)
 		if saved and saved.get_size()==atlas.get_size():
@@ -33,37 +41,78 @@ static func initialize()->void:
 	if FileAccess.file_exists(IMPORT_PATH): imported=read_sheet(IMPORT_PATH)
 	rebuild_texture()
 	var examples:=Poly.examples()
+	var tiles:={"neutral":0,"wood":1,"stone":2,"grass":3,"sand":4,"end_grain":6,"oak":7,"iron":15,"walnut":23,"brass":31}
+	for name in tiles: materials[name]=Slots.material(tiles[name])
 	for id in examples:
 		var mesh:Dictionary=examples[id]
-		shapes[id]={"visual":mesh,"collision":mesh.duplicate(true)}
+		var surfaces:=Slots.defaults(mesh)
+		shapes[id]={"visual":mesh,"collision":mesh.duplicate(true),"surfaces":surfaces}
 		var name:String={"cube":"brick","stairs":"stone_stairs"}.get(id,id)
-		var tile:=1 if id in ["cube","window"] else 2
-		var maps:=Poly.mappings(mesh,tile)
-		if id=="barrel":
-			for i in maps.size():
-				var f:Array=mesh.faces[i]
-				maps[i][0]=5 if f.size()==4 else 6
-				for j in f.size():
-					var p:=Poly.vertex(mesh,f[j])
-					maps[i][1][j]=[float(j>=2),1-p.y] if f.size()==4 else [p.x,p.z]
-		voxels[name]={"shape":id,"faces":maps}
-	if not FileAccess.file_exists(FILE): return
-	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string(FILE))
-	if not data is Dictionary or not data.get("shapes") is Dictionary or not data.get("voxels") is Dictionary: return
+		voxels[name]={"shape":id,"slots":Slots.bindings(surfaces,{},"wood" if id in ["cube","window"] else "stone")}
+	install_barrels()
+	var path:=FILE if FileAccess.file_exists(FILE) else LEGACY
+	if FileAccess.file_exists(path):
+		var data:Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+		if data is Dictionary and data.get("shapes") is Dictionary and data.get("voxels") is Dictionary:
+			if path==LEGACY:
+				data=Slots.migrate(data,materials.duplicate(true))
+				# Keep legacy IDs for prefab references and isolate the new examples.
+				if data.shapes.has("barrel"):
+					var sample:="slotted_barrel"
+					while data.shapes.has(sample) or data.voxels.has(sample): sample+="_copy"
+					shapes[sample]=shapes.barrel
+					voxels[sample]=voxels.barrel.duplicate(true)
+					voxels[sample].shape=sample
+					voxels.brass_barrel.shape=sample
+			load_records(data)
+	rebuild_bindings()
+
+static func install_barrels()->void:
+	var m:=Poly.revolve([[0,0.39],[0.12,0.44],[0.20,0.47],[0.5,0.5],[0.8,0.47],[0.88,0.44],[1,0.39]],12)
+	var surfaces:=Slots.defaults(m)
+	for i in surfaces.size():
+		var f:Array=m.faces[i]
+		if f.size()==4:
+			surfaces[i].slot="hoops" if i/12 in [1,4] else "body"
+			for j in 4: surfaces[i].uv[j]=[float(j>=2),1-Poly.vertex(m,f[j]).y]
+		else:
+			for j in 3:
+				var p:=Poly.vertex(m,f[j])
+				surfaces[i].uv[j]=[p.x,p.z]
+	shapes.barrel={"visual":m,"collision":m.duplicate(true),"surfaces":surfaces}
+	voxels.barrel={"shape":"barrel","slots":{"body":"oak","top":"end_grain","bottom":"end_grain","hoops":"iron"}}
+	voxels.brass_barrel={"shape":"barrel","slots":{"body":"walnut","top":"walnut","bottom":"walnut","hoops":"brass"}}
+
+static func load_records(data:Dictionary)->void:
+	if data.get("materials") is Dictionary:
+		for id in data.materials:
+			if Slots.valid_material(data.materials[id]): materials[id]=data.materials[id]
 	for id in data.shapes:
 		var item:Variant=data.shapes[id]
-		if item is Dictionary and Poly.valid(item.get("visual")) and Poly.valid(item.get("collision")): shapes[id]=item
+		if item is Dictionary and Poly.valid(item.get("visual")) and Poly.valid(item.get("collision")) and Slots.valid(item.visual,item.get("surfaces")): shapes[id]=item
 	for id in data.voxels:
 		var spec:Variant=data.voxels[id]
-		if spec is Dictionary and shapes.has(spec.get("shape")) and Poly.compatible(shapes[spec.shape].visual,spec.get("faces")): voxels[id]=spec
-	for spec in voxels.values():
-		var mesh:Dictionary=shapes[spec.shape].visual
-		if not Poly.compatible(mesh,spec.faces): spec.faces=Poly.mappings(mesh,0)
+		if not spec is Dictionary or not shapes.has(spec.get("shape")) or not spec.get("slots") is Dictionary: continue
+		var assignments:=Slots.bindings(shapes[spec.shape].surfaces,spec.slots)
+		if assignments!=spec.slots: continue
+		var ok:=true
+		for mat in assignments.values():
+			if not mat is String or not materials.has(mat): ok=false
+		if ok: voxels[id]={"shape":spec.shape,"slots":assignments}
+
+static func rebuild_bindings()->void:
+	resolved.clear()
+	for id in voxels:
+		var spec:Dictionary=voxels[id]
+		var surfaces:Array=shapes[spec.shape].surfaces
+		spec.slots=Slots.bindings(surfaces,spec.slots)
+		resolved[id]=Slots.resolve(surfaces,spec.slots,materials)
 
 static func save()->Error:
+	rebuild_bindings()
 	var file:=FileAccess.open(FILE+".tmp",FileAccess.WRITE)
 	if not file: return FileAccess.get_open_error()
-	file.store_string(JSON.stringify({"shapes":shapes,"voxels":voxels}))
+	file.store_string(JSON.stringify({"version":2,"shapes":shapes,"voxels":voxels,"materials":materials}))
 	file.flush()
 	var error:=file.get_error()
 	file.close()

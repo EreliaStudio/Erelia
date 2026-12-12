@@ -119,7 +119,7 @@ func exercise()->void:
 	tools.restore(tools.undo,tools.redo)
 	assert(tools.mesh().vertices.is_empty())
 	check_mapper(tools)
-	tools.tabs.current_tab=3
+	tools.tabs.current_tab=5
 	editor.load_item("")
 	editor.shapes.select(1)
 	editor.rotate_part()
@@ -328,30 +328,47 @@ func check_cuts()->void:
 
 func check_mapper(tools)->void:
 	const Lib=preload("res://voxel_library.gd")
+	tools.tabs.current_tab=2
+	tools.select_id(tools.voxel_shapes,"barrel")
+	tools.slots.load_layout()
+	var shape:Dictionary=Lib.shapes.barrel.duplicate(true)
+	var before:Array=tools.faces.duplicate(true)
+	tools.rotate_uv()
+	assert(tools.faces!=before and shape==Lib.shapes.barrel)
+	tools.slots.restore(tools.slots.history,tools.slots.future)
+	assert(tools.faces==before)
+	tools.slots.assign("trim")
+	assert(tools.slots.keys[tools.face.selected]=="trim" and shape==Lib.shapes.barrel)
+	tools.tabs.current_tab=4
+	tools.load_voxel("barrel")
+	tools.slots.bindings.hoops="brass"
+	assert(Lib.voxels.barrel.slots.hoops=="iron")
+	var alternate:=Lib.Slots.resolve(shape.surfaces,tools.slots.bindings,Lib.materials)
+	for i in alternate.size():
+		assert((alternate[i]!=Lib.resolved.barrel[i])==(shape.surfaces[i].slot=="hoops"))
+	var meshes:=[]
+	for id in ["barrel","brass_barrel"]:
+		var volume:=Volume.new()
+		volume.voxel(id,Vector3.ZERO,Vector3.ONE,1,"ffffff")
+		meshes.append(volume.surface.commit_to_arrays())
+	assert(meshes[0][Mesh.ARRAY_VERTEX]==meshes[1][Mesh.ARRAY_VERTEX])
+	assert(meshes[0][Mesh.ARRAY_TEX_UV]!=meshes[1][Mesh.ARRAY_TEX_UV])
 	var old:=Lib.imported
 	Lib.imported=Image.create(96,64,false,Image.FORMAT_RGBA8)
 	Lib.rebuild_texture()
-	tools.tabs.current_tab=2
-	tools.load_voxel("brick")
 	var mapper=tools.mapper
 	mapper.source.set_item_disabled(1,false)
 	mapper.change_source(1)
-	var before:Array=tools.faces.duplicate(true)
 	mapper.apply_region(Vector2(16,0),Vector2(32,16))
-	assert(tools.faces[0][0]==-1 and tools.faces[1]==before[1])
-	var expected:Array=tools.faces.duplicate(true)
-	tools.rotate_uv()
-	assert(tools.faces!=expected)
-	mapper.restore(mapper.remembered,mapper.undone)
-	assert(tools.faces==expected)
-	tools.project_all()
-	for entry in tools.faces:
+	var mapped:=Lib.Slots.resolve(shape.surfaces,Lib.Slots.bindings(shape.surfaces,{},"sample"),{"sample":mapper.region})
+	for entry in mapped:
 		assert(entry[0]==-1)
 		for p in entry[1]:
 			var px:=Lib.texture_uv(-1,Vector2(p[0],p[1]))*Vector2(Lib.GPU_SIZE)
 			assert(px.x>=16.49 and px.x<32 and px.y>=128.49 and px.y<144)
-	var volume:=Volume.new()
-	volume.custom(Lib.shapes.cube,tools.faces,Vector3.ZERO,Vector3.ONE,1,"ffffff")
-	assert(volume.surface.commit_to_arrays()[Mesh.ARRAY_TEX_UV].size()==36)
 	Lib.imported=old
 	Lib.rebuild_texture()
+	var other:=before.duplicate(true)
+	other[0][1].reverse()
+	var migrated:=Lib.Slots.migrate({"shapes":{"test":shape},"voxels":{"a":{"shape":"test","faces":before},"b":{"shape":"test","faces":other}}},{})
+	assert(migrated.shapes.size()==2 and migrated.voxels.a.shape!=migrated.voxels.b.shape)

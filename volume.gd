@@ -59,7 +59,7 @@ func voxel(id:String,center:Vector3,size:Vector3,rotation:int,tint:String)->void
 		block(center,size,"db4294")
 		return
 	var spec:Dictionary=Library.voxels[id]
-	custom(Library.shapes[spec.shape],spec.faces,center,size,rotation,tint)
+	custom(Library.shapes[spec.shape],Library.resolved[id],center,size,rotation,tint)
 
 func custom(geometry:Dictionary,faces:Array,center:Vector3,size:Vector3,rotation:int,tint:String)->void:
 	for layer in ["visual","collision"]:
