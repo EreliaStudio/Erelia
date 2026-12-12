@@ -22,13 +22,14 @@ func _init() -> void:
 const FACES := [[0,2,3,1],[4,5,7,6],[0,4,6,2],[1,3,7,5],[2,6,7,3],[0,1,5,4]]
 const UVS := [Vector2.ZERO,Vector2.DOWN,Vector2.ONE,Vector2.RIGHT]
 
-func block(center: Vector3, size: Vector3, color: String, ramp := false, mask := 63) -> void:
+func block(center: Vector3, size: Vector3, color: String, ramp := false, mask := 63, turns := 0) -> void:
 	var points: Array[Vector3] = []
 	for i in 8:
 		var y := (i >> 1) & 1
 		if ramp and i >= 4:
 			y = 0
-		points.append(center + size * Vector3((i & 1)-0.5,y-0.5,(i>>2)-0.5))
+		var offset:=size * Vector3((i & 1)-0.5,y-0.5,(i>>2)-0.5)
+		points.append(center + (offset.rotated(Vector3.UP,turns*PI/2) if turns else offset))
 	surface.set_color(Color(color))
 	for side in 6:
 		if not mask & (1 << side):

@@ -14,6 +14,7 @@ func grow(parent:Node3D, valley:Valley) -> void:
 			if x>=4 and x<=11 and z>=3 and z<=14: continue
 			var p:=Vector2(x,z)
 			var h:=valley.floor_at(p,0)
+			if not is_finite(h): continue
 			var base:=Vector3(x,h,z)
 			var roll:=rng.randf()
 			if roll<0.085:

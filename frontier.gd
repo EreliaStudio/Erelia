@@ -19,13 +19,58 @@ var capture:=OS.get_cmdline_user_args().has("--capture")
 var started:=Time.get_ticks_msec()
 var build_count:=0
 
+var ground:=Node3D.new()
+var vista:=MeshInstance3D.new()
+var flight:=preload("res://flight.gd").new()
+var aerial:=Camera3D.new()
+var sunlight:DirectionalLight3D
+var skylight:DirectionalLight3D
+var tour:=-1.0
+var flying:=false
+var debug:=false
+var respawn:=Vector3(1,0,8)
+var help:=Label.new()
+
+func _exit_tree()->void:
+	valley.finish()
+
+func set_flight(active:bool)->void:
+	tour=-1
+	flying=active
+	if active and not vista.mesh:
+		vista.mesh=preload("res://vista.gd").new().build(valley.world)
+		flight.orbit(aerial,0)
+	vista.visible=active
+	skylight.visible=active
+	sunlight.visible=not active
+	ground.visible=not active
+	if active: aerial.make_current()
+	else: camera.make_current()
+	help.text="ZQSD / WASD   Fly    RMB   Look    Space / Ctrl   Up / Down    Shift   Boost    T   Tour    F   Return    F2   HUD" if active else "ZQSD   Move    RMB   Orbit    F   Fly    T   Tour    G   Rim    B   Set camp    R   Town    F7   Stats    F2   HUD"
+
+func return_party(p:Vector3)->void:
+	var key:=Vector2i(roundi(p.x)>>4,roundi(p.z)>>4)
+	if not valley.chunks.has(key):
+		valley.chunks[key]=valley.sector(key)
+		valley.install(key,valley.build(valley.chunks[key]))
+	trail.fill(p)
+	offsets.fill(Vector3.ZERO)
+	for member in party: member.position=p
+
+func rim()->void:
+	var x:=valley.world.extent.x>>1
+	while valley.world.profile(x,0).x==valley.Island.VOID: x-=1
+	return_party(Vector3(x,valley.world.profile(x,0).x,0))
+	yaw=-PI/2
+
 func _ready()->void:
+	add_child(ground)
 	valley.generate()
-	valley.render(self)
-	Scenery.new().grow(self,valley)
+	valley.render(ground)
+	Scenery.new().grow(ground,valley)
 	for tint in ["167373","944232","405c96"]:
 		var hero:=Traveler.new()
-		add_child(hero)
+		ground.add_child(hero)
 		hero.create(tint)
 		party.append(hero)
 	add_child(camera)
@@ -46,14 +91,18 @@ func _ready()->void:
 	sun.shadow_blur=1.6
 	sun.light_energy=0.36
 	add_child(sun)
+	sunlight=sun
+	add_child(aerial)
+	skylight=preload("res://atmosphere.gd").create(aerial)
+	add_child(skylight)
+	add_child(vista)
+	set_flight(false)
 	add_child(hud)
 	caption.position=Vector2(26,22)
 	caption.add_theme_font_size_override("font_size",22)
 	caption.add_theme_constant_override("outline_size",6)
 	hud.add_child(caption)
-	var help:=Label.new()
-	help.text="ZQSD / WASD   Move      RMB   Orbit      Wheel   Zoom      Tab   Overview      E   Gear      R   Reset      F2   HUD"
-	help.position=Vector2(25,667)
+	help.position=Vector2(25,get_viewport().get_visible_rect().size.y-45)
 	help.add_theme_constant_override("outline_size",6)
 	hud.add_child(help)
 	reset()
@@ -64,6 +113,7 @@ func _ready()->void:
 		else: review()
 
 func reset()->void:
+	return_party(Vector3(1,0,8))
 	trail.clear()
 	for i in 90: trail.append(Vector3(1,0,8+i*0.05))
 	for i in 3:
@@ -82,6 +132,11 @@ func reset()->void:
 
 func _input(event:InputEvent)->void:
 	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		if flying:
+			tour=-1
+			flight.yaw-=event.relative.x*0.006
+			flight.pitch=clampf(flight.pitch-event.relative.y*0.004,-1.55,1.55)
+			return
 		yaw-=event.relative.x*0.006
 		pitch=clampf(pitch+event.relative.y*0.004,0.07,1.18)
 	if event is InputEventMouseButton and event.pressed:
@@ -89,10 +144,21 @@ func _input(event:InputEvent)->void:
 		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: zoom=minf(10,zoom+0.6)
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_F: set_flight(not flying)
+			KEY_T:
+				set_flight(true)
+				tour=0
+			KEY_F7: debug=not debug
+			KEY_G:
+				if not flying: rim()
+			KEY_B:
+				if not flying: respawn=party[0].position
 			KEY_F2: hud.visible=not hud.visible
 			KEY_TAB: overhead=not overhead
 			KEY_E: party[0].equipment.visible=not party[0].equipment.visible
-			KEY_R: reset()
+			KEY_R:
+				set_flight(false)
+				reset()
 			KEY_ESCAPE: get_tree().quit()
 
 func advance(step:Vector2,dt:float)->void:
@@ -100,6 +166,9 @@ func advance(step:Vector2,dt:float)->void:
 	var point:=Vector2(old.x,old.z)
 	for axis:Vector2 in [Vector2(step.x,0),Vector2(0,step.y)]:
 		if axis!=Vector2.ZERO and valley.can_walk(point+axis,old.y): point+=axis
+	if valley.abyss(point):
+		return_party(respawn)
+		return
 	var lead:=Vector3(point.x,valley.floor_at(point,old.y),point.y)
 	if lead.distance_to(trail[0])>=0.05:
 		trail.push_front(lead)
@@ -119,7 +188,10 @@ func advance(step:Vector2,dt:float)->void:
 			offsets[i]=offsets[i].move_toward(desired,dt*4)
 			var candidate:=dest+offsets[i]
 			var probe:=Vector2(candidate.x,candidate.z)
-			if valley.can_walk(probe,dest.y) and is_equal_approx(valley.floor_at(probe,dest.y),dest.y):
+			if valley.abyss(probe):
+				dest=lead
+				offsets[i]=Vector3.ZERO
+			elif valley.can_walk(probe,dest.y) and is_equal_approx(valley.floor_at(probe,dest.y),dest.y):
 				dest=candidate
 			else:
 				offsets[i]=Vector3.ZERO
@@ -152,10 +224,24 @@ func _process(dt:float)->void:
 	if capture: return
 	var horizontal:=int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_Q))
 	var vertical:=int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_Z))
+	var axis:=Vector2(horizontal,vertical)
+	if flying:
+		if axis!=Vector2.ZERO: tour=-1
+		if tour>=0:
+			tour=minf(1,tour+dt/flight.DURATION)
+			flight.orbit(aerial,tour)
+			if tour>=1: tour=-1
+		else: flight.move(aerial,axis,dt)
+		caption.text="ERELIA     /     SKY ISLAND     •     %d m" % aerial.position.y
+		return
+	var pos:=party[0].position
+	valley.stream([Vector2i(roundi(pos.x)>>4,roundi(pos.z)>>4)])
 	var steps:=clampi(ceili(dt*35),1,6)
 	for i in steps:
 		advance(Vector2(horizontal,vertical).normalized().rotated(-yaw)*minf(dt*3.5/steps,0.1),dt/steps)
 	aim()
+	if debug:
+		caption.text+="\n%d FPS   %s   %d sectors   %d jobs   %d primitives\nC N E S W   %s" % [Engine.get_frames_per_second(),pos,valley.chunks.size(),valley.pending.size(),RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),valley.samples(Vector2(pos.x,pos.z),pos.y)]
 
 func shot(label:String)->void:
 	aim()
@@ -196,17 +282,17 @@ func walk()->void:
 	var frames:Array[float]=[]
 	var peak:=0
 	var record:=OS.get_cmdline_user_args().has("--record")
-	for i in 84:
+	for i in 120:
 		var before:=Time.get_ticks_usec()
 		var dir:=Vector2.UP
-		if i==36: reset()
-		if i>=36 and i<48: dir=Vector2.RIGHT
-		if i>=68: dir=Vector2.LEFT
+		if i>=36 and i<72: dir=Vector2.DOWN
+		if i>=72 and i<84: dir=Vector2.RIGHT
+		if i>=104: dir=Vector2.LEFT
 		for j in 4: advance(dir*0.1,0.03)
-		if i<36:
+		if i<72:
 			yaw=0.0
 			pitch=0.23
-		elif i<68:
+		elif i<104:
 			yaw=0.4
 			pitch=0.6
 		else:
@@ -220,5 +306,5 @@ func walk()->void:
 		if record:
 			get_viewport().get_texture().get_image().save_png("res://Erelia-%03d.png"%i)
 	frames.sort()
-	print("Route median ms ",frames[40]," p95 ms ",frames[75]," peak tracked bytes ",peak," mesh builds ",Volume.builds)
+	print("Route median ms ",frames[58]," p95 ms ",frames[110]," worst ms ",frames.back()," peak tracked bytes ",peak," mesh builds ",Volume.builds)
 	get_tree().quit()
