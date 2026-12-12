@@ -8,6 +8,7 @@ var valley:=Valley.new()
 var camera:=Camera3D.new()
 var party:Array[Traveler]=[]
 var trail:Array[Vector3]=[]
+var offsets:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO,Vector3.ZERO]
 var yaw:=0.0
 var zoom:=5.6
 var pitch:=0.48
@@ -66,8 +67,14 @@ func reset()->void:
 	trail.clear()
 	for i in 90: trail.append(Vector3(1,0,8+i*0.05))
 	for i in 3:
+		offsets[i]=Vector3.ZERO
 		party[i].position=trail[i*28]
 		party[i].rotation.y=0
+	advance(Vector2.ZERO,0.22)
+	for hero in party:
+		hero.rotation.y=0
+		hero.swing=0
+		hero.phase=0
 	yaw=0.0
 	pitch=0.48
 	zoom=5.6
@@ -104,6 +111,18 @@ func advance(step:Vector2,dt:float)->void:
 			gap+=trail[index].distance_to(trail[index+1])
 			index+=1
 		var dest:=lead if i==0 else trail[index]
+		# Stagger followers on wide paths, then tuck them in on stairs and ledges.
+		if i>0:
+			var tangent:=trail[index-1]-dest
+			var side:=Vector3(-tangent.z,0,tangent.x).normalized()
+			var desired:=side*(0.78 if i==1 else -0.78)
+			offsets[i]=offsets[i].move_toward(desired,dt*4)
+			var candidate:=dest+offsets[i]
+			var probe:=Vector2(candidate.x,candidate.z)
+			if valley.can_walk(probe,dest.y) and is_equal_approx(valley.floor_at(probe,dest.y),dest.y):
+				dest=candidate
+			else:
+				offsets[i]=Vector3.ZERO
 		var diff:=dest-party[i].position
 		if Vector2(diff.x,diff.z).length()>0.0001:
 			party[i].rotation.y=atan2(-diff.x,-diff.z)
@@ -113,7 +132,9 @@ func advance(step:Vector2,dt:float)->void:
 func aim()->void:
 	var focus:=party[0].position+Vector3.UP*1.12
 	var angle:=1.15 if overhead else pitch
-	if focus.y<2 and absf(focus.z)<3 and focus.x<4.5: angle=minf(angle,0.19)
+	if focus.y<2 and focus.x<4.5:
+		var blend:=smoothstep(2.0,5.5,absf(focus.z))
+		angle=lerpf(minf(angle,0.19),angle,blend)
 	var back:=Vector3(sin(yaw)*cos(angle),sin(angle),cos(yaw)*cos(angle))
 	var arm:=10.0 if overhead else zoom
 	# Stop the orbit before it passes through a solid terrain cell or the deck.
@@ -131,7 +152,9 @@ func _process(dt:float)->void:
 	if capture: return
 	var horizontal:=int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_Q))
 	var vertical:=int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_Z))
-	advance(Vector2(horizontal,vertical).normalized().rotated(-yaw)*minf(dt*3.5,0.12),dt)
+	var steps:=clampi(ceili(dt*35),1,6)
+	for i in steps:
+		advance(Vector2(horizontal,vertical).normalized().rotated(-yaw)*minf(dt*3.5/steps,0.1),dt/steps)
 	aim()
 
 func shot(label:String)->void:
