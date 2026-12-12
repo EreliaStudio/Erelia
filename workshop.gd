@@ -251,7 +251,7 @@ func frame()->void:
 func orient()->void:
 	camera.position=focus+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
 	camera.look_at(focus)
-	camera.h_offset=-distance*0.19
+	camera.h_offset=distance*0.09 if assets.tabs.current_tab==2 else -distance*0.19
 
 func lines(points:Array,color:Color,overlay:=false)->ImmediateMesh:
 	var mesh:=ImmediateMesh.new()

@@ -118,6 +118,7 @@ func exercise()->void:
 	assert(tools.mesh().vertices.size()==6)
 	tools.restore(tools.undo,tools.redo)
 	assert(tools.mesh().vertices.is_empty())
+	check_mapper(tools)
 	tools.tabs.current_tab=3
 	editor.load_item("")
 	editor.shapes.select(1)
@@ -215,7 +216,7 @@ func check_voxels()->void:
 	visible.custom({"visual":m,"collision":Lib.Poly.empty()},maps,Vector3.ZERO,Vector3.ONE,0,"ffffff")
 	assert(visible.collisions.is_empty())
 	var uv:PackedVector2Array=visible.surface.commit_to_arrays()[Mesh.ARRAY_TEX_UV]
-	assert(uv[0].is_equal_approx((Vector2(48.5,0.5)+Vector2(0.125,0.875)*15)/128))
+	assert(uv[0].is_equal_approx((Vector2(48.5,0.5)+Vector2(0.125,0.875)*15)/Vector2(Lib.GPU_SIZE)))
 	var valley:=Valley.new()
 	var owner:=Vector2i.ZERO
 	for rotation in 4:
@@ -324,3 +325,33 @@ func check_cuts()->void:
 	var twisted:=cube.duplicate(true)
 	twisted.vertices[7][2]=0.9
 	assert(not s.set_surface(twisted,twisted.faces[1],true))
+
+func check_mapper(tools)->void:
+	const Lib=preload("res://voxel_library.gd")
+	var old:=Lib.imported
+	Lib.imported=Image.create(96,64,false,Image.FORMAT_RGBA8)
+	Lib.rebuild_texture()
+	tools.tabs.current_tab=2
+	tools.load_voxel("brick")
+	var mapper=tools.mapper
+	mapper.source.set_item_disabled(1,false)
+	mapper.change_source(1)
+	var before:Array=tools.faces.duplicate(true)
+	mapper.apply_region(Vector2(16,0),Vector2(32,16))
+	assert(tools.faces[0][0]==-1 and tools.faces[1]==before[1])
+	var expected:Array=tools.faces.duplicate(true)
+	tools.rotate_uv()
+	assert(tools.faces!=expected)
+	mapper.restore(mapper.remembered,mapper.undone)
+	assert(tools.faces==expected)
+	tools.project_all()
+	for entry in tools.faces:
+		assert(entry[0]==-1)
+		for p in entry[1]:
+			var px:=Lib.texture_uv(-1,Vector2(p[0],p[1]))*Vector2(Lib.GPU_SIZE)
+			assert(px.x>=16.49 and px.x<32 and px.y>=128.49 and px.y<144)
+	var volume:=Volume.new()
+	volume.custom(Lib.shapes.cube,tools.faces,Vector3.ZERO,Vector3.ONE,1,"ffffff")
+	assert(volume.surface.commit_to_arrays()[Mesh.ARRAY_TEX_UV].size()==36)
+	Lib.imported=old
+	Lib.rebuild_texture()

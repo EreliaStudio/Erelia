@@ -30,6 +30,8 @@ static func initialize()->void:
 			saved.convert(Image.FORMAT_RGBA8)
 			atlas=saved
 	texture=ImageTexture.create_from_image(atlas)
+	if FileAccess.file_exists(IMPORT_PATH): imported=read_sheet(IMPORT_PATH)
+	rebuild_texture()
 	var examples:=Poly.examples()
 	for id in examples:
 		var mesh:Dictionary=examples[id]
@@ -70,3 +72,51 @@ static func save()->Error:
 
 static func tile_pos(id:int)->Vector2i:
 	return Vector2i(id%8,id/8)*16
+
+# Keep the original painted palette in a reserved strip. Fixed dimensions
+# preserve existing chunk UVs when the imported image changes size.
+const IMPORT_PATH:="user://voxel_sheet.png"
+const GPU_SIZE:=Vector2i(2048,2176)
+static var imported:Image
+static var imported_texture:ImageTexture
+static var gpu_texture:ImageTexture
+
+static func rebuild_texture()->void:
+	var packed:=Image.create(GPU_SIZE.x,GPU_SIZE.y,false,Image.FORMAT_RGBA8)
+	packed.blit_rect(atlas,Rect2i(Vector2i.ZERO,atlas.get_size()),Vector2i.ZERO)
+	if imported:
+		packed.blit_rect(imported,Rect2i(Vector2i.ZERO,imported.get_size()),Vector2i(0,128))
+		imported_texture=ImageTexture.create_from_image(imported)
+	if gpu_texture: gpu_texture.update(packed)
+	else: gpu_texture=ImageTexture.create_from_image(packed)
+
+static func read_sheet(path:String)->Image:
+	if path.get_extension().to_lower()!="png": return null
+	var file:=FileAccess.open(path,FileAccess.READ)
+	if not file or file.get_length()<33: return null
+	file.big_endian=true
+	file.seek(16)
+	var width:=file.get_32()
+	var height:=file.get_32()
+	if width<1 or height<1 or width>2048 or height>2048: return null
+	var image:=Image.load_from_file(path)
+	if not image or image.is_empty(): return null
+	image.convert(Image.FORMAT_RGBA8)
+	return image
+
+static func install_sheet(image:Image)->Error:
+	if not image or image.is_empty() or image.get_width()>2048 or image.get_height()>2048: return ERR_INVALID_DATA
+	var tmp:=IMPORT_PATH+".tmp"
+	var error:=image.save_png(tmp)
+	if error!=OK: return error
+	error=DirAccess.rename_absolute(tmp,IMPORT_PATH)
+	if error!=OK: return error
+	imported=image
+	rebuild_texture()
+	return OK
+
+static func texture_uv(index:int,uv:Vector2)->Vector2:
+	if index<0 and imported:
+		var extent:=Vector2(imported.get_size())-Vector2.ONE
+		return (Vector2(0.5,128.5)+uv*extent)/Vector2(GPU_SIZE)
+	return (Vector2(tile_pos(maxi(0,index)))+uv*15.0+Vector2.ONE*0.5)/Vector2(GPU_SIZE)

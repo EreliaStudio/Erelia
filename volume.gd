@@ -10,7 +10,9 @@ func _init() -> void:
 	if not material:
 		Library.initialize()
 		material=StandardMaterial3D.new()
-		material.albedo_texture=Library.texture
+		material.albedo_texture=Library.gpu_texture
+		material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		material.alpha_scissor_threshold=0.5
 		material.texture_filter=BaseMaterial3D.TEXTURE_FILTER_NEAREST
 		material.vertex_color_use_as_albedo = true
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -41,7 +43,7 @@ func block(center: Vector3, size: Vector3, color: String, ramp := false, mask :=
 				continue
 			surface.set_normal(normal.normalized())
 			for vertex: int in [tri[0],tri[2],tri[1]]:
-				surface.set_uv((UVS[vertex]*15.0+Vector2.ONE*0.5)/128.0)
+				surface.set_uv((UVS[vertex]*15.0+Vector2.ONE*0.5)/Vector2(Library.GPU_SIZE))
 				surface.add_vertex(points[face[vertex]])
 
 func attach(parent: Node3D, at:=Vector3.ZERO) -> MeshInstance3D:
@@ -77,10 +79,10 @@ func custom(geometry:Dictionary,faces:Array,center:Vector3,size:Vector3,rotation
 					continue
 				var normal:=(b-a).cross(c-a).normalized()
 				if normal.is_zero_approx(): continue
-				var tile:=Library.tile_pos(int(faces[i][0]))
+				var tile:=int(faces[i][0])
 				surface.set_color(Color(tint))
 				surface.set_normal(normal)
 				for k in [0,j+1,j]:
 					var uv:Array=faces[i][1][k]
-					surface.set_uv((Vector2(tile)+Vector2(uv[0],uv[1])*15.0+Vector2.ONE*0.5)/128.0)
+					surface.set_uv(Library.texture_uv(tile,Vector2(uv[0],uv[1])))
 					surface.add_vertex(points[f[k]])

@@ -88,7 +88,7 @@ static func compatible(mesh:Dictionary,maps:Variant)->bool:
 	if not maps is Array or maps.size()!=mesh.faces.size(): return false
 	for i in maps.size():
 		var entry:Variant=maps[i]
-		if not entry is Array or entry.size()!=2 or typeof(entry[0]) not in [TYPE_INT,TYPE_FLOAT] or entry[0]<0 or entry[0]>=64: return false
+		if not entry is Array or entry.size()!=2 or typeof(entry[0]) not in [TYPE_INT,TYPE_FLOAT] or entry[0]< -1 or entry[0]>=64 or floorf(entry[0])!=entry[0]: return false
 		if not entry[1] is Array or entry[1].size()!=mesh.faces[i].size(): return false
 		for uv in entry[1]:
 			if not uv is Array or uv.size()!=2: return false
@@ -152,3 +152,26 @@ static func scale_ring(mesh:Dictionary,height:float,factor:float)->void:
 	for p in mesh.vertices:
 		if absf(p[1]-height)<0.00001:
 			for i in [0,2]: p[i]=clampf(0.5+(p[i]-0.5)*factor,0,1)
+
+# Project onto the dominant axis and fit the result to the selected sprite.
+static func project_face(mesh:Dictionary,index:int,region:Rect2)->Array:
+	var face:Array=mesh.faces[index]
+	var a:=vertex(mesh,face[0])
+	var n:Vector3=(vertex(mesh,face[1])-a).cross(vertex(mesh,face[2])-a)
+	var axis:=n.abs().max_axis_index()
+	var points:Array[Vector2]=[]
+	var bounds:=Rect2()
+	for i in face:
+		var p:=vertex(mesh,i)
+		var q:Vector2
+		match axis:
+			0: q=Vector2(-signf(n.x)*p.z,-p.y)
+			1: q=Vector2(p.x,signf(n.y)*p.z)
+			_: q=Vector2(signf(n.z)*p.x,-p.y)
+		bounds=Rect2(q,Vector2.ZERO) if points.is_empty() else bounds.expand(q)
+		points.append(q)
+	var coords:=[]
+	for p in points:
+		var uv:=region.position+region.size*((p-bounds.position)/bounds.size.max(Vector2.ONE*0.000001))
+		coords.append([clampf(uv.x,0,1),clampf(uv.y,0,1)])
+	return coords
