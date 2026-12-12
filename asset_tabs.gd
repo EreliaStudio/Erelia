@@ -6,23 +6,34 @@ var host
 var tabs:=TabBar.new()
 var panels:Array[VBoxContainer]=[]
 var canvas:=Control.new()
-var slice:=SpinBox.new()
+const Poly=preload("res://poly.gd")
+var meshes:=[Poly.empty(),Poly.empty()]
+var points:=OptionButton.new()
+var polygons:=OptionButton.new()
+var fields:Array[SpinBox]=[]
+var chosen:=[]
+var corner:=OptionButton.new()
+var u:=SpinBox.new()
+var v:=SpinBox.new()
+var mapping_view:=Control.new()
+var handles:=Control.new()
+var dragging:=false
+var drag_plane:=Plane()
+var drag_offset:=Vector3.ZERO
+var radial:=SpinBox.new()
+var upper:=SpinBox.new()
+var lower:=SpinBox.new()
 var layer:=OptionButton.new()
-var brush:=OptionButton.new()
 var shape_id:=LineEdit.new()
 var shape_list:=OptionButton.new()
 var voxel_shapes:=OptionButton.new()
 var voxel_list:=OptionButton.new()
 var voxel_id:=LineEdit.new()
 var face:=OptionButton.new()
-var rotation:=OptionButton.new()
 var tile:=SpinBox.new()
 var tile_id:=SpinBox.new()
 var picker:=ColorPickerButton.new()
-var size_fields:Array[SpinBox]=[]
-var ratio:=SpinBox.new()
-var cells:=[{},{}]
-var faces:=[1,1,1,1,1,1]
+var faces:=[]
 var undo:=[]
 var redo:=[]
 var status:=Label.new()
@@ -81,36 +92,41 @@ func setup(owner)->void:
 	panel.add_child(shape_id)
 	shape_id.placeholder_text="Shape ID"
 	option(panel,layer,["Visual geometry","Collision geometry"])
-	layer.item_selected.connect(func(_i): refresh())
-	note("Horizontal slice   •   Y   0–15")
+	layer.item_selected.connect(func(_i): update_mesh())
+	note("Vertex    /    X   Y   Z")
+	option(panel,points,[])
+	points.item_selected.connect(func(_i): sync_vertex())
 	r=row()
-	field(r,slice,0,15,0)
-	slice.value_changed.connect(func(_v): refresh())
-	host.button(r,"Copy up",copy_up)
-	host.button(r,"Clear",clear_layer)
-	var gap:=Control.new()
-	gap.custom_minimum_size.y=202
-	panel.add_child(gap)
-	note("Origin X / Y / Z    then    size X / Y / Z")
-	for i in 2:
-		r=row()
-		for j in 3:
-			var spin:=SpinBox.new()
-			field(r,spin,i,16 if i else 15,0 if i==0 else 16)
-			size_fields.append(spin)
+	for i in 3:
+		var spin:=SpinBox.new()
+		decimal(r,spin)
+		fields.append(spin)
+		spin.value_changed.connect(move_vertex.bind(i))
 	r=row()
-	option(r,brush,["Box","Cylinder"])
-	field(r,ratio,0,100,100)
-	ratio.suffix="% top"
-	ratio.tooltip_text="Top diameter as a percentage of the base"
+	host.button(r,"Add vertex",add_vertex)
+	host.button(r,"Delete",delete_vertex)
+	host.button(r,"Clear layer",clear_layer)
+	note("Face    /    Shift-click 3 or 4 points in order")
+	option(panel,polygons,[])
+	polygons.item_selected.connect(func(_i): refresh())
 	r=row()
-	host.button(r,"Add",func(): stamp(false))
-	host.button(r,"Cut",func(): stamp(true))
+	host.button(r,"Make face",make_face)
+	host.button(r,"Flip",flip_face)
+	host.button(r,"Remove",delete_face)
+	note("New lathe    /    sides, base % and top %")
+	r=row()
+	field(r,radial,3,48,12)
+	field(r,lower,1,100,100)
+	field(r,upper,1,100,65)
+	host.button(panel,"Replace layer with tapered cylinder",lathe)
+	r=row()
 	host.button(r,"Undo",func(): restore(undo,redo))
 	host.button(r,"Redo",func(): restore(redo,undo))
-	r=row()
 	host.button(r,"Visual → collision",copy_collision)
-	host.button(r,"Save shape",save_shape)
+	host.button(panel,"Save shape",save_shape)
+	note("Drag a vertex to move it.
+Middle drag to orbit. Wheel to zoom.
+Coordinates range from 0 to 1 m.")
 	panel=panels[1]
 	note("SPRITESHEET    /    8 × 8 tiles")
 	sheet_view.custom_minimum_size=Vector2(256,256)
@@ -139,26 +155,34 @@ func setup(owner)->void:
 	voxel_id.placeholder_text="Voxel ID"
 	note("Shape")
 	option(panel,voxel_shapes,Lib.shapes.keys())
-	voxel_shapes.item_selected.connect(func(_i): refresh())
-	note("Local face")
-	option(panel,face,["North  −Z","South  +Z","West  −X","East  +X","Top  +Y","Bottom  −Y"])
+	voxel_shapes.item_selected.connect(func(_i): change_shape())
+	note("Face and vertex")
+	option(panel,face,[])
 	face.item_selected.connect(func(_i): sync_face())
-	note("Sprite index    /    UV rotation")
+	option(panel,corner,[])
+	corner.item_selected.connect(func(_i): sync_uv())
+	note("Tile   /   U   /   V")
 	r=row()
 	field(r,tile,0,63,1)
-	option(r,rotation,["0°","90°","180°","270°"])
-	tile.value_changed.connect(func(_v): set_face())
-	rotation.item_selected.connect(func(_v): set_face())
-	var sheet:=TextureRect.new()
-	sheet.custom_minimum_size=Vector2(256,256)
-	sheet.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
-	sheet.texture=Lib.texture
-	sheet.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	sheet.gui_input.connect(func(event): select_pixel_tile(event,sheet,tile))
-	panel.add_child(sheet)
-	host.button(panel,"Apply to all faces",all_faces)
+	decimal(r,u)
+	decimal(r,v)
+	tile.value_changed.connect(func(_value): set_face())
+	u.value_changed.connect(func(_value): set_face())
+	v.value_changed.connect(func(_value): set_face())
+	mapping_view.custom_minimum_size=Vector2(256,236)
+	mapping_view.draw.connect(draw_mapping)
+	mapping_view.gui_input.connect(paint_uv)
+	panel.add_child(mapping_view)
+	r=row()
+	host.button(r,"Tile to all",all_faces)
+	host.button(r,"Rotate UV",rotate_uv)
 	host.button(panel,"Save voxel",save_voxel)
-	note("Edit the ID to create a variant.")
+	note("Drag the points on the tile.
+Each face has independent UVs.")
+	handles.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	handles.size=Vector2(1280,720)
+	handles.draw.connect(draw_handles)
+	host.hud.add_child(handles)
 	canvas.draw.connect(draw_canvas)
 	canvas.gui_input.connect(paint_canvas)
 	host.hud.add_child(canvas)
@@ -194,9 +218,10 @@ func switch(index:int)->void:
 	host.marker.visible=index==3
 	host.model.visible=index!=1
 	host.ghost.visible=false
-	canvas.visible=index<2
-	canvas.position=Vector2(65,207) if index==0 else Vector2(525,118)
-	canvas.size=Vector2.ONE*(192 if index==0 else 480)
+	handles.visible=index in [0,2]
+	canvas.visible=index==1
+	canvas.position=Vector2(525,118)
+	canvas.size=Vector2.ONE*480
 	status.text=""
 	if index==3:
 		host.frame()
@@ -207,108 +232,12 @@ func switch(index:int)->void:
 		host.orient()
 		refresh()
 
-func load_shape(id:String)->void:
-	shape_id.text=id
-	if id!="": select_id(shape_list,id)
-	cells=[{},{}]
-	if id!="":
-		for n in Lib.shapes[id].visual: cells[0][n]=true
-		for n in Lib.shapes[id].collision: cells[1][n]=true
-	undo.clear()
-	redo.clear()
-	refresh()
-
-func remember()->void:
-	undo.append(cells.duplicate(true))
-	if undo.size()>32: undo.pop_front()
-	redo.clear()
-
-func restore(source:Array,target:Array)->void:
-	if source.is_empty(): return
-	target.append(cells.duplicate(true))
-	cells=source.pop_back()
-	refresh()
-
-func copy_collision()->void:
-	remember()
-	cells[1]=cells[0].duplicate()
-	layer.select(1)
-	refresh()
-
-func clear_layer()->void:
-	remember()
-	cells[layer.selected].clear()
-	refresh()
-
-func copy_up()->void:
-	if slice.value>=15: return
-	remember()
-	var values:Dictionary=cells[layer.selected]
-	for i in 256:
-		var k:=i+int(slice.value)*256
-		if values.has(k): values[k+256]=true
-		else: values.erase(k+256)
-	slice.value+=1
-
-func stamp(subtract:bool)->void:
-	remember()
-	var start:=Vector3i.ZERO
-	var extent:=Vector3i.ZERO
-	for i in 3:
-		start[i]=int(size_fields[i].value)
-		extent[i]=int(size_fields[i+3].value)
-	Lib.stamp(cells[layer.selected],start,extent,brush.selected==1,ratio.value/100.0,subtract)
-	refresh()
-
-func save_shape()->void:
-	var id:=shape_id.text
-	if not Store.valid_id(id) or cells[0].is_empty():
-		status.text="Enter a lowercase ID and add visual geometry."
-		return
-	Lib.shapes[id]={"visual":cells[0].keys(),"collision":cells[1].keys()}
-	Lib.bake(id)
-	select_id(shape_list,id)
-	select_id(voxel_shapes,id)
-	status.text="Saved shape "+id if Lib.save()==OK else "Could not write shape."
-
-func refresh()->void:
-	canvas.queue_redraw()
-	var v:=Volume.new()
-	match tabs.current_tab:
-		0:
-			var edges:=[]
-			for axis in 3:
-				for a in [-0.5,0.5]:
-					for b in [-0.5,0.5]:
-						var p:=Vector3.ZERO
-						p[(axis+1)%3]=a
-						p[(axis+2)%3]=b
-						p[axis]=-0.5
-						edges.append(p)
-						p[axis]=0.5
-						edges.append(p)
-			host.grid.visible=true
-			host.grid.position=Vector3.ZERO
-			host.grid.mesh=host.lines(edges,Color("71849a"))
-			var parts:=Lib.boxes(cells[layer.selected].keys())
-			for b:AABB in parts: v.block(b.get_center(),b.size,"67c5b6" if layer.selected==0 else "ffab57")
-			host.model.mesh=null if parts.is_empty() else v.surface.commit()
-			status.text="Left draw / right erase   •   %d cells\nMiddle drag to orbit   •   F4 to exit"%cells[layer.selected].size()
-		2:
-			v.custom(Lib.geometry[selected(voxel_shapes)],faces,Vector3.ZERO,Vector3.ONE,0,"ffffff")
-			host.model.mesh=v.surface.commit()
-
 func draw_canvas()->void:
 	var width:=canvas.size.x/16.0
 	for z in 16:
 		for x in 16:
 			var color:Color
-			if tabs.current_tab==0:
-				var k:=x+16*z+int(slice.value)*256
-				color=Color("203246")
-				if cells[1-layer.selected].has(k): color=Color("526176")
-				if cells[layer.selected].has(k): color=Color("67c5b6" if layer.selected==0 else "ffab57")
-			else: color=draft.get_pixelv(Lib.tile_pos(int(tile_id.value))+Vector2i(x,z))
+			color=draft.get_pixelv(Lib.tile_pos(int(tile_id.value))+Vector2i(x,z))
 			canvas.draw_rect(Rect2(Vector2(x,z)*width,Vector2.ONE*(width-1)),color)
 
 func select_pixel_tile(event:InputEvent,sheet:TextureRect,spin:SpinBox)->void:
@@ -325,22 +254,16 @@ func paint_canvas(event:InputEvent)->void:
 		stroke=event.pressed
 		if not stroke: return
 		last_pixel=Vector2i(-1,-1)
-		if tabs.current_tab==0: remember()
-		elif event.button_index==1: remember_sprite()
+		if event.button_index==1: remember_sprite()
 	elif not event is InputEventMouseMotion or not stroke: return
 	var pixel:=Vector2i(event.position*16/canvas.size.x)
 	if not Rect2i(0,0,16,16).has_point(pixel) or pixel==last_pixel: return
 	last_pixel=pixel
 	var erase:bool=event.button_mask&MOUSE_BUTTON_MASK_RIGHT!=0
-	if tabs.current_tab==0:
-		var k:=pixel.x+16*pixel.y+int(slice.value)*256
-		if erase: cells[layer.selected].erase(k)
-		else: cells[layer.selected][k]=true
-	else:
-		var pos:=Lib.tile_pos(int(tile_id.value))+pixel
-		if erase: picker.color=draft.get_pixelv(pos)
-		else: draft.set_pixelv(pos,picker.color)
-		sheet_view.texture.update(draft)
+	var pos:=Lib.tile_pos(int(tile_id.value))+pixel
+	if erase: picker.color=draft.get_pixelv(pos)
+	else: draft.set_pixelv(pos,picker.color)
+	sheet_view.texture.update(draft)
 	refresh()
 
 func remember_sprite()->void:
@@ -367,58 +290,301 @@ func save_sheet()->void:
 	Lib.texture.update(Lib.atlas)
 	status.text="Saved sprites.png"
 
+func decimal(r:Control,spin:SpinBox)->void:
+	field(r,spin,0,1,0)
+	spin.step=0.001
+	spin.custom_minimum_size.x=92
+
+func mesh()->Dictionary:
+	return meshes[layer.selected]
+
+func load_shape(id:String)->void:
+	shape_id.text=id
+	if id!="": select_id(shape_list,id)
+	meshes=[Poly.empty(),Poly.empty()] if id=="" else [Lib.shapes[id].visual.duplicate(true),Lib.shapes[id].collision.duplicate(true)]
+	layer.select(0)
+	undo.clear()
+	redo.clear()
+	update_mesh()
+
+func remember()->void:
+	undo.append(meshes.duplicate(true))
+	if undo.size()>48: undo.pop_front()
+	redo.clear()
+
+func restore(source:Array,target:Array)->void:
+	if source.is_empty(): return
+	target.append(meshes.duplicate(true))
+	meshes=source.pop_back()
+	update_mesh()
+
+func copy_collision()->void:
+	remember()
+	meshes[1]=meshes[0].duplicate(true)
+	layer.select(1)
+	update_mesh()
+
+func clear_layer()->void:
+	remember()
+	meshes[layer.selected]=Poly.empty()
+	update_mesh()
+
+func lathe()->void:
+	remember()
+	meshes[layer.selected]=Poly.revolve([[0,lower.value*0.005],[1,upper.value*0.005]],int(radial.value))
+	update_mesh()
+
+func update_mesh()->void:
+	chosen.clear()
+	points.clear()
+	polygons.clear()
+	for i in mesh().vertices.size(): points.add_item("Vertex %d"%i)
+	for i in mesh().faces.size(): polygons.add_item("F%d   %s"%[i,mesh().faces[i]])
+	sync_vertex()
+
+func sync_vertex()->void:
+	if points.selected>=0:
+		var p:=Poly.vertex(mesh(),points.selected)
+		for i in 3: fields[i].set_value_no_signal(p[i])
+	refresh()
+
+func move_vertex(value:float,axis:int)->void:
+	if points.selected<0: return
+	remember()
+	mesh().vertices[points.selected][axis]=value
+	refresh()
+
+func add_vertex()->void:
+	remember()
+	var i:=Poly.add(mesh(),Vector3(fields[0].value,fields[1].value,fields[2].value))
+	update_mesh()
+	points.select(i)
+	sync_vertex()
+
+func delete_vertex()->void:
+	var n:=points.selected
+	if n<0: return
+	remember()
+	mesh().vertices.remove_at(n)
+	var keep:=[]
+	for f in mesh().faces:
+		if f.has(n): continue
+		for i in f.size():
+			if f[i]>n: f[i]-=1
+		keep.append(f)
+	mesh().faces=keep
+	update_mesh()
+
+func make_face()->void:
+	if chosen.size() not in [3,4]:
+		status.text="Shift-click 3 or 4 different vertices in order."
+		return
+	remember()
+	mesh().faces.append(chosen.duplicate())
+	update_mesh()
+	polygons.select(polygons.item_count-1)
+	refresh()
+
+func flip_face()->void:
+	if polygons.selected<0: return
+	remember()
+	var n:=polygons.selected
+	mesh().faces[n].reverse()
+	update_mesh()
+	polygons.select(n)
+	refresh()
+
+func delete_face()->void:
+	if polygons.selected<0: return
+	remember()
+	mesh().faces.remove_at(polygons.selected)
+	update_mesh()
+
+func save_shape()->void:
+	var id:=shape_id.text
+	if not Store.valid_id(id) or meshes[0].faces.is_empty() or not Poly.valid(meshes[0]) or not Poly.valid(meshes[1]):
+		status.text="Check the ID, missing faces or degenerate triangles."
+		return
+	Lib.shapes[id]={"visual":meshes[0].duplicate(true),"collision":meshes[1].duplicate(true)}
+	for spec in Lib.voxels.values():
+		if spec.shape==id and not Poly.compatible(meshes[0],spec.faces): spec.faces=Poly.mappings(meshes[0],0)
+	select_id(shape_list,id)
+	select_id(voxel_shapes,id)
+	voxel_id.text=id+"_voxel"
+	change_shape()
+	status.text="Saved shape "+id if Lib.save()==OK else "Could not write shape."
+
+func refresh()->void:
+	handles.queue_redraw()
+	canvas.queue_redraw()
+	mapping_view.queue_redraw()
+	if tabs.current_tab not in [0,2]: return
+	var volume:=Volume.new()
+	var editing:=tabs.current_tab==0
+	var m:Dictionary=mesh() if editing else Lib.shapes[selected(voxel_shapes)].visual
+	if not editing and not Poly.compatible(m,faces): return
+	var tint:="ffffff"
+	if editing: tint="67c5b6" if layer.selected==0 else "ffab57"
+	volume.custom({"visual":m,"collision":Poly.empty()},Poly.mappings(m,0) if editing else faces,Vector3.ZERO,Vector3.ONE,0,tint)
+	host.model.mesh=volume.surface.commit() if not m.faces.is_empty() else null
+	if editing: status.text="%d vertices   •   %d faces\nSelection %s"%[m.vertices.size(),m.faces.size(),chosen]
+
+func screen(m:Dictionary,i:int)->Vector2:
+	return host.camera.unproject_position(Poly.vertex(m,i)-Vector3.ONE*0.5)
+
+func draw_handles()->void:
+	if tabs.current_tab not in [0,2]: return
+	var editing:=tabs.current_tab==0
+	var m:Dictionary=mesh() if editing else Lib.shapes[selected(voxel_shapes)].visual
+	var n:=polygons.selected if editing else face.selected
+	if n>=0 and n<m.faces.size():
+		var f:Array=m.faces[n]
+		for i in f.size():
+			var p:=screen(m,f[i])
+			handles.draw_line(p,screen(m,f[(i+1)%f.size()]),Color("ffbb3c"),2,true)
+			if not editing: point_label(handles,p,f[i],i==corner.selected)
+	if editing:
+		for i in m.vertices.size():
+			var p:=screen(m,i)
+			if p.x<330: continue
+			if chosen.has(i) or points.selected==i: point_label(handles,p,i,true)
+			else: handles.draw_circle(p,3,Color("d4f7ff"))
+
+func point_label(control:Control,p:Vector2,index:int,active:bool)->void:
+	control.draw_circle(p,6,Color("ffac2e") if active else Color.WHITE)
+	control.draw_string(ThemeDB.fallback_font,p+Vector2(8,-6),"V%d"%index,HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color.WHITE)
+
+func pointer(event:InputEvent)->void:
+	if event is InputEventMouseButton and event.button_index==1:
+		dragging=false
+		if not event.pressed: return
+		var distance:=14.0
+		var best:=-1
+		for i in mesh().vertices.size():
+			var d:=screen(mesh(),i).distance_to(event.position)
+			if d<distance:
+				distance=d
+				best=i
+		if best<0: return
+		points.select(best)
+		if event.shift_pressed:
+			if chosen.has(best): chosen.erase(best)
+			elif chosen.size()<4: chosen.append(best)
+		else:
+			var p:=Poly.vertex(mesh(),best)-Vector3.ONE*0.5
+			drag_plane=Plane(host.camera.basis.z,p)
+			var hit:Variant=drag_plane.intersects_ray(host.camera.project_ray_origin(event.position),host.camera.project_ray_normal(event.position))
+			if hit!=null:
+				remember()
+				drag_offset=p-hit
+				dragging=true
+		sync_vertex()
+	if event is InputEventMouseMotion and dragging and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
+		var hit:Variant=drag_plane.intersects_ray(host.camera.project_ray_origin(event.position),host.camera.project_ray_normal(event.position))
+		if hit==null or points.selected<0: return
+		var p:Vector3=(hit+drag_offset+Vector3.ONE*0.5).clamp(Vector3.ZERO,Vector3.ONE)
+		mesh().vertices[points.selected]=[p.x,p.y,p.z]
+		sync_vertex()
+
 func load_voxel(id:String)->void:
 	voxel_id.text=id
 	select_id(voxel_list,id)
 	select_id(voxel_shapes,Lib.voxels[id].shape)
-	faces=Lib.voxels[id].faces.duplicate()
+	faces=Lib.voxels[id].faces.duplicate(true)
+	update_faces()
+
+func change_shape()->void:
+	faces=Poly.mappings(Lib.shapes[selected(voxel_shapes)].visual,int(tile.value))
+	update_faces()
+
+func update_faces()->void:
+	face.clear()
+	for i in faces.size(): face.add_item("Face %d"%i)
 	sync_face()
 
 func sync_face()->void:
-	var value:=int(faces[face.selected])
-	tile.set_value_no_signal(value%64)
-	rotation.select(value/64)
+	corner.clear()
+	if face.selected<0: return
+	var f:Array=Lib.shapes[selected(voxel_shapes)].visual.faces[face.selected]
+	for n in f: corner.add_item("Vertex %d"%n)
+	tile.set_value_no_signal(faces[face.selected][0])
+	sync_uv()
+
+func sync_uv()->void:
+	var uv:Array=faces[face.selected][1][corner.selected]
+	u.set_value_no_signal(uv[0])
+	v.set_value_no_signal(uv[1])
 	refresh()
 
 func set_face()->void:
-	faces[face.selected]=int(tile.value)+64*rotation.selected
+	if face.selected<0 or corner.selected<0: return
+	faces[face.selected][0]=int(tile.value)
+	faces[face.selected][1][corner.selected]=[u.value,v.value]
 	refresh()
 
 func all_faces()->void:
-	faces.fill(faces[face.selected])
+	for item in faces: item[0]=int(tile.value)
 	refresh()
+
+func rotate_uv()->void:
+	for uv in faces[face.selected][1]:
+		var x:float=uv[0]
+		uv[0]=1-uv[1]
+		uv[1]=x
+	sync_uv()
+
+func uv_point(uv:Array)->Vector2:
+	return Vector2(42,14)+Vector2(uv[0],uv[1])*208
+
+func draw_mapping()->void:
+	if face.selected<0: return
+	var src:=Rect2(Vector2(Lib.tile_pos(int(tile.value))),Vector2(16,16))
+	mapping_view.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+	mapping_view.draw_texture_rect_region(Lib.texture,Rect2(42,14,208,208),src)
+	var coords:Array=faces[face.selected][1]
+	var f:Array=Lib.shapes[selected(voxel_shapes)].visual.faces[face.selected]
+	for i in coords.size():
+		var p:=uv_point(coords[i])
+		mapping_view.draw_line(p,uv_point(coords[(i+1)%coords.size()]),Color("fff1a1"),2)
+		point_label(mapping_view,p,f[i],i==corner.selected)
+
+func paint_uv(event:InputEvent)->void:
+	if event is InputEventMouseButton and event.pressed and event.button_index==1:
+		var coords:Array=faces[face.selected][1]
+		for i in coords.size():
+			if uv_point(coords[i]).distance_to(event.position)<10:
+				corner.select(i)
+				sync_uv()
+				return
+	elif not (event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_LEFT): return
+	var p:Vector2=((event.position-Vector2(42,14))/208.0).clamp(Vector2.ZERO,Vector2.ONE)
+	u.set_value_no_signal(p.x)
+	v.set_value_no_signal(p.y)
+	set_face()
 
 func save_voxel()->void:
 	var id:=voxel_id.text
 	if not Store.valid_id(id):
 		status.text="Use a lowercase voxel ID."
 		return
-	Lib.voxels[id]={"shape":selected(voxel_shapes),"faces":faces.duplicate()}
+	Lib.voxels[id]={"shape":selected(voxel_shapes),"faces":faces.duplicate(true)}
 	select_id(voxel_list,id)
 	host.reload_voxels(id)
 	status.text="Saved to Prefabs catalog." if Lib.save()==OK else "Could not write voxel."
 
-func sculpt(pos:Vector2,erase:bool)->void:
-	var origin:Vector3=host.camera.project_ray_origin(pos)
+func pick_face(pos:Vector2)->void:
+	var m:Dictionary=Lib.shapes[selected(voxel_shapes)].visual
 	var ray:Vector3=host.camera.project_ray_normal(pos)
+	var origin:Vector3=host.camera.project_ray_origin(pos)+Vector3.ONE*0.5
 	var nearest:=INF
-	var point:=Vector3.ZERO
-	for b:AABB in Lib.boxes(cells[layer.selected].keys()):
-		var hit:Variant=b.intersects_ray(origin,ray)
-		if hit==null or origin.distance_squared_to(hit)>=nearest: continue
-		nearest=origin.distance_squared_to(hit)
-		point=hit+ray*(0.001 if erase else -0.001)
-	if nearest==INF:
-		if erase: return
-		var plane:=Plane(Vector3.UP,(slice.value+0.5)/16.0-0.5)
-		var hit:Variant=plane.intersects_ray(origin,ray)
-		if hit==null: return
-		point=hit
-	var p:=Vector3i(((point+Vector3.ONE*0.5)*16).floor())
-	if p[p.min_axis_index()]<0 or p[p.max_axis_index()]>=16: return
-	remember()
-	var k:=p.x+p.z*16+p.y*256
-	if erase: cells[layer.selected].erase(k)
-	else: cells[layer.selected][k]=true
-	slice.set_value_no_signal(p.y)
-	refresh()
+	var index:=-1
+	for i in m.faces.size():
+		var f:Array=m.faces[i]
+		for k in range(1,f.size()-1):
+			var hit:Variant=Geometry3D.ray_intersects_triangle(origin,ray,Poly.vertex(m,f[0]),Poly.vertex(m,f[k]),Poly.vertex(m,f[k+1]))
+			if hit!=null and origin.distance_squared_to(hit)<nearest:
+				nearest=origin.distance_squared_to(hit)
+				index=i
+	if index>=0:
+		face.select(index)
+		sync_face()

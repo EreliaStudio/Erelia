@@ -178,29 +178,32 @@ func check_workshop()->void:
 func check_voxels()->void:
 	const Lib=preload("res://voxel_library.gd")
 	Lib.initialize()
-	var cells:={}
-	Lib.stamp(cells,Vector3i.ZERO,Vector3i(16,16,16),false,1,false)
-	assert(Lib.boxes(cells.keys()).size()==1)
-	Lib.stamp(cells,Vector3i(2,2,0),Vector3i(12,12,16),false,1,true)
-	var frame:=Lib.boxes(cells.keys())
-	for b:AABB in frame: assert(not b.has_point(Vector3.ZERO))
-	var v:=Volume.new()
-	v.voxel("window",Vector3.ZERO,Vector3.ONE,1,"ffffff")
-	assert(not v.collisions.is_empty())
-	var bar:=false
-	for b in v.collisions:
-		assert(not b.has_point(Vector3(0,0.25,0.25)))
-		if b.has_point(Vector3.ZERO): bar=true
-	assert(bar)
+	for shape in Lib.shapes.values():
+		assert(Lib.Poly.valid(shape.visual) and Lib.Poly.valid(shape.collision))
+	var m:Dictionary=Lib.shapes.slope.visual
+	var maps:=Lib.Poly.mappings(m,3)
+	maps[0][1][0]=[0.125,0.875]
+	assert(maps[1][1][0]!=maps[0][1][0])
+	var visible:=Volume.new()
+	visible.custom({"visual":m,"collision":Lib.Poly.empty()},maps,Vector3.ZERO,Vector3.ONE,0,"ffffff")
+	assert(visible.collisions.is_empty())
+	var uv:PackedVector2Array=visible.surface.commit_to_arrays()[Mesh.ARRAY_TEX_UV]
+	assert(uv[0].is_equal_approx((Vector2(48.5,0.5)+Vector2(0.125,0.875)*15)/128))
 	var valley:=Valley.new()
 	var owner:=Vector2i.ZERO
-	valley.register_boxes(owner,[AABB(Vector3(15.75,0,-0.5),Vector3(1,2,1))])
-	assert(valley.prefab_floor(Vector2(16,0),0,0)==-INF)
-	valley.release_boxes(owner)
-	assert(valley.prefab_floor(Vector2(16,0),0,0)==0)
-	var empty:=Volume.new()
-	empty.custom({"visual":frame,"collision":[]},[1,2,3,4,5,6],Vector3.ZERO,Vector3.ONE,0,"ffffff")
-	assert(empty.collisions.is_empty())
-	var arrays:=empty.surface.commit_to_arrays()
-	for uv:Vector2 in arrays[Mesh.ARRAY_TEX_UV]:
-		assert(uv.x>=0.125 and uv.x<0.875 and uv.y>=0 and uv.y<0.125)
+	for rotation in 4:
+		var volume:=Volume.new()
+		volume.voxel("slope",Vector3(16,0.5,0),Vector3.ONE,rotation,"ffffff")
+		valley.register_boxes(owner,volume.collisions)
+		for t in [0.17,0.33,0.61,0.89]:
+			var p:=Vector3(16,0,0)+Vector3(0.03,0,0.5-t).rotated(Vector3.UP,rotation*PI/2)
+			assert(absf(valley.prefab_floor(Vector2(p.x,p.z),maxf(0,t-0.15),0)-t)<0.001)
+		valley.release_boxes(owner)
+		assert(valley.prefab_floor(Vector2(16,0),0,0)==0)
+	var window:=Volume.new()
+	window.voxel("window",Vector3.ZERO,Vector3.ONE,1,"ffffff")
+	var bar:=false
+	for tri in window.collisions:
+		assert(Geometry3D.ray_intersects_triangle(Vector3(2,0.25,0.25),Vector3.LEFT,tri[0],tri[1],tri[2])==null)
+		if Geometry3D.ray_intersects_triangle(Vector3(2,0,0),Vector3.LEFT,tri[0],tri[1],tri[2])!=null: bar=true
+	assert(bar)

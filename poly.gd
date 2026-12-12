@@ -1,0 +1,97 @@
+extends RefCounted
+
+# Normalized XYZ coordinates. Faces reference shared vertex indices in perimeter order.
+static func empty()->Dictionary:
+	return {"vertices":[],"faces":[]}
+
+static func vertex(mesh:Dictionary,i:int)->Vector3:
+	var p:Array=mesh.vertices[i]
+	return Vector3(p[0],p[1],p[2])
+
+static func add(mesh:Dictionary,p:Vector3)->int:
+	p=p.clamp(Vector3.ZERO,Vector3.ONE)
+	mesh.vertices.append([p.x,p.y,p.z])
+	return mesh.vertices.size()-1
+
+static func box(mesh:Dictionary,lo:Vector3,hi:Vector3)->void:
+	var start:int=mesh.vertices.size()
+	for i in 8:
+		add(mesh,lo+(hi-lo)*Vector3(i&1,(i>>1)&1,i>>2))
+	for quad in [[0,2,3,1],[4,5,7,6],[0,4,6,2],[1,3,7,5],[2,6,7,3],[0,1,5,4]]:
+		var f:=[]
+		for k in quad: f.append(start+k)
+		mesh.faces.append(f)
+
+static func revolve(profile:Array,sides:int)->Dictionary:
+	var mesh:=empty()
+	for ring in profile.size():
+		var radius:float=profile[ring][1]
+		var y:float=profile[ring][0]
+		for k in sides:
+			var a:=k*TAU/sides
+			add(mesh,Vector3(0.5+radius*cos(a),y,0.5+radius*sin(a)))
+		if ring>0:
+			for k in sides:
+				var p:=(ring-1)*sides+k
+				var q:=(ring-1)*sides+(k+1)%sides
+				mesh.faces.append([p,p+sides,q+sides,q])
+	var end:=(profile.size()-1)*sides
+	for k in range(1,sides-1):
+		mesh.faces.append([0,k,k+1])
+		mesh.faces.append([end,end+k+1,end+k])
+	return mesh
+
+static func examples()->Dictionary:
+	var cube:=empty()
+	box(cube,Vector3.ZERO,Vector3.ONE)
+	var wedge:={"vertices":[[0,0,0],[1,0,0],[0,0,1],[1,0,1],[0,1,0],[1,1,0]],"faces":[[0,4,5,1],[0,2,4],[1,5,3],[4,2,3,5],[0,1,3,2]]}
+	var window:=empty()
+	for x in [0.0,0.86]: box(window,Vector3(x,0,0.32),Vector3(x+0.14,1,0.68))
+	for y in [0.0,0.86]:
+		box(window,Vector3(0.14,y,0.32),Vector3(0.86,y+0.14,0.68))
+	box(window,Vector3(0.47,0.14,0.45),Vector3(0.53,0.86,0.55))
+	box(window,Vector3(0.14,0.47,0.45),Vector3(0.86,0.53,0.55))
+	var stairs:=empty()
+	for k in 4: box(stairs,Vector3(0,0,k*0.25),Vector3(1,1-k*0.25,(k+1)*0.25))
+	var base:=revolve([[0.16,0.48],[0.25,0.48],[0.48,0.31],[0.58,0.35],[0.66,0.31],[1,0.31]],12)
+	box(base,Vector3.ZERO,Vector3(1,0.16,1))
+	return {"cube":cube,"slope":wedge,"stairs":stairs,"column_base":base,"column":revolve([[0,0.31],[1,0.31]],12),"barrel":revolve([[0,0.39],[0.18,0.46],[0.5,0.5],[0.82,0.46],[1,0.39]],12),"window":window}
+
+static func valid(mesh:Variant)->bool:
+	if not mesh is Dictionary or not mesh.get("vertices") is Array or not mesh.get("faces") is Array: return false
+	for p in mesh.vertices:
+		if not p is Array or p.size()!=3: return false
+		for n in p:
+			if typeof(n) not in [TYPE_INT,TYPE_FLOAT] or n<0 or n>1: return false
+	for f in mesh.faces:
+		if not f is Array or f.size() not in [3,4]: return false
+		for i in f.size():
+			var n:Variant=f[i]
+			if typeof(n) not in [TYPE_INT,TYPE_FLOAT] or n<0 or n>=mesh.vertices.size() or floorf(n)!=n: return false
+			f[i]=int(n)
+		for j in range(1,f.size()-1):
+			var a:=vertex(mesh,f[0])
+			if (vertex(mesh,f[j])-a).cross(vertex(mesh,f[j+1])-a).length_squared()<1e-14: return false
+	return true
+
+static func mapping(face:Array,tile:int)->Array:
+	var uv:=[]
+	for i in face.size(): uv.append([[0,1],[0,0],[1,0],[1,1]][i].duplicate())
+	return [tile,uv]
+
+static func mappings(mesh:Dictionary,tile:int)->Array:
+	var result:=[]
+	for f in mesh.faces: result.append(mapping(f,tile))
+	return result
+
+static func compatible(mesh:Dictionary,maps:Variant)->bool:
+	if not maps is Array or maps.size()!=mesh.faces.size(): return false
+	for i in maps.size():
+		var entry:Variant=maps[i]
+		if not entry is Array or entry.size()!=2 or typeof(entry[0]) not in [TYPE_INT,TYPE_FLOAT] or entry[0]<0 or entry[0]>=64: return false
+		if not entry[1] is Array or entry[1].size()!=mesh.faces[i].size(): return false
+		for uv in entry[1]:
+			if not uv is Array or uv.size()!=2: return false
+			for n in uv:
+				if typeof(n) not in [TYPE_INT,TYPE_FLOAT] or n<0 or n>1: return false
+	return true

@@ -17,14 +17,17 @@ var owner_cells:Dictionary={}
 
 func register_boxes(owner:Vector2i,boxes:Array)->void:
 	var keys:={}
-	for bounds:AABB in boxes:
+	for primitive in boxes:
+		var bounds:AABB
+		if primitive is AABB: bounds=primitive
+		else: bounds=AABB(primitive[0],Vector3.ZERO).expand(primitive[1]).expand(primitive[2])
 		for x in range(roundi(bounds.position.x),roundi(bounds.end.x)+1):
 			for z in range(roundi(bounds.position.z),roundi(bounds.end.z)+1):
 				var key:=Vector2i(x,z)
 				keys[key]=true
 				if not collision_cells.has(key): collision_cells[key]={}
 				if not collision_cells[key].has(owner): collision_cells[key][owner]=[]
-				collision_cells[key][owner].append(bounds)
+				collision_cells[key][owner].append(primitive)
 	owner_cells[owner]=keys
 
 func release_boxes(owner:Vector2i)->void:
@@ -38,11 +41,32 @@ func prefab_floor(p:Vector2,current:float,terrain:float)->float:
 	if not collision_cells.has(key): return terrain
 	var top:=terrain
 	var ceiling:=INF
+	var crossings:={}
 	for owner in collision_cells[key].values():
-		for b:AABB in owner:
+		for b in owner:
+			if b is PackedVector3Array:
+				var hit:Variant=Geometry3D.ray_intersects_triangle(Vector3(p.x,4096,p.y),Vector3.DOWN,b[0],b[1],b[2])
+				if hit==null: continue
+				var normal:Vector3=(b[1]-b[0]).cross(b[2]-b[0])
+				var y:=snappedf(hit.y,0.0001)
+				var bit:=1 if normal.y>0 else 2
+				crossings[y]=int(crossings.get(y,0))|bit
+				continue
 			if p.x<b.position.x or p.x>=b.end.x or p.y<b.position.z or p.y>=b.end.z: continue
 			if b.end.y<=current+0.501: top=maxf(top,b.end.y)
 			else: ceiling=minf(ceiling,b.position.y)
+	var heights:=crossings.keys()
+	heights.sort()
+	var bottom:=INF
+	for y in heights:
+		if crossings[y]==3: continue
+		if crossings[y]==2:
+			bottom=minf(bottom,y)
+		else:
+			if y<=current+0.501: top=maxf(top,y)
+			else: ceiling=minf(ceiling,minf(bottom,y))
+			bottom=INF
+	ceiling=minf(ceiling,bottom)
 	return -INF if top+1.8>ceiling else top
 
 var pending:Dictionary={}

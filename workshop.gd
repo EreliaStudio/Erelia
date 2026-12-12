@@ -370,13 +370,14 @@ func rotate_part()->void:
 func _unhandled_input(event:InputEvent)->void:
 	if not active: return
 	if assets.tabs.current_tab!=3:
+		if assets.tabs.current_tab==0: assets.pointer(event)
+		if assets.tabs.current_tab==2 and event is InputEventMouseButton and event.pressed and event.button_index==1: assets.pick_face(event.position)
+		assets.handles.queue_redraw()
 		if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
 			yaw-=event.relative.x*0.008
 			pitch=clampf(pitch+event.relative.y*0.008,-1.5,1.5)
 			orient()
 		if event is InputEventMouseButton and event.pressed:
-			if assets.tabs.current_tab==0 and event.button_index in [1,2]:
-				assets.sculpt(event.position,event.button_index==2)
 			if event.button_index==MOUSE_BUTTON_WHEEL_UP: distance=maxf(0.5,distance/1.1)
 			if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: distance=minf(12,distance*1.1)
 			orient()
