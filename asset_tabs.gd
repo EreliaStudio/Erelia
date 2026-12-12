@@ -20,6 +20,8 @@ var handles:=Control.new()
 var dragging:=false
 var drag_plane:=Plane()
 var drag_offset:=Vector3.ZERO
+var level:=SpinBox.new()
+var factor:=SpinBox.new()
 var radial:=SpinBox.new()
 var upper:=SpinBox.new()
 var lower:=SpinBox.new()
@@ -118,15 +120,22 @@ func setup(owner)->void:
 	field(r,radial,3,48,12)
 	field(r,lower,1,100,100)
 	field(r,upper,1,100,65)
-	host.button(panel,"Replace layer with tapered cylinder",lathe)
+	r=row()
+	host.button(r,"Tapered cylinder",lathe)
+	host.button(r,"Round cube",round_cube)
+	note("Horizontal cut Y   /   Ring scale %")
+	r=row()
+	decimal(r,level)
+	level.value=0.5
+	level.value_changed.connect(func(_value): handles.queue_redraw())
+	field(r,factor,1,200,90)
+	host.button(r,"Cut",cut)
+	host.button(r,"Scale",scale_ring)
 	r=row()
 	host.button(r,"Undo",func(): restore(undo,redo))
 	host.button(r,"Redo",func(): restore(redo,undo))
 	host.button(r,"Visual → collision",copy_collision)
 	host.button(panel,"Save shape",save_shape)
-	note("Drag a vertex to move it.
-Middle drag to orbit. Wheel to zoom.
-Coordinates range from 0 to 1 m.")
 	panel=panels[1]
 	note("SPRITESHEET    /    8 × 8 tiles")
 	sheet_view.custom_minimum_size=Vector2(256,256)
@@ -186,8 +195,8 @@ Each face has independent UVs.")
 	canvas.draw.connect(draw_canvas)
 	canvas.gui_input.connect(paint_canvas)
 	host.hud.add_child(canvas)
-	status.position=Vector2(15,646)
-	status.size=Vector2(294,68)
+	status.position=Vector2(15,665)
+	status.size=Vector2(294,54)
 	status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	status.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	host.hud.add_child(status)
@@ -334,6 +343,28 @@ func lathe()->void:
 	meshes[layer.selected]=Poly.revolve([[0,lower.value*0.005],[1,upper.value*0.005]],int(radial.value))
 	update_mesh()
 
+func round_cube(amount:=1.0)->void:
+	var result:=Poly.round_box(mesh(),int(radial.value),amount)
+	if result.is_empty():
+		status.text="Use a unit cube and a multiple of four sides."
+		return
+	remember()
+	meshes[layer.selected]=result
+	update_mesh()
+
+func cut()->void:
+	if level.value<=0 or level.value>=1: return
+	var result:=Poly.cut(mesh(),level.value)
+	if not Poly.valid(result): return
+	remember()
+	meshes[layer.selected]=result
+	update_mesh()
+
+func scale_ring()->void:
+	remember()
+	Poly.scale_ring(mesh(),level.value,factor.value/100.0)
+	update_mesh()
+
 func update_mesh()->void:
 	chosen.clear()
 	points.clear()
@@ -436,6 +467,23 @@ func draw_handles()->void:
 	if tabs.current_tab not in [0,2]: return
 	var editing:=tabs.current_tab==0
 	var m:Dictionary=mesh() if editing else Lib.shapes[selected(voxel_shapes)].visual
+	for axis in 3:
+		for x in [-0.5,0.5]:
+			for y in [-0.5,0.5]:
+				var p:=Vector3.ZERO
+				p[axis]=-0.5
+				p[(axis+1)%3]=x
+				p[(axis+2)%3]=y
+				var a:Vector2=host.camera.unproject_position(p)
+				p[axis]=0.5
+				handles.draw_dashed_line(a,host.camera.unproject_position(p),Color("8cc0d077"),1,5)
+	if editing:
+		for polygon in m.faces:
+			for j in polygon.size():
+				var a:int=polygon[j]
+				var b:int=polygon[(j+1)%polygon.size()]
+				var highlight:bool=absf(m.vertices[a][1]-level.value)<0.00001 and absf(m.vertices[b][1]-level.value)<0.00001
+				handles.draw_line(screen(m,a),screen(m,b),Color("ffb64f") if highlight else Color("10395536"),2 if highlight else 1,true)
 	var n:=polygons.selected if editing else face.selected
 	if n>=0 and n<m.faces.size():
 		var f:Array=m.faces[n]

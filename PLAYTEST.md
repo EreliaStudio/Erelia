@@ -58,3 +58,7 @@ Press F4. The four tabs share a local library. Save before switching assets. Cha
 4. Prefabs. Pick the saved voxel in the catalog above the brush. Place with left click. Use R for a quarter turn, Shift+R for placed voxels. Paint tints the mapped sprite. Set the anchor and save. Open portico for a working example. With custom collisions, uncheck Block the anchor cell to avoid an extra obstacle.
 
 The local library is in user://polygon_library.json and user://sprites.png, one directory above the prefab folder. Copy all three together when moving machines. Regenerate with Next World to rebuild existing sectors. The walking controller samples the collision triangles vertically at the character centre, using the existing headroom and step limit. Use closed meshes with consistent outward normals. The editor does not repair non-manifold geometry or self-intersections.
+
+### Barrel exercise
+
+Load cube, type a new ID, select 12 sides and click Round cube. Cut at Y values 0.5, 0.18 and 0.82. Set Y to 0 and scale to 78%, then repeat at 1. Scale the rings at 0.18 and 0.82 to 92%. Copy visual geometry to collision and save the shape. In Voxels use tile 5 for the wood, mapping side V to 1 minus the vertex height, and tile 6 for the lids with X and Z as UV. Save the voxel. Both mesh layers must remain within the unit cube. The dashed frame represents the boundary.

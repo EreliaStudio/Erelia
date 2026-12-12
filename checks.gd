@@ -9,6 +9,7 @@ func _initialize()->void:
 	check_prefabs()
 	check_workshop()
 	check_voxels()
+	check_barrel()
 	var a:=Valley.new()
 	var b:=Valley.new()
 	a.generate()
@@ -207,3 +208,24 @@ func check_voxels()->void:
 		assert(Geometry3D.ray_intersects_triangle(Vector3(2,0.25,0.25),Vector3.LEFT,tri[0],tri[1],tri[2])==null)
 		if Geometry3D.ray_intersects_triangle(Vector3(2,0,0),Vector3.LEFT,tri[0],tri[1],tri[2])!=null: bar=true
 	assert(bar)
+
+func check_barrel()->void:
+	const Poly=preload("res://poly.gd")
+	var mesh:=Poly.round_box(Poly.examples().cube,12,1)
+	assert(mesh.vertices.size()==24)
+	for y in [0.5,0.18,0.82]: mesh=Poly.cut(mesh,y)
+	for y in [0.0,1.0]: Poly.scale_ring(mesh,y,0.78)
+	for y in [0.18,0.82]: Poly.scale_ring(mesh,y,0.92)
+	assert(mesh.vertices.size()==60 and mesh.faces.size()==68 and Poly.valid(mesh))
+	var incidence:={}
+	for face in mesh.faces:
+		for i in face.size():
+			var a:int=face[i]
+			var b:int=face[(i+1)%face.size()]
+			var key:=Vector2i(mini(a,b),maxi(a,b))
+			incidence[key]=incidence.get(key,0)+1
+	for n in incidence.values(): assert(n==2)
+	Poly.scale_ring(mesh,0.5,2)
+	assert(Poly.valid(mesh))
+	mesh.vertices[0][1]=1.01
+	assert(not Poly.valid(mesh))

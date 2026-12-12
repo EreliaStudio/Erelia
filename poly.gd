@@ -95,3 +95,60 @@ static func compatible(mesh:Dictionary,maps:Variant)->bool:
 			for n in uv:
 				if typeof(n) not in [TYPE_INT,TYPE_FLOAT] or n<0 or n>1: return false
 	return true
+
+# Subdivide the four vertical panels of a unit cube before circularizing both rims.
+static func round_box(mesh:Dictionary,sides:int,amount:float)->Dictionary:
+	if sides%4!=0 or mesh.vertices.size()!=8 or mesh.faces.size()!=6: return {}
+	var corners:={}
+	for p in mesh.vertices:
+		for n in p:
+			if n!=0 and n!=1: return {}
+		corners[Vector3(p[0],p[1],p[2])]=true
+	if corners.size()!=8: return {}
+	var result:=empty()
+	for y in 2:
+		for k in sides:
+			var angle:=k*TAU/sides+PI/4
+			var radial:=Vector3(cos(angle),0,sin(angle))
+			var edge:=radial*0.5/maxf(absf(radial.x),absf(radial.z))
+			add(result,Vector3(0.5,y,0.5)+edge.lerp(radial*0.5,clampf(amount,0,1)))
+	for k in sides:
+		var j:=(k+1)%sides
+		result.faces.append([k,k+sides,j+sides,j])
+	for k in range(1,sides-1):
+		result.faces.append([0,k,k+1])
+		result.faces.append([sides,sides+k+1,sides+k])
+	return result
+
+static func cut(mesh:Dictionary,height:float)->Dictionary:
+	var out:Dictionary=mesh.duplicate(true)
+	var edges:={}
+	out.faces=[]
+	for f in mesh.faces:
+		var bottom:=[]
+		var top:=[]
+		for j in f.size():
+			var first:int=f[j]
+			var second:int=f[(j+1)%f.size()]
+			var a:=vertex(mesh,first)
+			var b:=vertex(mesh,second)
+			if a.y<=height: bottom.append(first)
+			if a.y>=height: top.append(first)
+			if (a.y-height)*(b.y-height)<0:
+				var key:=Vector2i(mini(first,second),maxi(first,second))
+				if not edges.has(key): edges[key]=add(out,a.lerp(b,(height-a.y)/(b.y-a.y)))
+				bottom.append(edges[key])
+				top.append(edges[key])
+		if top.size()<3 or bottom.size()<3 or top==bottom:
+			out.faces.append(f.duplicate())
+			continue
+		for part in [bottom,top]:
+			if part.size()<=4: out.faces.append(part)
+			else:
+				for j in range(1,part.size()-1): out.faces.append([part[0],part[j],part[j+1]])
+	return out
+
+static func scale_ring(mesh:Dictionary,height:float,factor:float)->void:
+	for p in mesh.vertices:
+		if absf(p[1]-height)<0.00001:
+			for i in [0,2]: p[i]=clampf(0.5+(p[i]-0.5)*factor,0,1)
