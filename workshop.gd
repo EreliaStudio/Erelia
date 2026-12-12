@@ -2,6 +2,8 @@ extends Node3D
 signal closed
 const Store=preload("res://prefab_store.gd")
 const Volume=preload("res://volume.gd")
+var assets:=preload("res://asset_tabs.gd").new()
+var voxel_choice:=OptionButton.new()
 var camera:=Camera3D.new()
 var model:=MeshInstance3D.new()
 var grid:=MeshInstance3D.new()
@@ -72,7 +74,7 @@ func _ready()->void:
 	hud.add_child(bg)
 	column.position=Vector2(18,14)
 	column.custom_minimum_size.x=288
-	column.add_theme_constant_override("separation",7)
+	column.add_theme_constant_override("separation",4)
 	hud.add_child(column)
 	label("ERELIA   /   Prefab Studio",22)
 	var files:=row()
@@ -91,7 +93,8 @@ func _ready()->void:
 	column.add_child(random_yaw)
 	random_yaw.toggled.connect(func(_value): changed=true)
 	solid.toggled.connect(func(_value): changed=true)
-	label("BUILD")
+	reload_voxels("")
+	column.add_child(voxel_choice)
 	var bar:=row()
 	for t in ["Place","Erase","Paint","Anchor"]: tools.add_item(t)
 	for s in ["1 m","0.5 m","0.25 m","0.125 m"]: sizes.add_item(s)
@@ -139,7 +142,18 @@ func _ready()->void:
 	hud.add_child(confirm)
 	confirm.confirmed.connect(func(): pending.call())
 	refresh()
-	load_item("pine")
+	load_item("portico")
+	assets.setup(self)
+
+func reload_voxels(id:String)->void:
+	voxel_choice.clear()
+	voxel_choice.add_item("Basic shapes + colour")
+	for key in Volume.Library.voxels:
+		voxel_choice.add_item(key)
+		if key==id: voxel_choice.select(voxel_choice.item_count-1)
+
+func voxel_name(b:Array)->String:
+	return b[9] if b.size()==10 else ""
 
 func refresh()->void:
 	catalog=Store.catalog()
@@ -256,7 +270,7 @@ func rebuild()->void:
 	var v:=Volume.new()
 	for b in blocks:
 		var bounds:=box(b)
-		Store.draw_shape(v,bounds.get_center(),bounds.size,b[6],Store.shape(b),Store.turns(b))
+		Store.draw_shape(v,bounds.get_center(),bounds.size,b[6],Store.shape(b),Store.turns(b),voxel_name(b))
 	model.mesh=null if blocks.is_empty() else v.surface.commit()
 	var pts:=[]
 	for i in range(-12,13):
@@ -296,7 +310,7 @@ func pick(pos:Vector2)->Dictionary:
 		normal[axis]=signf(local[axis])
 	var side:=pow(0.5,sizes.selected)
 	var size:=Vector3.ONE*side
-	if shapes.selected==3: size.y*=0.5
+	if shapes.selected==3 and voxel_choice.selected==0: size.y*=0.5
 	if index<0:
 		var hit:Variant=Plane(Vector3.UP,anchor.y).intersects_ray(origin,ray)
 		if hit==null: return {}
@@ -309,7 +323,12 @@ func pick(pos:Vector2)->Dictionary:
 		var bounds:=box(blocks[index])
 		for i in 3:
 			if i!=axis and bounds.size[i]<=side: center[i]=bounds.get_center()[i]
-	return {"index":index,"point":point.snapped(Vector3.ONE*side*0.5),"block":[center.x,center.y,center.z,size.x,size.y,size.z,paint.color.to_html(false),shapes.selected,turns]}
+	var b:=[center.x,center.y,center.z,size.x,size.y,size.z,paint.color.to_html(false),shapes.selected,turns]
+	if voxel_choice.selected>0:
+		b[6]="ffffff"
+		b[7]=0
+		b.append(voxel_choice.get_item_text(voxel_choice.selected))
+	return {"index":index,"point":point.snapped(Vector3.ONE*side*0.5),"block":b}
 
 func apply_hit(hit:Dictionary,mode:int)->void:
 	if hit.is_empty(): return
@@ -339,7 +358,7 @@ func preview(pos:Vector2)->void:
 	var v:=Volume.new()
 	var bounds:=box(b)
 	if tools.selected==3: v.block(hit.point,Vector3.ONE*0.14,"ffb821")
-	else: Store.draw_shape(v,bounds.get_center(),bounds.size*1.012,"ff5555" if tools.selected==1 else "63e7ef",Store.shape(b),Store.turns(b))
+	else: Store.draw_shape(v,bounds.get_center(),bounds.size*1.012,"ff5555" if tools.selected==1 else "63e7ef",Store.shape(b),Store.turns(b),voxel_name(b))
 	ghost.mesh=v.surface.commit()
 	ghost.visible=true
 
@@ -350,6 +369,18 @@ func rotate_part()->void:
 
 func _unhandled_input(event:InputEvent)->void:
 	if not active: return
+	if assets.tabs.current_tab!=3:
+		if event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
+			yaw-=event.relative.x*0.008
+			pitch=clampf(pitch+event.relative.y*0.008,-1.5,1.5)
+			orient()
+		if event is InputEventMouseButton and event.pressed:
+			if assets.tabs.current_tab==0 and event.button_index in [1,2]:
+				assets.sculpt(event.position,event.button_index==2)
+			if event.button_index==MOUSE_BUTTON_WHEEL_UP: distance=maxf(0.5,distance/1.1)
+			if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: distance=minf(12,distance*1.1)
+			orient()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if get_viewport().gui_get_focus_owner() is LineEdit: return
 		if event.keycode==KEY_R:
@@ -357,7 +388,7 @@ func _unhandled_input(event:InputEvent)->void:
 				var hit:=pick(get_viewport().get_mouse_position())
 				if not hit.is_empty() and hit.index>=0:
 					var b:Array=blocks[hit.index]
-					if Store.shape(b) in [1,2]:
+					if Store.shape(b) in [1,2] or b.size()==10:
 						remember()
 						b[8]=(Store.turns(b)+1)%4
 						rebuild()

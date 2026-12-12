@@ -207,6 +207,7 @@ func toggle_workshop()->void:
 	workshop.visible=editing
 	workshop.hud.visible=editing
 	if editing:
+		valley.finish()
 		previous_hud=hud.visible
 		workshop.camera.make_current()
 	else:

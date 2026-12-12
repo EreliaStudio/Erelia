@@ -11,7 +11,7 @@ func _init()->void:
 		var anchor:=preload("res://prefab_store.gd").anchor(model)
 		var blocks:=[]
 		for b in model.blocks:
-			blocks.append([Vector3(b[0],b[1],b[2])-anchor,Vector3(b[3],b[4],b[5]),b[6],Store.shape(b),Store.turns(b)])
+			blocks.append([Vector3(b[0],b[1],b[2])-anchor,Vector3(b[3],b[4],b[5]),b[6],Store.shape(b),Store.turns(b),b[9] if b.size()==10 else ""])
 		models[id]={"random_yaw":model.get("random_yaw",false),"solid":model.solid,"blocks":blocks}
 
 static func valid(pool:Variant,catalog:Dictionary)->bool:
@@ -40,4 +40,4 @@ func draw(v:Volume,id:String,at:Vector3,s:float,rotation:=0)->void:
 	if id=="": return
 	for block in models[id].blocks:
 		var offset:Vector3=block[0]
-		Store.draw_shape(v,at+offset.rotated(Vector3.UP,rotation*PI/2)*s,block[1]*s,block[2],block[3],(block[4]+rotation)%4)
+		Store.draw_shape(v,at+offset.rotated(Vector3.UP,rotation*PI/2)*s,block[1]*s,block[2],block[3],(block[4]+rotation)%4,block[5])

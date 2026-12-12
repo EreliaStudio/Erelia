@@ -8,6 +8,7 @@ func _initialize()->void:
 	check_zones()
 	check_prefabs()
 	check_workshop()
+	check_voxels()
 	var a:=Valley.new()
 	var b:=Valley.new()
 	a.generate()
@@ -162,7 +163,7 @@ func check_workshop()->void:
 	for local_turn in 4:
 		for world_turn in 4:
 			var volume:=Volume.new()
-			catalog.models["probe"]={"solid":false,"blocks":[[Vector3.RIGHT,Vector3.ONE,"aaaaaa",1,local_turn]]}
+			catalog.models["probe"]={"solid":false,"blocks":[[Vector3.RIGHT,Vector3.ONE,"aaaaaa",1,local_turn,""]]}
 			catalog.draw(volume,"probe",Vector3.ZERO,1.0,world_turn)
 			var vertices:PackedVector3Array=volume.surface.commit_to_arrays()[Mesh.ARRAY_VERTEX]
 			var origin:=Vector3.RIGHT.rotated(Vector3.UP,world_turn*PI/2)
@@ -173,3 +174,33 @@ func check_workshop()->void:
 					found_top=true
 					assert((vertex-origin).dot(up_direction)>0.24)
 			assert(found_top)
+
+func check_voxels()->void:
+	const Lib=preload("res://voxel_library.gd")
+	Lib.initialize()
+	var cells:={}
+	Lib.stamp(cells,Vector3i.ZERO,Vector3i(16,16,16),false,1,false)
+	assert(Lib.boxes(cells.keys()).size()==1)
+	Lib.stamp(cells,Vector3i(2,2,0),Vector3i(12,12,16),false,1,true)
+	var frame:=Lib.boxes(cells.keys())
+	for b:AABB in frame: assert(not b.has_point(Vector3.ZERO))
+	var v:=Volume.new()
+	v.voxel("window",Vector3.ZERO,Vector3.ONE,1,"ffffff")
+	assert(not v.collisions.is_empty())
+	var bar:=false
+	for b in v.collisions:
+		assert(not b.has_point(Vector3(0,0.25,0.25)))
+		if b.has_point(Vector3.ZERO): bar=true
+	assert(bar)
+	var valley:=Valley.new()
+	var owner:=Vector2i.ZERO
+	valley.register_boxes(owner,[AABB(Vector3(15.75,0,-0.5),Vector3(1,2,1))])
+	assert(valley.prefab_floor(Vector2(16,0),0,0)==-INF)
+	valley.release_boxes(owner)
+	assert(valley.prefab_floor(Vector2(16,0),0,0)==0)
+	var empty:=Volume.new()
+	empty.custom({"visual":frame,"collision":[]},[1,2,3,4,5,6],Vector3.ZERO,Vector3.ONE,0,"ffffff")
+	assert(empty.collisions.is_empty())
+	var arrays:=empty.surface.commit_to_arrays()
+	for uv:Vector2 in arrays[Mesh.ARRAY_TEX_UV]:
+		assert(uv.x>=0.125 and uv.x<0.875 and uv.y>=0 and uv.y<0.125)

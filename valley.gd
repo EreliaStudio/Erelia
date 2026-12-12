@@ -12,6 +12,39 @@ var world:Island
 var chunks:Dictionary={}
 var trees:Array[Vector2]=[]
 var instances:Dictionary={}
+var collision_cells:Dictionary={}
+var owner_cells:Dictionary={}
+
+func register_boxes(owner:Vector2i,boxes:Array)->void:
+	var keys:={}
+	for bounds:AABB in boxes:
+		for x in range(roundi(bounds.position.x),roundi(bounds.end.x)+1):
+			for z in range(roundi(bounds.position.z),roundi(bounds.end.z)+1):
+				var key:=Vector2i(x,z)
+				keys[key]=true
+				if not collision_cells.has(key): collision_cells[key]={}
+				if not collision_cells[key].has(owner): collision_cells[key][owner]=[]
+				collision_cells[key][owner].append(bounds)
+	owner_cells[owner]=keys
+
+func release_boxes(owner:Vector2i)->void:
+	for key in owner_cells.get(owner,{}):
+		collision_cells[key].erase(owner)
+		if collision_cells[key].is_empty(): collision_cells.erase(key)
+	owner_cells.erase(owner)
+
+func prefab_floor(p:Vector2,current:float,terrain:float)->float:
+	var key:=Vector2i(p.round())
+	if not collision_cells.has(key): return terrain
+	var top:=terrain
+	var ceiling:=INF
+	for owner in collision_cells[key].values():
+		for b:AABB in owner:
+			if p.x<b.position.x or p.x>=b.end.x or p.y<b.position.z or p.y>=b.end.z: continue
+			if b.end.y<=current+0.501: top=maxf(top,b.end.y)
+			else: ceiling=minf(ceiling,b.position.y)
+	return -INF if top+1.8>ceiling else top
+
 var pending:Dictionary={}
 var host:Node3D
 var radius:int
@@ -86,7 +119,7 @@ func floor_at(p:Vector2,current:float)->float:
 	for span:Vector4i in spans_at(q.x,q.y):
 		var base:=span.x+(0.7 if span.z==BRIDGE else 0.0)
 		if current+1.8>base: floor_height=surface(span,p-Vector2(q))
-	return floor_height
+	return prefab_floor(p,current,floor_height)
 
 func abyss(p:Vector2)->bool:
 	var q:=Vector2i(p.round())
@@ -137,7 +170,7 @@ func wall(v:Volume,p:Vector2i,lo:int,hi:int,side:int)->void:
 	if hi>lo: v.block(Vector3(p.x,(hi+lo)*0.5,p.y),Vector3(1,hi-lo,1),world.zones.definition.cliff,false,1<<side)
 
 # Subtract solid neighbour spans, including those across sector boundaries.
-func build(data:Dictionary)->Array:
+func build(data:Dictionary)->Dictionary:
 	var v:=Volume.new()
 	var any:=false
 	for p:Vector2i in data:
@@ -156,9 +189,11 @@ func build(data:Dictionary)->Array:
 					wall(v,p,lo,mini(hi,n.x),side)
 					lo=maxi(lo,n.y-int(n.z>=WATER))
 				wall(v,p,lo,hi,side)
-	return v.surface.commit_to_arrays() if any else []
+	return {"arrays":v.surface.commit_to_arrays() if any else [],"boxes":v.collisions}
 
-func install(key:Vector2i,arrays:Array)->void:
+func install(key:Vector2i,result:Dictionary)->void:
+	var arrays:Array=result.arrays
+	register_boxes(key,result.boxes)
 	if arrays.is_empty(): return
 	var mesh:=ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
@@ -192,6 +227,7 @@ func stream(origins:Array)->void:
 	var keep:=desired(origins,radius+1)
 	for key in chunks.keys():
 		if keep.has(key): continue
+		release_boxes(key)
 		chunks.erase(key)
 		if instances.has(key):
 			instances[key].queue_free()
