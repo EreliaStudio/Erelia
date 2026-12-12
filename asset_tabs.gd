@@ -240,6 +240,8 @@ func select_id(list:OptionButton,id:String)->void:
 func switch(index:int)->void:
 	for i in 5: panels[i].visible=i==index
 	host.column.visible=index==5
+	host.palette.visible=index==5
+	if index==5: host.palette.refresh()
 	status.visible=index!=5
 	host.grid.visible=index==5
 	host.marker.visible=index==5

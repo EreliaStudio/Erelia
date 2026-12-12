@@ -41,6 +41,9 @@ static func initialize()->void:
 	if FileAccess.file_exists(IMPORT_PATH): imported=read_sheet(IMPORT_PATH)
 	rebuild_texture()
 	var examples:=Poly.examples()
+	var slab:=Poly.empty()
+	Poly.box(slab,Vector3.ZERO,Vector3(1,0.5,1))
+	examples.slab=slab
 	var tiles:={"neutral":0,"wood":1,"stone":2,"grass":3,"sand":4,"end_grain":6,"oak":7,"iron":15,"walnut":23,"brass":31}
 	for name in tiles: materials[name]=Slots.material(tiles[name])
 	for id in examples:
@@ -50,6 +53,8 @@ static func initialize()->void:
 		var name:String={"cube":"brick","stairs":"stone_stairs"}.get(id,id)
 		voxels[name]={"shape":id,"slots":Slots.bindings(surfaces,{},"wood" if id in ["cube","window"] else "stone")}
 	install_barrels()
+	for id in ["oak","walnut","grass","sand","stone"]:
+		voxels[id+"_block"]={"shape":"cube","slots":Slots.bindings(shapes.cube.surfaces,{},id)}
 	var path:=FILE if FileAccess.file_exists(FILE) else LEGACY
 	if FileAccess.file_exists(path):
 		var data:Variant=JSON.parse_string(FileAccess.get_file_as_string(path))

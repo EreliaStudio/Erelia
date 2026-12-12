@@ -203,6 +203,7 @@ func toggle_workshop()->void:
 		add_child(workshop)
 		workshop.closed.connect(toggle_workshop)
 	var editing:=not workshop.active
+	if not editing and workshop.building: workshop.set_building(false)
 	workshop.active=editing
 	workshop.visible=editing
 	workshop.hud.visible=editing

@@ -3,7 +3,16 @@ signal closed
 const Store=preload("res://prefab_store.gd")
 const Volume=preload("res://volume.gd")
 var assets:=preload("res://asset_tabs.gd").new()
-var voxel_choice:=OptionButton.new()
+var palette:=preload("res://creative_palette.gd").new()
+var background:=ColorRect.new()
+var building:=false
+var last_preview:=[]
+var held:=0
+var delay:=0.0
+var outline:=MeshInstance3D.new()
+var corner:Variant
+var region:=[]
+var clipboard:=[]
 var camera:=Camera3D.new()
 var model:=MeshInstance3D.new()
 var grid:=MeshInstance3D.new()
@@ -15,12 +24,7 @@ var library:=OptionButton.new()
 var title:=LineEdit.new()
 var random_yaw:=CheckBox.new()
 var solid:=CheckBox.new()
-var paint:=ColorPickerButton.new()
-var shapes:=OptionButton.new()
-var rotate_button:Button
 var turns:=0
-var tools:=OptionButton.new()
-var sizes:=OptionButton.new()
 var message:=Label.new()
 var coords:Array[SpinBox]=[]
 var catalog:Dictionary={}
@@ -59,7 +63,7 @@ func label(text:String,size:=15)->void:
 	column.add_child(l)
 
 func _ready()->void:
-	for child in [camera,model,grid,marker,ghost,hud]: add_child(child)
+	for child in [camera,model,grid,marker,ghost,outline,hud]: add_child(child)
 	var env:=Environment.new()
 	env.background_mode=Environment.BG_COLOR
 	env.background_color=Color("213344")
@@ -68,7 +72,11 @@ func _ready()->void:
 	env.ambient_light_energy=0.65
 	camera.environment=env
 	camera.fov=46
-	var bg:=ColorRect.new()
+	var translucent:=StandardMaterial3D.new()
+	translucent.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	translucent.albedo_color=Color(0.3,1,0.95,0.32)
+	ghost.material_override=translucent
+	var bg:=background
 	bg.color=Color("101c29")
 	bg.size=Vector2(324,720)
 	hud.add_child(bg)
@@ -93,29 +101,8 @@ func _ready()->void:
 	column.add_child(random_yaw)
 	random_yaw.toggled.connect(func(_value): changed=true)
 	solid.toggled.connect(func(_value): changed=true)
-	reload_voxels("")
-	column.add_child(voxel_choice)
-	var bar:=row()
-	for t in ["Place","Erase","Paint","Anchor"]: tools.add_item(t)
-	for s in ["1 m","0.5 m","0.25 m","0.125 m"]: sizes.add_item(s)
-	sizes.select(1)
-	for c in [tools,sizes,paint]:
-		c.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		bar.add_child(c)
-	paint.color=Color("7cbd59")
-	paint.edit_alpha=false
-	var parts:=row()
-	for shape in ["Cube","Stairs","Slope","Slab"]: shapes.add_item(shape)
-	parts.add_child(shapes)
-	shapes.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	rotate_button=button(parts,"R   0°",rotate_part)
-	var swatches:=row()
-	for hex in ["754b32","cd9557","30694a","79ae42","f2bc46","bf5150","619bac","f3ede0"]:
-		var chip:=button(swatches," ",func(): paint.color=Color(hex))
-		var style:=StyleBoxFlat.new()
-		style.bg_color=Color(hex)
-		style.set_corner_radius_all(4)
-		for state in ["normal","hover","pressed"]: chip.add_theme_stylebox_override(state,style)
+	label("BUILD    /    E to enter or leave",17)
+	label("ZQSD   Fly      Space / Shift   Up / down\nCtrl   Boost      Mouse   Look around\n1–9   Slots      Wheel   Cycle\nRight   Place      Left   Break\nMiddle   Pick voxel      R   Turn\nShift + R   Turn placed voxel\nA   Anchor      G   Toggle grid",15)
 	label("ANCHOR   •   X            Y            Z")
 	var axes:=row()
 	for i in 3:
@@ -137,20 +124,35 @@ func _ready()->void:
 	message.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	message.custom_minimum_size=Vector2(284,48)
 	column.add_child(message)
-	label("Left click   Apply tool\nRight click   Remove block\nMiddle drag   Orbit    •    Shift   Pan\nWheel   Zoom    •    1–4   Tools\nShift + R   Rotate placed stairs / slope",15)
+	label("B   Mark two corners     F   Fill\nCtrl+C / Ctrl+V   Copy / paste\nEsc   Return to inventory",15)
 	button(column,"Return to game    F4",leave)
 	hud.add_child(confirm)
 	confirm.confirmed.connect(func(): pending.call())
 	refresh()
 	load_item("portico")
+	hud.add_child(palette)
+	palette.setup(self)
 	assets.setup(self)
 
 func reload_voxels(id:String)->void:
-	voxel_choice.clear()
-	voxel_choice.add_item("Basic shapes + colour")
-	for key in Volume.Library.voxels:
-		voxel_choice.add_item(key)
-		if key==id: voxel_choice.select(voxel_choice.item_count-1)
+	palette.assign(palette.active,id)
+
+func set_building(enabled:bool)->void:
+	building=enabled
+	held=0
+	get_viewport().gui_release_focus()
+	Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if enabled else Input.MOUSE_MODE_VISIBLE
+	background.visible=not enabled
+	column.visible=not enabled and assets.tabs.current_tab==5
+	assets.tabs.visible=not enabled
+	palette.panel.visible=not enabled
+	palette.cross.visible=enabled
+	ghost.visible=false
+	outline.visible=false
+	camera.h_offset=0
+	if enabled: camera.rotation=Vector3(-pitch,yaw,0)
+	last_preview.clear()
+	palette.update_caption()
 
 func voxel_name(b:Array)->String:
 	return b[9] if b.size()==10 else ""
@@ -181,7 +183,8 @@ func load_item(id:String)->void:
 	history.clear()
 	future.clear()
 	changed=false
-	tools.select(0)
+	corner=null
+	region.clear()
 	frame()
 	rebuild()
 
@@ -276,7 +279,8 @@ func rebuild()->void:
 	for i in range(-12,13):
 		pts.append_array([Vector3(i,0,-12),Vector3(i,0,12),Vector3(-12,0,i),Vector3(12,0,i)])
 	grid.mesh=lines(pts,Color("4a6474"))
-	grid.position=anchor
+	grid.position=Vector3(0.5,0,0.5)
+	last_preview.clear()
 	var cross:=[]
 	for axis in [Vector3.RIGHT,Vector3.UP,Vector3.BACK]:
 		cross.append_array([-axis*0.65,axis*0.65])
@@ -286,6 +290,7 @@ func rebuild()->void:
 	marker.mesh=lines(cross,Color("ffb821"),true)
 	marker.position=anchor
 	ghost.visible=false
+	if palette.is_inside_tree(): palette.update_caption()
 	message.text="%d blocks   •   Grid at anchor height"%blocks.size()
 
 func pick(pos:Vector2)->Dictionary:
@@ -308,32 +313,27 @@ func pick(pos:Vector2)->Dictionary:
 		var axis:=local.abs().max_axis_index()
 		normal=Vector3.ZERO
 		normal[axis]=signf(local[axis])
-	var side:=pow(0.5,sizes.selected)
-	var size:=Vector3.ONE*side
-	if shapes.selected==3 and voxel_choice.selected==0: size.y*=0.5
 	if index<0:
-		var hit:Variant=Plane(Vector3.UP,anchor.y).intersects_ray(origin,ray)
-		if hit==null: return {}
+		var hit:Variant=Plane(Vector3.UP,0).intersects_ray(origin,ray)
+		if hit==null or origin.distance_to(hit)>96: return {}
 		point=hit
 		if ray.y>0: normal=Vector3.DOWN
-	var center:=point.snapped(Vector3.ONE*side)
-	var axis:=normal.abs().max_axis_index()
-	center[axis]=point[axis]+normal[axis]*size[axis]*0.5
+	var cell:Vector3=(point+normal*0.0001-Vector3.UP*0.5).round()
 	if index>=0:
 		var bounds:=box(blocks[index])
-		for i in 3:
-			if i!=axis and bounds.size[i]<=side: center[i]=bounds.get_center()[i]
-	var b:=[center.x,center.y,center.z,size.x,size.y,size.z,paint.color.to_html(false),shapes.selected,turns]
-	if voxel_choice.selected>0:
-		b[6]="ffffff"
-		b[7]=0
-		b.append(voxel_choice.get_item_text(voxel_choice.selected))
-	return {"index":index,"point":point.snapped(Vector3.ONE*side*0.5),"block":b}
+		var axis:=normal.abs().max_axis_index()
+		var edge:=bounds.get_center()[axis]+normal[axis]*(bounds.size[axis]+1)*0.5
+		var offset:=0.5 if axis==1 else 0.0
+		cell[axis]=ceilf(edge-offset-0.0001) if normal[axis]>0 else floorf(edge-offset+0.0001)
+	return {"index":index,"point":point.snapped(Vector3.ONE*0.5),"block":unit(cell)}
+
+func unit(cell:Vector3)->Array:
+	return [cell.x,cell.y+0.5,cell.z,1,1,1,"ffffff",0,turns,palette.ids[palette.active]]
 
 func apply_hit(hit:Dictionary,mode:int)->void:
 	if hit.is_empty(): return
 	var index:int=hit.index
-	if mode in [1,2] and index<0: return
+	if mode==1 and index<0: return
 	if mode==0:
 		if blocks.size()>=8192: return
 		var proposed:=box(hit.block).grow(-0.0001)
@@ -343,31 +343,49 @@ func apply_hit(hit:Dictionary,mode:int)->void:
 	match mode:
 		0: blocks.append(hit.block)
 		1: blocks.remove_at(index)
-		2: blocks[index][6]=paint.color.to_html(false)
 		3: anchor=hit.point
 	rebuild()
 
-func preview(pos:Vector2)->void:
-	var hit:=pick(pos)
+func target()->Dictionary:
+	return pick(get_viewport().get_visible_rect().size*0.5)
+
+func preview()->void:
+	var state:=[camera.global_transform,turns,palette.ids[palette.active]]
+	if state==last_preview: return
+	last_preview=state
+	var hit:=target()
 	ghost.visible=false
+	outline.visible=false
 	if hit.is_empty(): return
+	if hit.index>=0:
+		var bounds:=box(blocks[hit.index]).grow(0.005)
+		var points:=[]
+		for i in 8:
+			for mask in [1,2,4]:
+				if not i&mask: points.append_array([bounds.get_endpoint(i),bounds.get_endpoint(i|mask)])
+		outline.mesh=lines(points,Color("ffd777"))
+		outline.visible=true
 	var b:Array=hit.block
-	if tools.selected in [1,2]:
-		if hit.index<0: return
-		b=blocks[hit.index]
 	var v:=Volume.new()
-	var bounds:=box(b)
-	if tools.selected==3: v.block(hit.point,Vector3.ONE*0.14,"ffb821")
-	else: Store.draw_shape(v,bounds.get_center(),bounds.size*1.012,"ff5555" if tools.selected==1 else "63e7ef",Store.shape(b),Store.turns(b),voxel_name(b))
+	v.voxel(b[9],box(b).get_center(),Vector3.ONE,turns,"ffffff")
 	ghost.mesh=v.surface.commit()
 	ghost.visible=true
 
 func rotate_part()->void:
 	turns=(turns+1)%4
-	rotate_button.text="R   %d°"%(90*turns)
-	preview(get_viewport().get_mouse_position())
+	palette.update_caption()
 
 func _input(event:InputEvent)->void:
+	if active and assets.tabs.current_tab==5 and not confirm.visible:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode==KEY_ESCAPE or (event.keycode==KEY_E and not get_viewport().gui_get_focus_owner() is LineEdit):
+				set_building(not building if event.keycode==KEY_E else false)
+				get_viewport().set_input_as_handled()
+				return
+		if building and not (event is InputEventKey and event.keycode==KEY_F4):
+			build_input(event)
+			get_viewport().set_input_as_handled()
+			return
 	if active and event is InputEventMouseButton and event.button_index==1 and not event.pressed and assets.sketch.pulling:
 		assets.finish_pull()
 
@@ -386,37 +404,140 @@ func _unhandled_input(event:InputEvent)->void:
 			if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: distance=minf(12,distance*1.1)
 			orient()
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		if get_viewport().gui_get_focus_owner() is LineEdit: return
-		if event.keycode==KEY_R:
-			if event.shift_pressed:
-				var hit:=pick(get_viewport().get_mouse_position())
+
+func build_input(event:InputEvent)->void:
+	if event is InputEventMouseMotion:
+		yaw-=event.relative.x*0.003
+		pitch=clampf(pitch+event.relative.y*0.003,-1.55,1.55)
+		camera.rotation=Vector3(-pitch,yaw,0)
+	if event is InputEventMouseButton:
+		if not event.pressed:
+			if event.button_index==held: held=0
+			return
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP: palette.select(palette.active-1)
+			MOUSE_BUTTON_WHEEL_DOWN: palette.select(palette.active+1)
+			MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT:
+				held=event.button_index
+				apply_hit(target(),1 if held==1 else 0)
+				delay=0.36
+			MOUSE_BUTTON_MIDDLE: sample(target())
+	if not event is InputEventKey or not event.pressed or event.echo: return
+	if event.keycode>=KEY_1 and event.keycode<=KEY_9:
+		palette.select(event.keycode-KEY_1)
+	if event.ctrl_pressed:
+		match event.keycode:
+			KEY_Z: restore(history,future)
+			KEY_Y: restore(future,history)
+			KEY_S:
+				set_building(false)
+				save()
+			KEY_C: copy_region()
+			KEY_V:
+				var hit:=target()
+				if not hit.is_empty(): stamp(box(hit.block).get_center(),clipboard)
+		return
+	match event.keycode:
+		KEY_G: grid.visible=not grid.visible
+		KEY_A: apply_hit(target(),3)
+		KEY_B: mark(target())
+		KEY_F: fill_region()
+		KEY_R:
+			if not event.shift_pressed: rotate_part()
+			else:
+				var hit:=target()
 				if not hit.is_empty() and hit.index>=0:
 					var b:Array=blocks[hit.index]
-					if Store.shape(b) in [1,2] or b.size()==10:
+					if b.size()>=9:
 						remember()
 						b[8]=(Store.turns(b)+1)%4
 						rebuild()
-			else: rotate_part()
-		if event.keycode>=KEY_1 and event.keycode<=KEY_4: tools.select(event.keycode-KEY_1)
-		if event.ctrl_pressed and event.keycode==KEY_Z: restore(history,future)
-		if event.ctrl_pressed and event.keycode==KEY_Y: restore(future,history)
-		if event.ctrl_pressed and event.keycode==KEY_S: save()
-	if event is InputEventMouseMotion:
-		if event.button_mask&MOUSE_BUTTON_MASK_MIDDLE:
-			if event.shift_pressed:
-				focus+=camera.basis*Vector3(-event.relative.x,event.relative.y,0)*distance/800.0
-			else:
-				yaw-=event.relative.x*0.008
-				pitch=clampf(pitch+event.relative.y*0.008,-1.5,1.5)
-			orient()
-		preview(event.position)
-	if event is InputEventMouseButton and event.pressed:
-		get_viewport().gui_release_focus()
-		match event.button_index:
-			MOUSE_BUTTON_LEFT: apply_hit(pick(event.position),tools.selected)
-			MOUSE_BUTTON_RIGHT: apply_hit(pick(event.position),1)
-			MOUSE_BUTTON_WHEEL_UP: distance=maxf(0.4,distance*0.87)
-			MOUSE_BUTTON_WHEEL_DOWN: distance=minf(150,distance/0.87)
-		orient()
-		preview(event.position)
+
+func sample(hit:Dictionary)->void:
+	if hit.is_empty() or hit.index<0: return
+	var b:Array=blocks[hit.index]
+	var id:=voxel_name(b)
+	if id=="": id=["brick","stone_stairs","slope","slab"][Store.shape(b)]
+	if not Volume.Library.voxels.has(id): return
+	turns=Store.turns(b)
+	palette.assign(palette.active,id)
+
+func _process(delta:float)->void:
+	if not active or not building: return
+	if not get_window().has_focus():
+		held=0
+		return
+	var right:=int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_Q))
+	var up:=int(Input.is_key_pressed(KEY_SPACE))-int(Input.is_key_pressed(KEY_SHIFT))
+	var back:=int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_Z))
+	var move:=camera.basis*Vector3(right,0,back)+Vector3.UP*up
+	camera.position+=move.normalized()*delta*(15 if Input.is_key_pressed(KEY_CTRL) else 5)
+	if held and not Input.is_mouse_button_pressed(held): held=0
+	if held:
+		delay-=delta
+		if delay<=0:
+			apply_hit(target(),1 if held==1 else 0)
+			delay=0.15
+	preview()
+
+func mark(hit:Dictionary)->void:
+	if hit.is_empty(): return
+	var pos:=box(blocks[hit.index] if hit.index>=0 else hit.block).get_center()
+	var cell:=Vector3i((pos-Vector3.UP*0.5).round())
+	if corner==null:
+		corner=cell
+		region.clear()
+		palette.caption.text="First corner %s    •    B to set opposite corner"%cell
+	else:
+		region=[cell.min(corner),cell.max(corner)]
+		corner=null
+		palette.caption.text="Selection %s    •    F fill    Ctrl+C copy"%(region[1]-region[0]+Vector3i.ONE)
+
+func copy_region()->void:
+	if region.is_empty(): return
+	clipboard.clear()
+	for b in blocks:
+		if b.size()!=10 or box(b).size!=Vector3.ONE: continue
+		var cell:=Vector3i((box(b).get_center()-Vector3.UP*0.5).round())
+		if cell.clamp(region[0],region[1])!=cell: continue
+		var item:Array=b.duplicate()
+		var offset:Vector3i=cell-region[0]
+		for axis in 3: item[axis]=offset[axis]
+		clipboard.append(item)
+	palette.caption.text="Copied %d catalog voxels    •    Ctrl+V paste"%clipboard.size()
+
+func fill_region()->void:
+	if region.is_empty(): return
+	var extent:Vector3i=region[1]-region[0]+Vector3i.ONE
+	if extent.x*extent.y*extent.z>8192:
+		palette.caption.text="Selection exceeds 8192 cells"
+		return
+	var items:=[]
+	for x in extent.x:
+		for y in extent.y:
+			for z in extent.z: items.append(unit(Vector3(x,y,z)))
+	stamp(Vector3(region[0]),items)
+
+func stamp(origin:Vector3,items:Array)->void:
+	var occupied:={}
+	var legacy:=[]
+	for b in blocks:
+		if box(b).size==Vector3.ONE and (box(b).get_center()-Vector3.UP*0.5).round()==box(b).get_center()-Vector3.UP*0.5:
+			occupied[box(b).get_center()]=true
+		else: legacy.append(box(b))
+	var additions:=[]
+	for item in items:
+		var b:Array=item.duplicate()
+		for axis in 3: b[axis]+=origin[axis]
+		var bounds:=box(b)
+		if occupied.has(bounds.get_center()): continue
+		if legacy.any(func(other): return other.intersects(bounds.grow(-0.0001))): continue
+		occupied[bounds.get_center()]=true
+		additions.append(b)
+	if blocks.size()+additions.size()>8192:
+		palette.caption.text="Prefab exceeds 8192 cells"
+		return
+	if additions.is_empty(): return
+	remember()
+	blocks.append_array(additions)
+	rebuild()
