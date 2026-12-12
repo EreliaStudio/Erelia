@@ -63,6 +63,7 @@ func _initialize()->void:
 	call_deferred("exercise")
 
 func exercise()->void:
+	await check_cuts()
 	var game:=preload("res://frontier.tscn").instantiate()
 	root.add_child(game)
 	game.set_process(false)
@@ -284,3 +285,42 @@ func check_extrusions()->void:
 	assert(not free.append(Vector2(1.1,0)))
 	assert(free.append(Vector2.ZERO) and free.append(Vector2.ONE) and free.append(Vector2.RIGHT))
 	assert(not free.append(Vector2.DOWN))
+
+func signed_volume(m:Dictionary)->float:
+	const Poly=preload("res://poly.gd")
+	var sum:=0.0
+	for f in m.faces:
+		for i in range(1,f.size()-1):
+			sum+=Poly.vertex(m,f[0]).dot(Poly.vertex(m,f[i]).cross(Poly.vertex(m,f[i+1])))/6
+	return sum
+
+func check_cuts()->void:
+	const Poly=preload("res://poly.gd")
+	const Cut=preload("res://mesh_cut.gd")
+	const Sketch=preload("res://extrusion.gd")
+	var s:=Sketch.new()
+	s.face=2
+	s.cutting=true
+	s.path=PackedVector2Array([Vector2(.25,.25),Vector2(.75,.25),Vector2(.75,.75),Vector2(.25,.75)])
+	assert(s.close())
+	var cube:Dictionary=Poly.examples().cube
+	for resolution in [64,128]:
+		s.divisions=resolution
+		s.set_depth(1.0/resolution)
+		var pocket:=await Cut.subtract(root,cube,s.build(Poly.empty()))
+		assert(Cut.closed(pocket))
+		assert(absf(signed_volume(pocket)-(1-0.25/resolution))<0.00001)
+	s.set_depth(1.4)
+	var window:=await Cut.subtract(root,cube,s.build(Poly.empty()))
+	assert(Cut.closed(window) and absf(signed_volume(window)-0.75)<0.00001)
+	assert(s.set_surface(cube,cube.faces[1],true))
+	s.set_depth(0.25)
+	var pushed:=await Cut.subtract(root,cube,s.build(Poly.empty()))
+	assert(Cut.closed(pushed) and absf(signed_volume(pushed)-0.75)<0.00001)
+	assert(s.set_surface(pushed,pushed.faces[0],true))
+	s.set_depth(0.0625)
+	var again:=await Cut.subtract(root,pushed,s.build(Poly.empty()))
+	assert(Cut.closed(again) and signed_volume(again)<0.75)
+	var twisted:=cube.duplicate(true)
+	twisted.vertices[7][2]=0.9
+	assert(not s.set_surface(twisted,twisted.faces[1],true))

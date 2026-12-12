@@ -2,6 +2,10 @@ extends RefCounted
 const Lib=preload("res://voxel_library.gd")
 const Volume=preload("res://volume.gd")
 const Store=preload("res://prefab_store.gd")
+const Cut=preload("res://mesh_cut.gd")
+var operation:=OptionButton.new()
+var cut_ticket:=0
+var preview_mesh:Dictionary={}
 var sketch:=preload("res://extrusion.gd").new()
 var advanced:=CheckButton.new()
 var simple_panel:=VBoxContainer.new()
@@ -107,6 +111,9 @@ func setup(owner)->void:
 	panel.add_child(simple_panel)
 	panel.add_child(detail_panel)
 	panel=simple_panel
+	note("OPERATION")
+	option(panel,operation,["Add from cube","Cut from cube","Cut on model face","Push model face"])
+	operation.item_selected.connect(select_operation)
 	note("DRAWING FACE")
 	option(panel,plane_choice,["Bottom   Y = 0","Top   Y = 1","Front   Z = 1","Back   Z = 0","Left   X = 0","Right   X = 1"])
 	plane_choice.item_selected.connect(select_plane)
@@ -114,7 +121,7 @@ func setup(owner)->void:
 	grid_toggle.text="Snap points"
 	grid_toggle.button_pressed=true
 	r.add_child(grid_toggle)
-	option(r,spacing,["4 × 4","8 × 8","16 × 16","32 × 32"])
+	option(r,spacing,["4 × 4","8 × 8","16 × 16","32 × 32","64 × 64","128 × 128"])
 	spacing.select(1)
 	grid_toggle.toggled.connect(func(on):
 		sketch.snap=on
@@ -126,7 +133,7 @@ func setup(owner)->void:
 	r=row()
 	host.button(r,"Close outline",close_path)
 	host.button(r,"Cancel",cancel_path)
-	note("1   Click points on the face.\n2   Click the first point to close.\n3   Drag the gold arrow and release.\n\nRight click   Remove last point\nMiddle drag   Orbit    •    Wheel   Zoom")
+	note("1   Click points on the face.\n2   Click the first point to close.\n3   Drag the arrow and release.\n\nRight click   Remove last point\nMiddle drag   Orbit    •    Wheel   Zoom")
 	panel=detail_panel
 	detail_panel.visible=false
 	advanced.toggled.connect(func(on):
@@ -406,6 +413,8 @@ func scale_ring()->void:
 	update_mesh()
 
 func update_mesh()->void:
+	cut_ticket+=1
+	preview_mesh={}
 	sketch.clear()
 	chosen.clear()
 	points.clear()
@@ -496,7 +505,10 @@ func refresh()->void:
 	if tabs.current_tab not in [0,2]: return
 	var volume:=Volume.new()
 	var editing:=tabs.current_tab==0
-	var m:Dictionary=sketch.build(mesh()) if editing else Lib.shapes[selected(voxel_shapes)].visual
+	var m:Dictionary=mesh() if editing else Lib.shapes[selected(voxel_shapes)].visual
+	if editing:
+		if not sketch.cutting: m=sketch.build(mesh())
+		elif not preview_mesh.is_empty(): m=preview_mesh
 	if not editing and not Poly.compatible(m,faces): return
 	var tint:="ffffff"
 	if editing: tint="67c5b6" if layer.selected==0 else "ffab57"
@@ -505,7 +517,8 @@ func refresh()->void:
 	if editing:
 		status.text="%d vertices   •   %d faces"%[m.vertices.size(),m.faces.size()]
 		if advanced.button_pressed: status.text+="   %s"%[chosen]
-		elif sketch.closed: status.text="Drag the arrow    •    %.3f m"%sketch.depth
+		elif sketch.closed: status.text="Drag the arrow    •    %.5f m"%(-sketch.depth if sketch.cutting else sketch.depth)
+		elif operation.selected>=2 and not sketch.on_model: status.text="Click a planar model face."
 
 func screen(m:Dictionary,i:int)->Vector2:
 	return host.camera.unproject_position(Poly.vertex(m,i)-Vector3.ONE*0.5)
@@ -525,7 +538,7 @@ func draw_handles()->void:
 				p[axis]=0.5
 				handles.draw_dashed_line(a,host.camera.unproject_position(p),Color("8cc0d077"),1,5)
 	if editing and not advanced.button_pressed:
-		sketch.draw(handles,host.camera)
+		if operation.selected<2 or sketch.on_model: sketch.draw(handles,host.camera)
 		return
 	if editing:
 		for polygon in m.faces:
@@ -690,7 +703,14 @@ func pick_face(pos:Vector2)->void:
 		face.select(index)
 		sync_face()
 
+func select_operation(index:int)->void:
+	operation.select(index)
+	plane_choice.disabled=index>=2
+	sketch.cutting=index!=0
+	cancel_path()
+
 func select_plane(index:int)->void:
+	plane_choice.select(index)
 	sketch.face=index
 	cancel_path()
 	host.pitch=[0.78,-0.78,0.3,0.3,0.3,0.3][index]
@@ -706,6 +726,8 @@ func close_path()->void:
 	refresh()
 
 func cancel_path()->void:
+	cut_ticket+=1
+	preview_mesh={}
 	sketch.clear()
 	refresh()
 
@@ -713,7 +735,17 @@ func finish_pull()->void:
 	if not sketch.pulling: return
 	sketch.pulling=false
 	if sketch.depth<0.0001: return
-	var result:=sketch.build(mesh())
+	var result:Dictionary
+	if sketch.cutting:
+		cut_ticket+=1
+		var token:=cut_ticket
+		result=await Cut.subtract(host,mesh(),sketch.build(Poly.empty()))
+		if token!=cut_ticket: return
+		if result.is_empty():
+			cancel_path()
+			status.text="Cut failed or removed everything. Check the closed mesh."
+			return
+	else: result=sketch.build(mesh())
 	if not Poly.valid(result):
 		status.text="Invalid extrusion. Adjust the outline."
 		return
@@ -725,7 +757,9 @@ func sketch_pointer(event:InputEvent)->void:
 	var camera:Camera3D=host.camera
 	if event is InputEventMouseMotion:
 		if sketch.pulling:
+			var before:=sketch.depth
 			sketch.drag(camera,event.position)
+			if before!=sketch.depth and sketch.cutting: preview_cut()
 			refresh()
 		else: sketch.hover=sketch.hit(camera,event.position)
 	if not event is InputEventMouseButton: return
@@ -733,6 +767,11 @@ func sketch_pointer(event:InputEvent)->void:
 		if event.button_index==1: finish_pull()
 		return
 	if event.button_index==2:
+		cut_ticket+=1
+		preview_mesh={}
+		if operation.selected==3:
+			cancel_path()
+			return
 		if sketch.closed:
 			sketch.closed=false
 			sketch.pulling=false
@@ -740,6 +779,10 @@ func sketch_pointer(event:InputEvent)->void:
 		elif not sketch.path.is_empty(): sketch.path.resize(sketch.path.size()-1)
 		refresh()
 	if event.button_index!=1: return
+	if operation.selected>=2 and not sketch.on_model:
+		if sketch.pick_surface(mesh(),camera,event.position,operation.selected==3): refresh()
+		else: status.text="Select a planar face on the model."
+		return
 	if sketch.closed:
 		var tip:=sketch.tip(camera)
 		var base:=sketch.screen(camera,sketch.center(),sketch.depth)
@@ -749,7 +792,18 @@ func sketch_pointer(event:InputEvent)->void:
 			sketch.previous=sketch.depth
 		return
 	var p:=sketch.hit(camera,event.position)
-	if sketch.path.size()>=3 and (sketch.screen(camera,sketch.path[0]).distance_to(event.position)<12 or p==sketch.path[0]):
+	if sketch.path.size()>=3 and ((not sketch.snap and sketch.screen(camera,sketch.path[0]).distance_to(event.position)<8) or p==sketch.path[0]):
 		close_path()
 	elif not sketch.append(p): status.text="Choose a new point inside the highlighted face."
 	else: refresh()
+
+func preview_cut()->void:
+	cut_ticket+=1
+	var token:=cut_ticket
+	if sketch.depth<0.0001:
+		preview_mesh={}
+		return
+	var result:=await Cut.subtract(host,mesh(),sketch.build(Poly.empty()))
+	if token!=cut_ticket or not sketch.pulling: return
+	preview_mesh=result
+	refresh()
