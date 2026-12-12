@@ -6,7 +6,7 @@ func _initialize()->void:
 func run()->void:
 	var path:=ProjectSettings.globalize_path("res://../worlds")
 	DirAccess.make_dir_recursive_absolute(path)
-	var names:=["plains","forest","desert"]
+	var names:=["plains","forest","desert","swamp"]
 	for n in names.size():
 		var game:=preload("res://frontier.tscn").instantiate()
 		var valley=game.valley

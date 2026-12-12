@@ -1,5 +1,4 @@
 extends RefCounted
-const Plants=preload("res://plants.gd")
 
 const Volume = preload("res://volume.gd")
 const Valley = preload("res://valley.gd")
@@ -8,30 +7,6 @@ var v:=Volume.new()
 
 func grow(parent:Node3D, valley:Valley) -> void:
 	rng.seed=valley.world.world_seed
-	for x in range(-23,24):
-		for z in range(-23,20):
-			if x>=-5 and x<=-1: continue
-			if abs(z)<=2 or (x>=0 and x<=3): continue
-			if x>=4 and x<=11 and z>=3 and z<=14: continue
-			var p:=Vector2(x,z)
-			var h:=valley.floor_at(p,0)
-			if not is_finite(h): continue
-			var base:=Vector3(x,h,z)
-			var roll:=rng.randf()
-			var plant:=valley.world.plant(x,z)
-			if plant!="none":
-				if plant in ["pine","cactus"]: valley.trees.append(p)
-				Plants.draw(v,plant,base,rng.randf_range(0.65,1.35))
-			elif roll<0.16:
-				v.block(base+Vector3(0,0.12,0),Vector3(0.58,0.32,0.46),"828683")
-				v.block(base+Vector3(0.24,0.09,0.21),Vector3(0.35,0.18,0.23),"a5a394")
-			elif roll<0.64 and valley.world.zones.zone_at(x,z).plant=="pine":
-				for n in 3:
-					var offset:=Vector3(rng.randf_range(-0.4,0.4),0,rng.randf_range(-0.4,0.4))
-					var stem:=rng.randf_range(0.1,0.32)
-					v.block(base+offset+Vector3.UP*stem/2,Vector3(0.055,stem,0.055),"619044")
-					if roll<0.27:
-						v.block(base+offset+Vector3.UP*stem,Vector3(0.13,0.11,0.13),["fff1cb","ffc13d","df6050"][n])
 	for side in [-1,1]:
 		var z:float=side*1.38
 		v.block(Vector3(-0.5,2.64,z),Vector3(10,0.2,0.21),"6b412f")

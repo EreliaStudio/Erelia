@@ -1,5 +1,4 @@
 extends RefCounted
-const Plants=preload("res://plants.gd")
 
 const Volume = preload("res://volume.gd")
 const SIZE := 16
@@ -99,7 +98,7 @@ func can_walk(p:Vector2,current:float)->bool:
 	if absf(floor_at(p,current)-current)>0.501: return false
 	var q:=Vector2i(p.round())
 	var layers:=spans_at(q.x,q.y)
-	if not layers.is_empty() and layers[0].z==GRASS and plant_at(q) in ["pine","cactus"]: return false
+	if not layers.is_empty() and layers[0].z==GRASS and world.zones.plants.solid(world.prefab(q.x,q.y,false)): return false
 	for obstacle:Vector2 in BARS:
 		if obstacle.distance_to(p)<0.66: return false
 	for tree in trees:
@@ -112,14 +111,13 @@ func samples(p:Vector2,h:float)->Array:
 		result.append(floor_at(p.round()+d*0.499,h))
 	return result
 
-func plant_at(p:Vector2i)->String:
-	if maxi(absi(p.x),absi(p.y))<=24: return "none"
-	return world.plant(p.x,p.y)
-
 func cap(v:Volume,p:Vector2i,s:Vector4i)->void:
-	var color:=world.shade(p.x,p.y,s.y) if s.z==GRASS or s.z==RAMP else str(COLORS[s.z][0])
+	var color:=world.shade(p.x,p.y,s.y) if s.z in [GRASS,RAMP,WATER] else str(COLORS[s.z][0])
 	var c:=Vector3(p.x,s.y,p.y)
-	if s.z==GRASS: Plants.draw(v,plant_at(p),c,1.0)
+	if s.z in [GRASS,WATER]:
+		var water:=s.z==WATER
+		var id:=world.prefab(p.x,p.y,water)
+		world.zones.plants.draw(v,id,c-Vector3.UP*(0.2 if water else 0.0),1.0)
 	match s.z:
 		STEPS:
 			for i in 4:

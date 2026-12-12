@@ -20,14 +20,20 @@ Generation stages are fixed in this version. All workers sample immutable settin
 
 1. The world seed sets the outline and underside independently of the biome.
 2. A Perlin field at the biome frequency selects neighbouring zone anchors. List zones in ascending order of **at**. Anchors are noise values, not percentages. Values outside the range select the nearest endpoint.
-3. Each zone samples its own Perlin field using its stable ID. Height is the base elevation plus noise times relief. Smooth interpolation blends neighbouring heights. The dominant zone supplies a surface palette and plant type.
+3. Each zone samples its own Perlin field using its stable ID. Height is the base elevation plus noise times relief. Smooth interpolation blends neighbouring heights. The dominant zone supplies a surface palette and weighted prefab pool.
 4. River width sets the outer channel half-width in metres. Flooded zones turn elevations at or below zero into water. The central crossing and tunnel remain reserved for traversal tests.
-5. The ground renderer samples plant density per cell. Supported types are pine, cactus, reed and none. Flight uses representative larger clusters. The cliff colour controls the exposed rock layer.
+5. The ground renderer samples plant density per cell. Each successful density roll selects one weighted prefab. Flight uses representative larger clusters. The cliff colour controls the exposed rock layer.
 
-Plains includes golden grassland, meadow and grove. Forest includes clearing, deep forest and marsh. Desert includes mesa, dunes and oasis. No specific zone area or connectivity is guaranteed.
+Plains includes golden grassland, meadow and grove. Forest includes clearing, deep forest and marsh. Desert includes mesa, dunes and oasis. Swamp includes backwater, reed beds and willow groves. No specific zone area or connectivity is guaranteed.
 
-Run `godot --resolution 1152x648 --script worlds.gd` to capture three successive worlds. World IDs 1, 2 and 3 use plains, forest and desert respectively. Each scene is freed before the next one loads. The script saves 144 JPEG frames per world to ../worlds for 24 fps playback. To try the first biome interactively, run `Erelia.exe -- --biome=plains`.
+Run `godot --resolution 1152x648 --script worlds.gd` to capture four successive worlds. World IDs 1 through 4 use plains, forest, desert and swamp respectively. Each scene is freed before the next one loads. The script saves 144 JPEG frames per world to ../worlds for 24 fps playback. To try the first biome interactively, run `Erelia.exe -- --biome=plains`.
 
 ## Next World
 
-Click Next World in the upper right to generate a fresh island. The default sequence cycles through plains, forest and desert. Each click advances the world ID and picks a seed unused in this session. The HUD shows both numbers. The party and checkpoint reset to the crossing. Flight stays enabled if active and starts from the new overview. Repeated clicks during loading are ignored. Explicit --biome and --profile overrides pin the biome while seeds change. Restarting restores world.json.
+Click Next World in the upper right to generate a fresh island. The default sequence cycles through plains, forest, desert and swamp. Each click advances the world ID and picks a seed unused in this session. The HUD shows both numbers. The party and checkpoint reset to the crossing. Flight stays enabled if active and starts from the new overview. Repeated clicks during loading are ignored. Explicit --biome and --profile overrides pin the biome while seeds change. Restarting restores world.json.
+
+## Weighted prefab placement
+
+Use `Erelia.exe -- --biome=swamp` to test the wetland world directly. Each zone defines a per-cell density and a prefab pool. For example, `"density": 0.12, "prefabs": {"willow": 7, "snag": 2, "reed": 3}` gives a flat eligible land cell a 7% chance of willow, 2% of snag and 3% of reed. Use an empty object for no decoration. The biome can configure water independently via water_density, water_prefabs and water_color. Density and selection use separate coordinate hashes so streaming order cannot change a choice.
+
+The shared prefabs.json catalog defines each object as local cuboids [x, y, z, width, height, depth, hex color] relative to its ground anchor. The solid flag blocks the anchor cell for walking. Editing a profile can reference any bundled entry. Adding catalog models requires repackaging the game. The starting route is reserved and flight displays a coarser sample.

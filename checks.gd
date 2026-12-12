@@ -6,6 +6,7 @@ const Traveler = preload("res://traveler.gd")
 
 func _initialize()->void:
 	check_zones()
+	check_prefabs()
 	var a:=Valley.new()
 	var b:=Valley.new()
 	a.generate()
@@ -94,7 +95,7 @@ func exercise()->void:
 
 func check_zones()->void:
 	const generator=preload("res://zones.gd")
-	for name in ["plains","forest","desert"]:
+	for name in ["plains","forest","desert","swamp"]:
 		var path:="res://%s.json"%name
 		var data:Dictionary=generator.read(path)
 		assert(generator.valid(data))
@@ -112,3 +113,27 @@ func check_zones()->void:
 				assert(a.zone_at(x,z).id==b.zone_at(x,z).id)
 				if a.zone_at(x,z).id!=c.zone_at(x,z).id: changed=true
 		assert(seen.size()==3 and changed)
+
+func check_prefabs()->void:
+	const Catalog=preload("res://plants.gd")
+	var catalog:=Catalog.new()
+	var pool:={"willow":7,"snag":2,"reed":3}
+	assert(Catalog.valid(pool,catalog.models))
+	assert(not Catalog.valid({"missing":1},catalog.models))
+	assert(not Catalog.valid({"willow":0},catalog.models))
+	assert(Catalog.choose({},0.3)=="")
+	assert(Catalog.choose(pool,0.2)=="willow")
+	assert(Catalog.choose(pool,0.6)=="snag")
+	assert(Catalog.choose(pool,0.9)=="reed")
+	assert(catalog.solid("willow") and not catalog.solid("reed"))
+	var one:=Valley.new().world
+	var two:=Valley.new().world
+	var choices:={}
+	for x in range(30,90):
+		for z in range(30,90):
+			var id:=one.prefab(x,z,false)
+			if id!="": choices[Vector2i(x,z)]=id
+	assert(not choices.is_empty())
+	var points:=choices.keys()
+	points.reverse()
+	for p in points: assert(two.prefab(p.x,p.y,false)==choices[p])

@@ -63,7 +63,7 @@ func rim()->void:
 	return_party(Vector3(x,valley.world.profile(x,0).x,0))
 	yaw=-PI/2
 
-const BIOMES:=["plains","forest","desert"]
+const BIOMES:=["plains","forest","desert","swamp"]
 var next_button:=Button.new()
 var seed_label:=Label.new()
 var used_seeds:Dictionary={}

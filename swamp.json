@@ -1,0 +1,70 @@
+{
+  "id": "swamp",
+  "frequency": 0.007,
+  "river_width": 12,
+  "cliff": "645542",
+  "zones": [
+    {
+      "id": "backwater",
+      "at": -0.32,
+      "height": -2,
+      "relief": 4,
+      "frequency": 0.018,
+      "surface": [
+        "718c52",
+        "587b43",
+        "6d843e"
+      ],
+      "flood": true,
+      "density": 0.13,
+      "prefabs": {
+        "snag": 2,
+        "reed": 7
+      }
+    },
+    {
+      "id": "reed_bed",
+      "at": 0,
+      "height": 0.6,
+      "relief": 4,
+      "frequency": 0.018,
+      "surface": [
+        "768933",
+        "687d33",
+        "849547"
+      ],
+      "flood": true,
+      "density": 0.21,
+      "prefabs": {
+        "reed": 10,
+        "willow": 2,
+        "snag": 1
+      }
+    },
+    {
+      "id": "willow_grove",
+      "at": 0.32,
+      "height": 5,
+      "relief": 6,
+      "frequency": 0.018,
+      "surface": [
+        "426334",
+        "528040",
+        "406332"
+      ],
+      "flood": true,
+      "density": 0.12,
+      "prefabs": {
+        "willow": 7,
+        "snag": 2,
+        "reed": 3
+      }
+    }
+  ],
+  "water_prefabs": {
+    "lily": 5,
+    "reed": 1
+  },
+  "water_density": 0.06,
+  "water_color": "337972"
+}

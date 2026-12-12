@@ -1,21 +1,36 @@
 extends RefCounted
 
 const Volume=preload("res://volume.gd")
+var models:Dictionary={}
 
-static func draw(v:Volume,kind:String,at:Vector3,s:float)->void:
-	match kind:
-		"pine":
-			v.block(at+Vector3.UP*1.6*s,Vector3(0.55,3.2,0.55)*s,"633b29")
-			for i in 4:
-				var width:=3.4-i*0.75
-				v.block(at+Vector3.UP*(2+i)*s,Vector3(width,1.3,width)*s,["194c42","226145","378355","62a95a"][i])
-		"cactus":
-			v.block(at+Vector3.UP*1.25*s,Vector3(0.54,2.5,0.54)*s,"428452")
-			for sign_x in [-1,1]:
-				var elbow:=at+Vector3(0.43*sign_x,1.1+sign_x*0.29,0)*s
-				v.block(elbow,Vector3(0.66,0.34,0.34)*s,"45884a")
-				v.block(elbow+Vector3(0.26*sign_x,0.31,0)*s,Vector3(0.34,0.8,0.34)*s,"51964f")
-		"reed":
-			for i in 3:
-				var h:=0.6+0.18*i
-				v.block(at+Vector3(0.16*i-0.16,h/2,0)*s,Vector3(0.1,h,0.12)*s,"9fbb4a")
+func _init()->void:
+	var catalog:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://prefabs.json"))
+	for id in catalog:
+		var model:Dictionary=catalog[id]
+		var blocks:=[]
+		for b in model.blocks:
+			blocks.append([Vector3(b[0],b[1],b[2]),Vector3(b[3],b[4],b[5]),b[6]])
+		models[id]={"solid":model.solid,"blocks":blocks}
+
+static func valid(pool:Variant,catalog:Dictionary)->bool:
+	if not pool is Dictionary: return false
+	for id in pool:
+		if not catalog.has(id) or typeof(pool[id]) not in [TYPE_INT,TYPE_FLOAT] or pool[id]<=0: return false
+	return true
+
+static func choose(pool:Dictionary,roll:float)->String:
+	var total:=0.0
+	for weight in pool.values(): total+=weight
+	var target:=roll*total
+	for id in pool:
+		target-=pool[id]
+		if target<0: return id
+	return ""
+
+func solid(id:String)->bool:
+	return id!="" and models[id].solid
+
+func draw(v:Volume,id:String,at:Vector3,s:float)->void:
+	if id=="": return
+	for block in models[id].blocks:
+		v.block(at+block[0]*s,block[1]*s,block[2])

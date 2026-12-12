@@ -1,5 +1,4 @@
 extends RefCounted
-const Plants=preload("res://plants.gd")
 
 const Island=preload("res://island.gd")
 const Volume=preload("res://volume.gd")
@@ -34,8 +33,8 @@ func build(world:Island)->ArrayMesh:
 				var other:=heights[adjacent]
 				if other.x<y: wall(x,z,y,other.x,side,color,false)
 				if other.y>base: strip(x,z,other.y,base,side,"55516a")
-		var kind:=world.plant(x,z,10)
-		if kind!="none": Plants.draw(v,kind,Vector3(x,y,z),rng.randf_range(1.7,2.8))
+		var kind:=world.prefab(x,z,water,10)
+		if kind!="": world.zones.plants.draw(v,kind,Vector3(x,y,z),rng.randf_range(1.7,2.8))
 	# Low clouds are decorative and never enter the navigation data.
 	for i in 105:
 		var angle:=rng.randf()*TAU

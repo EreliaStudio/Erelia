@@ -4,8 +4,59 @@
   "river_width": 6,
   "cliff": "887766",
   "zones": [
-    {"id":"clearing","at":-0.36,"height":18,"relief":20,"frequency":0.012,"surface":["aac952","acc95c","b5cd68"],"plant":"pine","density":0.002},
-    {"id":"deep_forest","at":0,"height":42,"relief":68,"frequency":0.006,"surface":["40804a","498d48","367747"],"plant":"pine","density":0.09},
-    {"id":"marsh","at":0.33,"height":1,"relief":5,"frequency":0.028,"surface":["748538","859547","71843f"],"plant":"reed","density":0.13,"flood":true}
+    {
+      "id": "clearing",
+      "at": -0.36,
+      "height": 18,
+      "relief": 20,
+      "frequency": 0.012,
+      "surface": [
+        "aac952",
+        "acc95c",
+        "b5cd68"
+      ],
+      "density": 0.05,
+      "prefabs": {
+        "flowers": 12,
+        "rock": 2,
+        "oak": 1
+      }
+    },
+    {
+      "id": "deep_forest",
+      "at": 0,
+      "height": 42,
+      "relief": 68,
+      "frequency": 0.006,
+      "surface": [
+        "40804a",
+        "498d48",
+        "367747"
+      ],
+      "density": 0.11,
+      "prefabs": {
+        "pine": 6,
+        "oak": 4,
+        "rock": 1
+      }
+    },
+    {
+      "id": "marsh",
+      "at": 0.33,
+      "height": 1,
+      "relief": 5,
+      "frequency": 0.028,
+      "surface": [
+        "748538",
+        "859547",
+        "71843f"
+      ],
+      "density": 0.13,
+      "flood": true,
+      "prefabs": {
+        "reed": 8,
+        "willow": 2
+      }
+    }
   ]
 }

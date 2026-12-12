@@ -55,11 +55,19 @@ func wet(x:int,z:int)->bool:
 
 func shade(x:int,z:int,_h:int)->String:
 	var palette:Array=zones.zone_at(x,z).surface
+	if wet(x,z) and zones.definition.has("water_color"): return zones.definition.water_color
 	if wet(x,z): palette=["269da7","28a6ac","38b3b0"]
 	return palette[hash(Vector2i(x,z))%palette.size()]
 
-func plant(x:int,z:int,area:=1)->String:
-	var zone:=zones.zone_at(x,z)
-	if zone.plant=="none" or wet(x,z): return "none"
-	var roll:=(hash(Vector3i(x,z,world_seed))%100000)/100000.0
-	return zone.plant if roll<1.0-pow(1.0-zone.density,area) else "none"
+func prefab(x:int,z:int,water:bool,area:=1)->String:
+	# Leave the crossing, bridge and test paths clear.
+	if absi(z)<=2 and absi(x)<=24: return ""
+	if absi(z)<=24 and x>=0 and x<=3: return ""
+	if x>=4 and x<=11 and z>=3 and z<=14: return ""
+	var zone:=zones.definition if water else zones.zone_at(x,z)
+	var density:float=zone.get("water_density",0) if water else zone.density
+	var key:=Vector3i(x,z,world_seed)
+	var roll:=hash(key)/4294967296.0
+	if roll>=1.0-pow(1.0-density,area): return ""
+	var pool:Dictionary=zone.water_prefabs if water else zone.prefabs
+	return Zones.Plants.choose(pool,hash(Vector3i(z,world_seed^7491,x))/4294967296.0)
