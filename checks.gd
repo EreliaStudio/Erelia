@@ -80,7 +80,7 @@ func exercise()->void:
 
 func check_zones()->void:
 	const generator=preload("res://zones.gd")
-	for name in ["forest","desert"]:
+	for name in ["plains","forest","desert"]:
 		var path:="res://%s.json"%name
 		var data:Dictionary=generator.read(path)
 		assert(generator.valid(data))

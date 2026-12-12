@@ -1,0 +1,11 @@
+{
+  "id": "plains",
+  "frequency": 0.0045,
+  "river_width": 11,
+  "cliff": "96764e",
+  "zones": [
+    {"id":"golden_grassland","at":-0.31,"height":10,"relief":9,"frequency":0.008,"surface":["dfbd55","d9b949","e3c764"],"plant":"none","density":0},
+    {"id":"meadow","at":0,"height":6,"relief":6,"frequency":0.007,"surface":["99c749","aad353","a5cb48"],"plant":"none","density":0},
+    {"id":"grove","at":0.32,"height":13,"relief":11,"frequency":0.009,"surface":["70aa45","77b347","83b847"],"plant":"pine","density":0.025}
+  ]
+}

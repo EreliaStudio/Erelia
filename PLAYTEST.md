@@ -24,4 +24,6 @@ Generation stages are fixed in this version. All workers sample immutable settin
 4. River width sets the outer channel half-width in metres. Flooded zones turn elevations at or below zero into water. The central crossing and tunnel remain reserved for traversal tests.
 5. The ground renderer samples plant density per cell. Supported types are pine, cactus, reed and none. Flight uses representative larger clusters. The cliff colour controls the exposed rock layer.
 
-Forest includes clearing, deep forest and marsh. Desert includes mesa, dunes and oasis. No specific zone area or connectivity is guaranteed.
+Plains includes golden grassland, meadow and grove. Forest includes clearing, deep forest and marsh. Desert includes mesa, dunes and oasis. No specific zone area or connectivity is guaranteed.
+
+Run `godot --resolution 1152x648 --script worlds.gd` to capture three successive worlds. World IDs 1, 2 and 3 use plains, forest and desert respectively. Each scene is freed before the next one loads. The script saves 144 JPEG frames per world to ../worlds for 24 fps playback. To try the first biome interactively, run `Erelia.exe -- --biome=plains`.
