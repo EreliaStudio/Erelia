@@ -1,17 +1,21 @@
-# Erelia · Frontier 01
+# Erelia | P0 River Crossing
 
-Local Godot 4.7.2 visual and traversal experiment. Import project.godot and press F5. No addons or asset downloads required.
+[Windows x64 builds](https://github.com/EreliaStudio/Erelia/actions/workflows/windows.yml) · [Review criteria](https://github.com/EreliaStudio/KnowledgeBase/blob/planning/erelia-godot-frontier/Projects/Erelia/Features/P0.md)
 
-Use ZQSD or WASD, hold the right mouse button to orbit, scroll to zoom, F2 to hide the overlay, R to reset and Escape to quit.
+Download Erelia-Windows-x64 from a successful run while signed into GitHub. Extract the ZIP and open Erelia.exe. This unsigned playtest embeds its resources and needs no editor.
 
-Walk forward from spawn to climb the stairs. The adjacent stone routes demonstrate a half block and a ramp. The three heroes use rigid parts. The barrel is loaded from a small JSON volume. The terrain is a fixed-seed height field split into four 16 by 16 horizontal patches. The mesh builder accepts scaled solid boxes and wedges and retains hidden faces.
+## Playtest
 
-This is a local visual study. Movement is confined to the central clearing. Followers use fixed offsets along the previous path and can clip props. No pathfinding, multiplayer, combat, full chunk streaming, production art or persistence yet.
+- Hold Z or W at spawn to follow the river under the bridge.
+- Reset with R. Move right with D to line up with the broad steps, climb with Z or W, then turn left onto the bridge with Q or A. The HUD shows a 3 m rise. The next two routes to the right use slopes and half blocks.
+- Hold the right mouse button to orbit. Scroll to zoom. Tab toggles an elevated view, E toggles the leader's equipment, F2 hides the overlay and Escape exits.
 
-Run terrain checks with godot --headless --script checks.gd. Run godot -- --capture in a writable project folder with a display to reproduce the scripted staircase walk. It writes three PNG files and exits. Frame numbers are scenario markers, not performance targets.
+## Reproduction
 
-## Windows playtest
+Open project.godot in Godot 4.7.2 and press F5. Run from the project directory with a writable filesystem.
 
-Open [Windows builds](https://github.com/EreliaStudio/Erelia/actions/workflows/windows.yml), select a successful run and download Erelia-Windows-x64 under Artifacts while signed in. Extract the archive and run Erelia.exe. The game data is embedded. No Godot editor or installation is required. This is an unsigned development build.
+- `godot --headless --script checks.gd` checks deterministic chunk contents, surface transitions, restrictions and rigid animation.
+- `godot -- --capture` walks both routes and saves four screenshots.
+- `godot -- --capture --walk` times a fixed scripted route. Add `--record` to save numbered PNGs. Measure without recording for comparison. Tracked memory excludes graphics driver allocations.
 
-Hold Z or W to climb the steps. Verify both followers reach the upper terrace. Reset with R and try the ramp and half block. The test area is bounded.
+The scene contains sixteen resident 16³ chunks. The test boundary is 14 m from the origin on each axis. Characters follow a sampled trail. Traversal samples cell surfaces with simple prop checks. Trees may obscure the camera, followers can overlap on reversal, and rock details are decorative. Terrain, props and rigid parts share a textured mesh builder. The barrel uses an external JSON profile. This is a local visual test without streaming, network play, combat or production navigation.
