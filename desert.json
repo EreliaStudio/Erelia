@@ -1,0 +1,11 @@
+{
+  "id": "desert",
+  "frequency": 0.005,
+  "river_width": 0,
+  "cliff": "b26039",
+  "zones": [
+    {"id":"mesa","at":-0.36,"height":61,"relief":70,"frequency":0.008,"surface":["bc5f30","d87538","e68c48"],"plant":"cactus","density":0.005},
+    {"id":"dunes","at":0,"height":18,"relief":21,"frequency":0.019,"surface":["eeb957","f5c769","ffd27a"],"plant":"cactus","density":0.012},
+    {"id":"oasis","at":0.38,"height":1,"relief":5,"frequency":0.024,"surface":["98a242","8eae49","c0b954"],"plant":"reed","density":0.16,"flood":true}
+  ]
+}

@@ -218,7 +218,7 @@ func aim()->void:
 			break
 	camera.position=focus+back*arm
 	camera.look_at(focus)
-	caption.text="ERELIA     /     RIVER CROSSING     •     %0.2f m" % party[0].position.y
+	caption.text="%s     /     %s     •     %0.2f m" % [valley.world.zones.definition.id.to_upper(),valley.world.zones.zone_at(roundi(focus.x),roundi(focus.z)).id.replace("_"," ").to_upper(),party[0].position.y]
 
 func _process(dt:float)->void:
 	if capture: return
@@ -232,7 +232,7 @@ func _process(dt:float)->void:
 			flight.orbit(aerial,tour)
 			if tour>=1: tour=-1
 		else: flight.move(aerial,axis,dt)
-		caption.text="ERELIA     /     SKY ISLAND     •     %d m" % aerial.position.y
+		caption.text="ERELIA     /     %s     •     %d m" % [valley.world.zones.definition.id.to_upper(),aerial.position.y]
 		return
 	var pos:=party[0].position
 	valley.stream([Vector2i(roundi(pos.x)>>4,roundi(pos.z)>>4)])

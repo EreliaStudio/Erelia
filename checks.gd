@@ -5,6 +5,7 @@ const Volume = preload("res://volume.gd")
 const Traveler = preload("res://traveler.gd")
 
 func _initialize()->void:
+	check_zones()
 	var a:=Valley.new()
 	var b:=Valley.new()
 	a.generate()
@@ -76,3 +77,24 @@ func exercise()->void:
 	await process_frame
 	print("Terrain height checks passed")
 	quit()
+
+func check_zones()->void:
+	const generator=preload("res://zones.gd")
+	for name in ["forest","desert"]:
+		var path:="res://%s.json"%name
+		var data:Dictionary=generator.read(path)
+		assert(generator.valid(data))
+		data.zones[1].at=data.zones[0].at
+		assert(not generator.valid(data))
+		var a:=generator.new(path,417)
+		var b:=generator.new(path,417)
+		var c:=generator.new(path,418)
+		var seen:={}
+		var changed:=false
+		for x in range(-300,301,13):
+			for z in range(-300,301,13):
+				seen[a.zone_at(x,z).id]=true
+				assert(a.height(x,z)==b.height(x,z))
+				assert(a.zone_at(x,z).id==b.zone_at(x,z).id)
+				if a.zone_at(x,z).id!=c.zone_at(x,z).id: changed=true
+		assert(seen.size()==3 and changed)

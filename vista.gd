@@ -1,13 +1,16 @@
 extends RefCounted
+const Plants=preload("res://plants.gd")
 
 const Island=preload("res://island.gd")
 const Volume=preload("res://volume.gd")
 const STRIDE:=8
 const DELTAS:=[Vector2i.UP,Vector2i.DOWN,Vector2i.LEFT,Vector2i.RIGHT]
+var cliff:String
 var rng:=RandomNumberGenerator.new()
 var v:=Volume.new()
 
 func build(world:Island)->ArrayMesh:
+	cliff=world.zones.definition.cliff
 	rng.seed=world.world_seed
 	var heights:Dictionary[Vector2i,Vector2i]={}
 	for x in range(-world.extent.x/2,world.extent.x/2,STRIDE):
@@ -31,12 +34,8 @@ func build(world:Island)->ArrayMesh:
 				var other:=heights[adjacent]
 				if other.x<y: wall(x,z,y,other.x,side,color,false)
 				if other.y>base: strip(x,z,other.y,base,side,"55516a")
-		if world.forest(x,z,y) and rng.randf()<0.48:
-			var s:=rng.randf_range(0.65,1.3)
-			var at:=Vector3(x,y,z)
-			v.block(at+Vector3.UP*3*s,Vector3(2,6,2)*s,"664533")
-			v.block(at+Vector3.UP*6*s,Vector3(7,6,7)*s,"1c644e")
-			v.block(at+Vector3.UP*10*s,Vector3(4.5,4,4.5)*s,"318653")
+		var kind:=world.plant(x,z,10)
+		if kind!="none": Plants.draw(v,kind,Vector3(x,y,z),rng.randf_range(1.7,2.8))
 	# Low clouds are decorative and never enter the navigation data.
 	for i in 105:
 		var angle:=rng.randf()*TAU
@@ -55,6 +54,6 @@ func wall(x:int,z:int,top:int,bottom:int,side:int,color:String,water:bool)->void
 		strip(x,z,top,bottom,side,"48c8d3")
 		return
 	strip(x,z,top,maxi(top-3,bottom),side,color)
-	strip(x,z,top-3,maxi(top-11,bottom),side,"966948")
+	strip(x,z,top-3,maxi(top-11,bottom),side,cliff)
 	strip(x,z,top-11,maxi(top-27,bottom),side,"847571")
 	strip(x,z,top-27,bottom,side,"59566b")

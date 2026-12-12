@@ -1,4 +1,5 @@
 extends RefCounted
+const Plants=preload("res://plants.gd")
 
 const Volume = preload("res://volume.gd")
 const SIZE := 16
@@ -93,7 +94,7 @@ func can_walk(p:Vector2,current:float)->bool:
 	if absf(floor_at(p,current)-current)>0.501: return false
 	var q:=Vector2i(p.round())
 	var layers:=spans_at(q.x,q.y)
-	if not layers.is_empty() and layers[0].z==GRASS and pine_at(q,layers[0].y): return false
+	if not layers.is_empty() and layers[0].z==GRASS and plant_at(q) in ["pine","cactus"]: return false
 	for obstacle:Vector2 in BARS:
 		if obstacle.distance_to(p)<0.66: return false
 	for tree in trees:
@@ -106,17 +107,14 @@ func samples(p:Vector2,h:float)->Array:
 		result.append(floor_at(p.round()+d*0.499,h))
 	return result
 
-func pine_at(p:Vector2i,h:int)->bool:
-	return maxi(absi(p.x),absi(p.y))>24 and hash(Vector3i(p.x,p.y,world.world_seed))%31==0 and world.forest(p.x,p.y,h)
+func plant_at(p:Vector2i)->String:
+	if maxi(absi(p.x),absi(p.y))<=24: return "none"
+	return world.plant(p.x,p.y)
 
 func cap(v:Volume,p:Vector2i,s:Vector4i)->void:
 	var color:=world.shade(p.x,p.y,s.y) if s.z==GRASS or s.z==RAMP else str(COLORS[s.z][0])
 	var c:=Vector3(p.x,s.y,p.y)
-	if s.z==GRASS and pine_at(p,s.y):
-		v.block(c+Vector3.UP*1.6,Vector3(0.55,3.2,0.55),"633b29")
-		for i in 4:
-			var width:=3.4-i*0.75
-			v.block(c+Vector3.UP*(2+i),Vector3(width,1.3,width),["194c42","226145","378355","62a95a"][i])
+	if s.z==GRASS: Plants.draw(v,plant_at(p),c,1.0)
 	match s.z:
 		STEPS:
 			for i in 4:
@@ -132,7 +130,7 @@ func cap(v:Volume,p:Vector2i,s:Vector4i)->void:
 	if s.z!=BRIDGE: v.block(Vector3(p.x,s.x+0.5,p.y),Vector3.ONE,"655974",false,32)
 
 func wall(v:Volume,p:Vector2i,lo:int,hi:int,side:int)->void:
-	if hi>lo: v.block(Vector3(p.x,(hi+lo)*0.5,p.y),Vector3(1,hi-lo,1),"887766",false,1<<side)
+	if hi>lo: v.block(Vector3(p.x,(hi+lo)*0.5,p.y),Vector3(1,hi-lo,1),world.zones.definition.cliff,false,1<<side)
 
 # Subtract solid neighbour spans, including those across sector boundaries.
 func build(data:Dictionary)->Array:

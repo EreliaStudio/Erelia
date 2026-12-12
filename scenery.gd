@@ -1,4 +1,5 @@
 extends RefCounted
+const Plants=preload("res://plants.gd")
 
 const Volume = preload("res://volume.gd")
 const Valley = preload("res://valley.gd")
@@ -17,13 +18,14 @@ func grow(parent:Node3D, valley:Valley) -> void:
 			if not is_finite(h): continue
 			var base:=Vector3(x,h,z)
 			var roll:=rng.randf()
-			if roll<0.085:
-				valley.trees.append(p)
-				pine(base,rng.randf_range(0.65,1.35))
+			var plant:=valley.world.plant(x,z)
+			if plant!="none":
+				if plant in ["pine","cactus"]: valley.trees.append(p)
+				Plants.draw(v,plant,base,rng.randf_range(0.65,1.35))
 			elif roll<0.16:
 				v.block(base+Vector3(0,0.12,0),Vector3(0.58,0.32,0.46),"828683")
 				v.block(base+Vector3(0.24,0.09,0.21),Vector3(0.35,0.18,0.23),"a5a394")
-			elif roll<0.64:
+			elif roll<0.64 and valley.world.zones.zone_at(x,z).plant=="pine":
 				for n in 3:
 					var offset:=Vector3(rng.randf_range(-0.4,0.4),0,rng.randf_range(-0.4,0.4))
 					var stem:=rng.randf_range(0.1,0.32)
@@ -50,15 +52,6 @@ func grow(parent:Node3D, valley:Valley) -> void:
 		model.mesh=barrel
 		model.position=Vector3(location.x,valley.floor_at(location,0),location.y)
 		parent.add_child(model)
-
-func pine(base:Vector3,s:float)->void:
-	v.block(base+Vector3.UP*1.35*s,Vector3(0.48,2.7,0.48)*s,"613e2a")
-	for i in 5:
-		var width:=3.1-i*0.56
-		var shade:String=["184f46","21654c","287952","448850","76a749"][i]
-		var at:=base+Vector3.UP*(1.85+i*0.78)*s
-		v.block(at,Vector3(width,1.08,width*0.68)*s,shade)
-		v.block(at,Vector3(width*0.68,1.09,width)*s,shade)
 
 func load_barrel()->ArrayMesh:
 	var data:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://barrel.json"))

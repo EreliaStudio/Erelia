@@ -11,3 +11,17 @@ The world.json configuration selects the seed, world ID, footprint and walking r
 ## Reproduction with Godot 4.7.2
 
 Run 'godot --headless --script checks.gd' for terrain and streaming checks and 'godot -- --capture' for the crossing route. Use 'godot -- --capture --walk' for the short walking benchmark. Use 'godot --resolution 1152x648 --script record_tour.gd' to write 384 frames to ../tour. Encode the sequence at 24 fps.
+
+## World biomes
+
+One world selects one biome. Edit the biome key in world.json or launch a bundled profile with `Erelia.exe -- --biome=desert`. For custom data, copy desert.json, edit it and run `Erelia.exe -- --profile="C:\Worlds\custom.json"`. An invalid profile falls back to the bundled forest with a warning. The HUD shows the actual biome and dominant zone.
+
+Generation stages are fixed in this version. All workers sample immutable settings at absolute coordinates.
+
+1. The world seed sets the outline and underside independently of the biome.
+2. A Perlin field at the biome frequency selects neighbouring zone anchors. List zones in ascending order of **at**. Anchors are noise values, not percentages. Values outside the range select the nearest endpoint.
+3. Each zone samples its own Perlin field using its stable ID. Height is the base elevation plus noise times relief. Smooth interpolation blends neighbouring heights. The dominant zone supplies a surface palette and plant type.
+4. River width sets the outer channel half-width in metres. Flooded zones turn elevations at or below zero into water. The central crossing and tunnel remain reserved for traversal tests.
+5. The ground renderer samples plant density per cell. Supported types are pine, cactus, reed and none. Flight uses representative larger clusters. The cliff colour controls the exposed rock layer.
+
+Forest includes clearing, deep forest and marsh. Desert includes mesa, dunes and oasis. No specific zone area or connectivity is guaranteed.
