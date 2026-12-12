@@ -20,7 +20,13 @@
         "flowers": 12,
         "rock": 2,
         "oak": 1
-      }
+      },
+      "landmarks": {
+        "fly_agaric": 5,
+        "forester_stack": 2,
+        "watch_post": 2
+      },
+      "landmark_chance": 0.24
     },
     {
       "id": "deep_forest",
@@ -38,7 +44,13 @@
         "pine": 6,
         "oak": 4,
         "rock": 1
-      }
+      },
+      "landmarks": {
+        "fly_agaric": 2,
+        "forester_stack": 5,
+        "watch_post": 2
+      },
+      "landmark_chance": 0.24
     },
     {
       "id": "marsh",
@@ -56,7 +68,13 @@
       "prefabs": {
         "reed": 8,
         "willow": 2
-      }
+      },
+      "landmarks": {
+        "fly_agaric": 2,
+        "forester_stack": 2,
+        "watch_post": 5
+      },
+      "landmark_chance": 0.24
     }
   ]
 }

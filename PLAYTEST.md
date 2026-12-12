@@ -81,3 +81,16 @@ In F4 → Materials, create a material and import a shared PNG up to 2048 × 204
 ### Legacy projects
 
 When voxel_slots.json is absent, the workshop reads polygon_library.json without modifying it. Legacy faces get individual slots. Conflicting UV layouts get separate shapes. Legacy barrel IDs stay intact and the new example uses slotted_barrel when necessary. Existing sprites.png takes priority over sample colors.
+
+### Biome landmarks
+
+Open F4 → Prefabs and load any of these bundled IDs. Next World cycles through the four profiles with a new seed.
+
+| Profile | Models |
+| --- | --- |
+| Plains | field_mill, hay_cart, apple_tree |
+| Forest | fly_agaric, forester_stack, watch_post |
+| Desert | sun_gate, fan_palm, sun_spire |
+| Swamp | reed_shelter, fishing_deck, moss_cypress |
+
+Each zone has an optional weighted landmarks pool and landmark_chance per 16 m sector. The swamp also has water_landmarks and water_landmark_chance. Candidates use the sector center, shared by exploration and the aerial mesh. The generator skips the central demo area, checks the rotated ground contacts for level support and matching water state, and clears nearby decoration anchors within five cells. Keep custom replacements inside that footprint. Large models use the same scale in both views. The random_yaw flag derives a stable quarter-turn from the seed and coordinates. Existing local files with the same IDs override bundled models.

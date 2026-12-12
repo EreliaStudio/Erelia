@@ -53,6 +53,7 @@ static func initialize()->void:
 		var name:String={"cube":"brick","stairs":"stone_stairs"}.get(id,id)
 		voxels[name]={"shape":id,"slots":Slots.bindings(surfaces,{},"wood" if id in ["cube","window"] else "stone")}
 	install_barrels()
+	voxels.canvas_block={"shape":"cube","slots":Slots.bindings(shapes.cube.surfaces,{},"neutral")}
 	for id in ["oak","walnut","grass","sand","stone"]:
 		voxels[id+"_block"]={"shape":"cube","slots":Slots.bindings(shapes.cube.surfaces,{},id)}
 	var path:=FILE if FileAccess.file_exists(FILE) else LEGACY

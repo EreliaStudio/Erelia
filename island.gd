@@ -6,6 +6,7 @@ var zones:Zones
 var extent:Vector2i
 var world_seed:int
 var noise:=FastNoiseLite.new()
+var landmarks:Dictionary[Vector2i,String]={}
 
 func _init(config:Dictionary)->void:
 	extent=Vector2i(config.width,config.depth)
@@ -18,6 +19,7 @@ func _init(config:Dictionary)->void:
 	noise.seed=world_seed
 	noise.frequency=0.005
 	noise.fractal_octaves=4
+	place_landmarks()
 
 func creek(z:float)->float:
 	return -2.5+smoothstep(16,100,absf(z))*(38*sin(z*0.024)+26*sin(z*0.042))
@@ -60,6 +62,10 @@ func shade(x:int,z:int,_h:int)->String:
 	return palette[hash(Vector2i(x,z))%palette.size()]
 
 func prefab(x:int,z:int,water:bool,area:=1)->String:
+	var center:=Vector2i((x>>4)*16+8,(z>>4)*16+8)
+	if landmarks.has(center):
+		if center==Vector2i(x,z): return landmarks[center]
+		if maxi(absi(center.x-x),absi(center.y-z))<=5: return ""
 	# Leave the crossing, bridge and test paths clear.
 	if absi(z)<=2 and absi(x)<=24: return ""
 	if absi(z)<=24 and x>=0 and x<=3: return ""
@@ -71,3 +77,33 @@ func prefab(x:int,z:int,water:bool,area:=1)->String:
 	if roll>=1.0-pow(1.0-density,area): return ""
 	var pool:Dictionary=zone.water_prefabs if water else zone.prefabs
 	return Zones.Plants.choose(pool,hash(Vector3i(z,world_seed^7491,x))/4294967296.0)
+
+# One candidate per sector. Keep the plan immutable while workers build meshes.
+func place_landmarks()->void:
+	for x in range(-(extent.x>>5)*16+8,extent.x>>1,16):
+		for z in range(-(extent.y>>5)*16+8,extent.y>>1,16):
+			if absi(x)<=24 and absi(z)<=24: continue
+			var water:=wet(x,z)
+			var zone:=zones.definition if water else zones.zone_at(x,z)
+			var prefix:="water_" if water else ""
+			var chance:float=zone.get(prefix+"landmark_chance",0)
+			if hash(Vector3i(x,world_seed^4567,z))/4294967296.0>=chance: continue
+			var pool:Dictionary=zone.get(prefix+"landmarks",{})
+			var id:=Zones.Plants.choose(pool,hash(Vector3i(z,world_seed^8673,x))/4294967296.0)
+			if id!="" and supports(id,x,z,water): landmarks[Vector2i(x,z)]=id
+
+func supports(id:String,x:int,z:int,water:bool)->bool:
+	var level:=profile(x,z).x
+	if level==VOID: return false
+	var turn:=zones.plants.facing(id,x,z,world_seed)
+	var cells:={Vector2i(x,z):true}
+	for block in zones.plants.models[id].blocks:
+		if block[0].y-block[1].y*0.5>0.001: continue
+		var offset:Vector3=block[0].rotated(Vector3.UP,turn*PI/2)
+		cells[Vector2i(x+roundi(offset.x),z+roundi(offset.z))]=true
+	for cell:Vector2i in cells:
+		if profile(cell.x,cell.y).x!=level or wet(cell.x,cell.y)!=water: return false
+		if water or level==0: continue
+		for delta:Vector2i in [Vector2i.UP,Vector2i.DOWN,Vector2i.LEFT,Vector2i.RIGHT]:
+			if profile(cell.x+delta.x,cell.y+delta.y).x==level-1: return false
+	return true

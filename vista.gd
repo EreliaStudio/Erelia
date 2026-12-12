@@ -36,7 +36,8 @@ func build(world:Island)->ArrayMesh:
 		var kind:=world.prefab(x,z,water,10)
 		if kind!="":
 			var facing:=world.zones.plants.facing(kind,x,z,world.world_seed)
-			world.zones.plants.draw(v,kind,Vector3(x,y,z),rng.randf_range(1.7,2.8),facing)
+			var scale:=1.0 if world.landmarks.has(pos) else rng.randf_range(1.7,2.8)
+			world.zones.plants.draw(v,kind,Vector3(x,y,z),scale,facing)
 	# Low clouds are decorative and never enter the navigation data.
 	for i in 105:
 		var angle:=rng.randf()*TAU

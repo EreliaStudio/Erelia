@@ -6,6 +6,12 @@ var definition:Dictionary
 var distribution:=FastNoiseLite.new()
 var relief:Array[FastNoiseLite]=[]
 
+static func valid_landmarks(data:Dictionary,prefix:String,catalog:Dictionary)->bool:
+	var chance:Variant=data.get(prefix+"landmark_chance",0)
+	if typeof(chance) not in [TYPE_FLOAT,TYPE_INT] or chance<0 or chance>1: return false
+	var pool:Variant=data.get(prefix+"landmarks",{})
+	return Plants.valid(pool,catalog) and (chance==0 or not pool.is_empty())
+
 static func valid(data:Variant,catalog:Dictionary=Plants.new().models)->bool:
 	if not data is Dictionary or not data.has_all(["id","frequency","river_width","cliff","zones"]): return false
 	if not data.id is String or data.id.is_empty() or not data.zones is Array or data.zones.is_empty(): return false
@@ -13,6 +19,7 @@ static func valid(data:Variant,catalog:Dictionary=Plants.new().models)->bool:
 	for field in ["frequency","river_width"]:
 		if typeof(data[field]) not in [TYPE_FLOAT,TYPE_INT]: return false
 	if data.frequency<=0 or data.river_width<0 or data.river_width>12: return false
+	if not valid_landmarks(data,"water_",catalog): return false
 	if not Plants.valid(data.get("water_prefabs",{}),catalog): return false
 	var density:Variant=data.get("water_density",0)
 	if typeof(density) not in [TYPE_FLOAT,TYPE_INT] or density<0 or density>1: return false
@@ -26,6 +33,7 @@ static func valid(data:Variant,catalog:Dictionary=Plants.new().models)->bool:
 		for field in ["at","height","relief","frequency","density"]:
 			if typeof(z[field]) not in [TYPE_FLOAT,TYPE_INT]: return false
 		if z.at<=previous or z.frequency<=0 or z.density<0 or z.density>1 or z.relief<0: return false
+		if not valid_landmarks(z,"",catalog): return false
 		if not Plants.valid(z.prefabs,catalog) or not z.get("flood",false) is bool: return false
 		if not z.surface is Array or z.surface.is_empty(): return false
 		for color in z.surface:

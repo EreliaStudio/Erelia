@@ -19,7 +19,12 @@
       "prefabs": {
         "rock": 3,
         "cactus": 1
-      }
+      },
+      "landmarks": {
+        "sun_gate": 6,
+        "sun_spire": 8
+      },
+      "landmark_chance": 0.17
     },
     {
       "id": "dunes",
@@ -36,7 +41,13 @@
       "prefabs": {
         "cactus": 4,
         "rock": 1
-      }
+      },
+      "landmarks": {
+        "sun_gate": 3,
+        "fan_palm": 1,
+        "sun_spire": 9
+      },
+      "landmark_chance": 0.17
     },
     {
       "id": "oasis",
@@ -54,7 +65,13 @@
       "prefabs": {
         "reed": 8,
         "flowers": 2
-      }
+      },
+      "landmarks": {
+        "sun_gate": 1,
+        "fan_palm": 10,
+        "sun_spire": 1
+      },
+      "landmark_chance": 0.17
     }
   ]
 }

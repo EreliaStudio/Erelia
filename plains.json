@@ -19,7 +19,13 @@
       "prefabs": {
         "flowers": 8,
         "rock": 1
-      }
+      },
+      "landmarks": {
+        "field_mill": 2,
+        "hay_cart": 6,
+        "apple_tree": 2
+      },
+      "landmark_chance": 0.12
     },
     {
       "id": "meadow",
@@ -36,7 +42,13 @@
       "prefabs": {
         "flowers": 12,
         "oak": 1
-      }
+      },
+      "landmarks": {
+        "field_mill": 1,
+        "hay_cart": 3,
+        "apple_tree": 7
+      },
+      "landmark_chance": 0.12
     },
     {
       "id": "grove",
@@ -54,7 +66,13 @@
         "oak": 4,
         "pine": 2,
         "flowers": 3
-      }
+      },
+      "landmarks": {
+        "field_mill": 1,
+        "hay_cart": 1,
+        "apple_tree": 10
+      },
+      "landmark_chance": 0.12
     }
   ]
 }

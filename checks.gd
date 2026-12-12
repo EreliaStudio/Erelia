@@ -7,6 +7,7 @@ const Traveler = preload("res://traveler.gd")
 func _initialize()->void:
 	check_zones()
 	check_prefabs()
+	check_landmarks()
 	check_workshop()
 	check_voxels()
 	check_barrel()
@@ -403,3 +404,29 @@ func check_mapper(tools)->void:
 	other[0][1].reverse()
 	var migrated:=Lib.Slots.migrate({"shapes":{"test":shape},"voxels":{"a":{"shape":"test","faces":before},"b":{"shape":"test","faces":other}}},{})
 	assert(migrated.shapes.size()==2 and migrated.voxels.a.shape!=migrated.voxels.b.shape)
+
+func check_landmarks()->void:
+	const Store=preload("res://prefab_store.gd")
+	var catalog:=Store.catalog()
+	const Library=preload("res://voxel_library.gd")
+	Library.initialize()
+	for biome in ["plains","forest","desert","swamp"]:
+		var settings:={"seed":417,"world_id":1,"width":1024,"depth":1024,"radius":4,"biome":biome}
+		var valley:=Valley.new(settings)
+		var w:=valley.world
+		assert(w.landmarks==Valley.new(settings).world.landmarks)
+		var rotations:={}
+		for p in w.landmarks:
+			var id:String=w.landmarks[p]
+			var water:=w.wet(p.x,p.y)
+			assert(valley.column(p.x,p.y)[0].z in [Valley.GRASS,Valley.WATER])
+			assert(w.prefab(p.x,p.y,water)==id and w.prefab(p.x,p.y,water,10)==id)
+			assert(w.prefab(p.x+1,p.y,water)=="")
+			var turn:=w.zones.plants.facing(id,p.x,p.y,w.world_seed)
+			assert(turn>=0 and turn<4)
+			rotations[id]=rotations.get(id,0)|(1<<turn)
+		assert(rotations.size()==3)
+		for id in rotations:
+			assert(rotations[id]==15 and Store.valid(catalog[id]))
+			for block in catalog[id].blocks:
+				assert(block.slice(3,6)==[1.0,1.0,1.0] and Library.voxels.has(block[9]))

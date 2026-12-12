@@ -1,6 +1,7 @@
 {
   "pine": {
     "solid": true,
+    "random_yaw": true,
     "blocks": [
       [0, 1.6, 0, 0.55, 3.2, 0.55, "633b29"],
       [0, 2, 0, 3.4, 1.3, 3.4, "194c42"],
@@ -11,6 +12,7 @@
   },
   "oak": {
     "solid": true,
+    "random_yaw": true,
     "blocks": [
       [0, 1.6, 0, 0.65, 3.2, 0.65, "72462b"],
       [0, 3.2, 0, 3.8, 2, 3.6, "488235"],
@@ -20,6 +22,7 @@
   },
   "willow": {
     "solid": true,
+    "random_yaw": true,
     "blocks": [
       [0, 1.9, 0, 0.7, 3.8, 0.7, "594638"],
       [0, 4, 0, 4.4, 1.5, 4, "365d35"],
@@ -32,6 +35,7 @@
   },
   "snag": {
     "solid": true,
+    "random_yaw": true,
     "blocks": [
       [0, 1.7, 0, 0.45, 3.4, 0.45, "584236"],
       [-0.45, 2, 0, 1, 0.3, 0.3, "705443"],
@@ -41,6 +45,7 @@
   },
   "cactus": {
     "solid": true,
+    "random_yaw": true,
     "blocks": [
       [0, 1.25, 0, 0.54, 2.5, 0.54, "428452"],
       [-0.45, 1, 0, 0.65, 0.34, 0.34, "45884a"],
@@ -51,6 +56,7 @@
   },
   "reed": {
     "solid": false,
+    "random_yaw": true,
     "blocks": [
       [-0.2, 0.3, 0, 0.1, 0.6, 0.12, "9fbb4a"],
       [0, 0.62, 0, 0.09, 1.24, 0.1, "799942"],
@@ -60,6 +66,7 @@
   },
   "rock": {
     "solid": false,
+    "random_yaw": true,
     "blocks": [
       [0, 0.15, 0, 0.58, 0.32, 0.46, "828683"],
       [0.24, 0.09, 0.21, 0.35, 0.18, 0.23, "a5a394"]
@@ -67,6 +74,7 @@
   },
   "flowers": {
     "solid": false,
+    "random_yaw": true,
     "blocks": [
       [0, 0.2, 0, 0.06, 0.4, 0.06, "619044"],
       [0, 0.42, 0, 0.23, 0.14, 0.22, "fff7db"],
@@ -76,6 +84,7 @@
   },
   "lily": {
     "solid": false,
+    "random_yaw": true,
     "blocks": [
       [0, 0.03, 0, 0.75, 0.05, 0.66, "569542"],
       [0.1, 0.12, 0.05, 0.28, 0.12, 0.28, "fcbaca"],
@@ -83,7 +92,11 @@
     ]
   },
   "shrine": {
-    "anchor": [0,1,0],
+    "anchor": [
+      0,
+      1,
+      0
+    ],
     "solid": true,
     "blocks": [
       [-1, 0.5, -1, 1, 1, 1, "536573"],
@@ -132,6 +145,414 @@
       [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "window"],
       [0, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "brick"],
       [1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "barrel"]
+    ]
+  },
+  "field_mill": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [0, 0.5, 0, 1, 1, 1, "fff0cd", 0, 0, "canvas_block"],
+      [0, 1.5, 0, 1, 1, 1, "fff0cd", 0, 0, "canvas_block"],
+      [0, 2.5, 0, 1, 1, 1, "fff0cd", 0, 0, "canvas_block"],
+      [0, 3.5, 0, 1, 1, 1, "fff0cd", 0, 0, "canvas_block"],
+      [0, 4.5, 0, 1, 1, 1, "fff0cd", 0, 0, "canvas_block"],
+      [-1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 6.5, -1, 1, 1, 1, "ed6241", 0, 3, "slope"],
+      [1, 6.5, -1, 1, 1, 1, "ed6241", 0, 1, "slope"],
+      [0, 6.5, -1, 1, 1, 1, "ed6241", 0, 0, "canvas_block"],
+      [-1, 6.5, 0, 1, 1, 1, "ed6241", 0, 3, "slope"],
+      [1, 6.5, 0, 1, 1, 1, "ed6241", 0, 1, "slope"],
+      [0, 6.5, 0, 1, 1, 1, "ed6241", 0, 0, "canvas_block"],
+      [-1, 6.5, 1, 1, 1, 1, "ed6241", 0, 3, "slope"],
+      [1, 6.5, 1, 1, 1, 1, "ed6241", 0, 1, "slope"],
+      [0, 6.5, 1, 1, 1, 1, "ed6241", 0, 0, "canvas_block"],
+      [0, 5.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, 1, 1, 1, 1, "b77744", 0, 0, "canvas_block"],
+      [2, 3.5, 1, 1, 1, 1, "fffbda", 0, 0, "canvas_block"],
+      [0, 4.5, 1, 1, 1, 1, "b77744", 0, 0, "canvas_block"],
+      [0, 5.5, 1, 1, 1, 1, "fffbda", 0, 0, "canvas_block"],
+      [-1, 3.5, 1, 1, 1, 1, "b77744", 0, 0, "canvas_block"],
+      [-2, 3.5, 1, 1, 1, 1, "fffbda", 0, 0, "canvas_block"],
+      [0, 2.5, 1, 1, 1, 1, "b77744", 0, 0, "canvas_block"],
+      [0, 1.5, 1, 1, 1, 1, "fffbda", 0, 0, "canvas_block"],
+      [-1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "barrel"]
+    ]
+  },
+  "hay_cart": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [-1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "walnut_block"],
+      [1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "walnut_block"],
+      [0, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, -1, 1, 1, 1, "efb435", 0, 0, "canvas_block"],
+      [0, 2.5, 0, 1, 1, 1, "efb435", 0, 0, "canvas_block"],
+      [0, 3.5, -1, 1, 1, 1, "ffda66", 0, 0, "canvas_block"],
+      [0, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 0.5, 2, 1, 1, 1, "ffffff", 0, 0, "oak_block"]
+    ]
+  },
+  "apple_tree": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [0, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, 0, 1, 1, 1, "65a943", 0, 0, "canvas_block"],
+      [0, 3.5, 1, 1, 1, 1, "84bc40", 0, 0, "canvas_block"],
+      [-1, 3.5, 0, 1, 1, 1, "65a943", 0, 0, "canvas_block"],
+      [0, 3.5, -1, 1, 1, 1, "84bc40", 0, 0, "canvas_block"],
+      [1, 3.5, -1, 1, 1, 1, "65a943", 0, 0, "canvas_block"],
+      [-1, 3.5, -1, 1, 1, 1, "65a943", 0, 0, "canvas_block"],
+      [1, 3.5, 1, 1, 1, 1, "65a943", 0, 0, "canvas_block"],
+      [0, 4.5, 0, 1, 1, 1, "92c939", 0, 0, "canvas_block"],
+      [0, 4.5, -1, 1, 1, 1, "92c939", 0, 0, "canvas_block"],
+      [-1, 4.5, 0, 1, 1, 1, "92c939", 0, 0, "canvas_block"],
+      [1, 2.5, 1, 1, 1, 1, "d63d26", 0, 0, "canvas_block"],
+      [-1, 2.5, 0, 1, 1, 1, "d63d26", 0, 0, "canvas_block"],
+      [0, 2.5, -1, 1, 1, 1, "d63d26", 0, 0, "canvas_block"]
+    ]
+  },
+  "fly_agaric": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [0, 0.5, 0, 1, 1, 1, "ffefd3", 0, 0, "canvas_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffefd3", 0, 0, "canvas_block"],
+      [0, 2.5, 0, 1, 1, 1, "ffefd3", 0, 0, "canvas_block"],
+      [-1, 2.5, -1, 1, 1, 1, "fff2da", 0, 0, "canvas_block"],
+      [-1, 2.5, 0, 1, 1, 1, "ce3427", 0, 0, "canvas_block"],
+      [-1, 2.5, 1, 1, 1, 1, "ce3427", 0, 0, "canvas_block"],
+      [0, 2.5, -1, 1, 1, 1, "ce3427", 0, 0, "canvas_block"],
+      [0, 2.5, 1, 1, 1, 1, "fff2da", 0, 0, "canvas_block"],
+      [1, 2.5, -1, 1, 1, 1, "ce3427", 0, 0, "canvas_block"],
+      [1, 2.5, 0, 1, 1, 1, "ce3427", 0, 0, "canvas_block"],
+      [1, 2.5, 1, 1, 1, 1, "ce3427", 0, 0, "canvas_block"],
+      [0, 3.5, 0, 1, 1, 1, "ed4931", 0, 0, "canvas_block"],
+      [2, 0.5, 1, 1, 1, 1, "ffefce", 0, 0, "canvas_block"],
+      [2, 1.5, 1, 1, 1, 1, "c33727", 0, 0, "canvas_block"]
+    ]
+  },
+  "forester_stack": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [-1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "barrel"]
+    ]
+  },
+  "watch_post": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [-1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 2.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 3.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 4.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 5.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 6.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 7.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 7.5, -1, 1, 1, 1, "e8ac36", 0, 0, "canvas_block"],
+      [1, 7.5, -1, 1, 1, 1, "e8ac36", 0, 0, "canvas_block"],
+      [0, 6.5, -1, 1, 1, 1, "d75e2f", 0, 0, "canvas_block"],
+      [1, 4.5, 1, 1, 1, 1, "ffffff", 0, 0, "brass_barrel"],
+      [0, 0.5, 4, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 0.5, 3, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 3, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 0.5, 2, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 2, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 2, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 3.5, 1, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"]
+    ]
+  },
+  "sun_gate": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [-1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [-1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [-1, 2.5, 0, 1, 1, 1, "ec955a", 0, 0, "sand_block"],
+      [-1, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [1, 2.5, 0, 1, 1, 1, "ec955a", 0, 0, "sand_block"],
+      [1, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [-2, 4.5, 0, 1, 1, 1, "f0ba82", 0, 0, "sand_block"],
+      [-1, 4.5, 0, 1, 1, 1, "f0ba82", 0, 0, "sand_block"],
+      [0, 4.5, 0, 1, 1, 1, "f0ba82", 0, 0, "sand_block"],
+      [1, 4.5, 0, 1, 1, 1, "f0ba82", 0, 0, "sand_block"],
+      [2, 4.5, 0, 1, 1, 1, "f0ba82", 0, 0, "sand_block"],
+      [0, 5.5, 0, 1, 1, 1, "2bbcae", 0, 0, "canvas_block"],
+      [-1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "sand_block"],
+      [1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "sand_block"]
+    ]
+  },
+  "fan_palm": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [0, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 4.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [2, 4.5, 0, 1, 1, 1, "77a739", 0, 0, "canvas_block"],
+      [3, 3.5, 0, 1, 1, 1, "528541", 0, 0, "canvas_block"],
+      [0, 4.5, 0, 1, 1, 1, "77a739", 0, 0, "canvas_block"],
+      [-1, 3.5, 0, 1, 1, 1, "528541", 0, 0, "canvas_block"],
+      [1, 4.5, 1, 1, 1, 1, "77a739", 0, 0, "canvas_block"],
+      [1, 3.5, 2, 1, 1, 1, "528541", 0, 0, "canvas_block"],
+      [1, 4.5, -1, 1, 1, 1, "77a739", 0, 0, "canvas_block"],
+      [1, 3.5, -2, 1, 1, 1, "528541", 0, 0, "canvas_block"],
+      [1, 5.5, 0, 1, 1, 1, "a1bd40", 0, 0, "canvas_block"],
+      [1, 3.5, 1, 1, 1, 1, "994926", 0, 0, "canvas_block"]
+    ]
+  },
+  "sun_spire": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [0, 0.5, 0, 1, 1, 1, "b06641", 0, 0, "canvas_block"],
+      [0, 1.5, 0, 1, 1, 1, "cc7443", 0, 0, "canvas_block"],
+      [0, 2.5, 0, 1, 1, 1, "e4864d", 0, 0, "canvas_block"],
+      [0, 3.5, 0, 1, 1, 1, "e9ba62", 0, 0, "canvas_block"],
+      [0, 4.5, 0, 1, 1, 1, "27c9be", 0, 0, "canvas_block"],
+      [1, 0.5, 0, 1, 1, 1, "bc6036", 0, 0, "canvas_block"],
+      [1, 1.5, 0, 1, 1, 1, "df8849", 0, 0, "canvas_block"],
+      [-1, 0.5, 0, 1, 1, 1, "bc6036", 0, 0, "canvas_block"],
+      [0, 0.5, -1, 1, 1, 1, "bc6036", 0, 0, "canvas_block"],
+      [0, 1.5, -1, 1, 1, 1, "df8849", 0, 0, "canvas_block"],
+      [0, 2.5, -1, 1, 1, 1, "df8849", 0, 0, "canvas_block"],
+      [1, 0.5, -1, 1, 1, 1, "bc6036", 0, 0, "canvas_block"]
+    ]
+  },
+  "reed_shelter": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [-1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 4.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 3.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 4.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 4.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 3.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 4.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 2.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 5.5, -1, 1, 1, 1, "b3b76d", 0, 3, "slope"],
+      [1, 5.5, -1, 1, 1, 1, "b3b76d", 0, 1, "slope"],
+      [0, 5.5, -1, 1, 1, 1, "b3b76d", 0, 0, "canvas_block"],
+      [-1, 5.5, 0, 1, 1, 1, "b3b76d", 0, 3, "slope"],
+      [1, 5.5, 0, 1, 1, 1, "b3b76d", 0, 1, "slope"],
+      [0, 5.5, 0, 1, 1, 1, "b3b76d", 0, 0, "canvas_block"],
+      [-1, 5.5, 1, 1, 1, 1, "b3b76d", 0, 3, "slope"],
+      [1, 5.5, 1, 1, 1, 1, "b3b76d", 0, 1, "slope"],
+      [0, 5.5, 1, 1, 1, 1, "b3b76d", 0, 0, "canvas_block"],
+      [-1, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "window"],
+      [0, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "barrel"],
+      [-1, 5.5, -2, 1, 1, 1, "b3b76d", 0, 3, "slope"],
+      [0, 5.5, -2, 1, 1, 1, "c2ac57", 0, 0, "canvas_block"],
+      [1, 5.5, -2, 1, 1, 1, "b3b76d", 0, 1, "slope"],
+      [-1, 5.5, 2, 1, 1, 1, "b3b76d", 0, 3, "slope"],
+      [0, 5.5, 2, 1, 1, 1, "c2ac57", 0, 0, "canvas_block"],
+      [1, 5.5, 2, 1, 1, 1, "b3b76d", 0, 1, "slope"],
+      [-2, 4.5, -2, 1, 1, 1, "97a35b", 0, 3, "slope"],
+      [2, 4.5, -2, 1, 1, 1, "97a35b", 0, 1, "slope"],
+      [-2, 4.5, -1, 1, 1, 1, "97a35b", 0, 3, "slope"],
+      [2, 4.5, -1, 1, 1, 1, "97a35b", 0, 1, "slope"],
+      [-2, 4.5, 0, 1, 1, 1, "97a35b", 0, 3, "slope"],
+      [2, 4.5, 0, 1, 1, 1, "97a35b", 0, 1, "slope"],
+      [-2, 4.5, 1, 1, 1, 1, "97a35b", 0, 3, "slope"],
+      [2, 4.5, 1, 1, 1, 1, "97a35b", 0, 1, "slope"],
+      [-2, 4.5, 2, 1, 1, 1, "97a35b", 0, 3, "slope"],
+      [2, 4.5, 2, 1, 1, 1, "97a35b", 0, 1, "slope"],
+      [0, 0.5, 4, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 0.5, 3, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 3, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 0.5, 2, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 2, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 2, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [1, 4.5, 2, 1, 1, 1, "ffd454", 0, 0, "canvas_block"]
+    ]
+  },
+  "fishing_deck": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [-1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 1.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 3.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 4.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 4.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, -1, 1, 1, 1, "ffd465", 0, 0, "canvas_block"],
+      [1, 2.5, -1, 1, 1, 1, "ffffff", 0, 0, "barrel"],
+      [0, 0.5, 3, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 1.5, 2, 1, 1, 1, "ffffff", 0, 0, "stone_stairs"],
+      [0, 0.5, 2, 1, 1, 1, "ffffff", 0, 0, "oak_block"]
+    ]
+  },
+  "moss_cypress": {
+    "solid": false,
+    "random_yaw": true,
+    "anchor": [
+      0,
+      0,
+      0
+    ],
+    "blocks": [
+      [0, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 1.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 2.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 3.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 4.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 5.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [-1, 4.5, 0, 1, 1, 1, "356652", 0, 0, "canvas_block"],
+      [-1, 5.5, 0, 1, 1, 1, "4b8354", 0, 0, "canvas_block"],
+      [1, 0.5, 0, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [1, 4.5, 0, 1, 1, 1, "356652", 0, 0, "canvas_block"],
+      [1, 5.5, 0, 1, 1, 1, "4b8354", 0, 0, "canvas_block"],
+      [0, 0.5, -1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 4.5, -1, 1, 1, 1, "356652", 0, 0, "canvas_block"],
+      [0, 5.5, -1, 1, 1, 1, "4b8354", 0, 0, "canvas_block"],
+      [0, 0.5, 1, 1, 1, 1, "ffffff", 0, 0, "oak_block"],
+      [0, 4.5, 1, 1, 1, 1, "356652", 0, 0, "canvas_block"],
+      [0, 5.5, 1, 1, 1, 1, "4b8354", 0, 0, "canvas_block"],
+      [-1, 4.5, 1, 1, 1, 1, "609545", 0, 0, "canvas_block"],
+      [-1, 3.5, 1, 1, 1, 1, "779d4b", 0, 0, "canvas_block"],
+      [1, 4.5, -1, 1, 1, 1, "609545", 0, 0, "canvas_block"],
+      [1, 3.5, -1, 1, 1, 1, "779d4b", 0, 0, "canvas_block"],
+      [-1, 4.5, -1, 1, 1, 1, "609545", 0, 0, "canvas_block"],
+      [-1, 3.5, -1, 1, 1, 1, "779d4b", 0, 0, "canvas_block"],
+      [-1, 2.5, 1, 1, 1, 1, "a2b95b", 0, 0, "canvas_block"],
+      [0, 6.5, 0, 1, 1, 1, "629b51", 0, 0, "canvas_block"]
     ]
   }
 }

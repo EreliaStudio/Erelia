@@ -20,7 +20,13 @@
       "prefabs": {
         "snag": 2,
         "reed": 7
-      }
+      },
+      "landmarks": {
+        "reed_shelter": 2,
+        "fishing_deck": 4,
+        "moss_cypress": 8
+      },
+      "landmark_chance": 0.13
     },
     {
       "id": "reed_bed",
@@ -39,7 +45,13 @@
         "reed": 10,
         "willow": 2,
         "snag": 1
-      }
+      },
+      "landmarks": {
+        "reed_shelter": 2,
+        "fishing_deck": 4,
+        "moss_cypress": 8
+      },
+      "landmark_chance": 0.13
     },
     {
       "id": "willow_grove",
@@ -58,7 +70,13 @@
         "willow": 7,
         "snag": 2,
         "reed": 3
-      }
+      },
+      "landmarks": {
+        "reed_shelter": 1,
+        "fishing_deck": 2,
+        "moss_cypress": 12
+      },
+      "landmark_chance": 0.13
     }
   ],
   "water_prefabs": {
@@ -66,5 +84,11 @@
     "reed": 1
   },
   "water_density": 0.06,
-  "water_color": "337972"
+  "water_color": "337972",
+  "water_landmarks": {
+    "fishing_deck": 4,
+    "reed_shelter": 3,
+    "moss_cypress": 2
+  },
+  "water_landmark_chance": 0.085
 }
