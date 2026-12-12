@@ -11,7 +11,7 @@ func _initialize()->void:
 	b.generate(true)
 	assert(a.chunks.size()==16)
 	for key:Vector2i in a.chunks:
-		assert(a.chunks[key].size()==4096)
+		assert(a.chunks[key].size()==256)
 		assert(a.chunks[key]==b.chunks[key])
 	for x in [5,6,8,10]:
 		var y:=0.0
@@ -30,6 +30,23 @@ func _initialize()->void:
 	assert(not a.can_walk(Vector2(0,1.3),3))
 	for z in range(-4,5): assert(a.floor_at(Vector2(1,z),0)==0)
 	for x in range(-8,9): assert(a.floor_at(Vector2(x,0),3)==3)
+	assert(a.floor_at(Vector2(18,0),0)==0)
+	assert(a.floor_at(Vector2(18,0),8)==8)
+	assert(a.cell(18,4,0)==Valley.AIR and a.cell(18,5,0)==Valley.ROCK)
+	assert(not a.abyss(Vector2(300,0)))
+	assert(not a.can_walk(Vector2(300,0),0))
+	for x in [-17,-16,-1,0,15,16]:
+		for y in [-17,-16,-1,0,15,16]:
+			assert(a.cell(x,y,0)==b.cell(x,y,0))
+	for turns in 4:
+		var ramp:=Vector4i(-12,1,Valley.RAMP,turns)
+		var high:=Vector2.UP.rotated(-turns*PI/2)*0.49
+		assert(a.surface(ramp,high)>0.98 and a.surface(ramp,-high)<0.02)
+	assert(a.desired([Vector2i.ZERO,Vector2i.RIGHT],2).size()==30)
+	for size in [512,1024]:
+		var island:=Valley.Island.new({"seed":417,"world_id":1,"width":size,"depth":size})
+		assert(island.profile(size/2,0).x==island.VOID)
+		assert(island.profile(0,0).x==0)
 	var hero:=Traveler.new()
 	hero.create("147776")
 	var count:=Volume.builds
@@ -37,5 +54,25 @@ func _initialize()->void:
 	assert(Volume.builds==count)
 	assert(hero.equipment.get_parent()==hero.limbs[3])
 	hero.free()
+	call_deferred("exercise")
+
+func exercise()->void:
+	var game:=preload("res://frontier.tscn").instantiate()
+	root.add_child(game)
+	game.set_process(false)
+	game.rim()
+	var origin:Vector3=game.party[0].position
+	assert(game.valley.abyss(Vector2(origin.x+1,0)) or int(origin.x)%16==15)
+	var edge:=Vector2i(roundi(origin.x)>>4,0)
+	game.valley.stream([Vector2i.ZERO])
+	for i in 100:
+		game.valley.stream([edge])
+		await process_frame
+		if game.valley.chunks.has(edge+Vector2i.RIGHT): break
+	assert(not game.valley.chunks.has(Vector2i.ZERO))
+	for i in 8: game.advance(Vector2.RIGHT*0.1,0.03)
+	assert(game.party[0].position.distance_to(game.respawn)<0.5)
+	game.queue_free()
+	await process_frame
 	print("Terrain height checks passed")
 	quit()
