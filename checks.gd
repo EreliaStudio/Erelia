@@ -73,6 +73,20 @@ func exercise()->void:
 	assert(not game.valley.chunks.has(Vector2i.ZERO))
 	for i in 8: game.advance(Vector2.RIGHT*0.1,0.03)
 	assert(game.party[0].position.distance_to(game.respawn)<0.5)
+	var old_valley:Valley=game.valley
+	var old_seed:=int(old_valley.config.seed)
+	game.respawn=Vector3(10,0,10)
+	game.next_button.pressed.emit()
+	game.next_button.pressed.emit()
+	for frame in 4: await process_frame
+	assert(not game.next_button.disabled)
+	assert(old_valley.pending.is_empty())
+	assert(game.valley.config.world_id==old_valley.config.world_id+1)
+	assert(game.valley.config.seed!=old_seed)
+	assert(game.valley.world.world_seed!=old_valley.world.world_seed)
+	assert(game.party.size()==3 and game.party[0].position==Vector3(1,0,8))
+	assert(game.respawn==game.party[0].position)
+	assert(game.used_seeds.size()==2)
 	game.queue_free()
 	await process_frame
 	print("Terrain height checks passed")

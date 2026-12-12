@@ -63,7 +63,45 @@ func rim()->void:
 	return_party(Vector3(x,valley.world.profile(x,0).x,0))
 	yaw=-PI/2
 
-func _ready()->void:
+const BIOMES:=["plains","forest","desert"]
+var next_button:=Button.new()
+var seed_label:=Label.new()
+var used_seeds:Dictionary={}
+
+func update_world_label()->void:
+	used_seeds[int(valley.config.seed)]=true
+	seed_label.text="World %d   •   Seed %d" % [valley.config.world_id,valley.config.seed]
+
+func next_world()->void:
+	if next_button.disabled: return
+	next_button.disabled=true
+	next_button.text="Loading..."
+	# Let the HUD draw before replacing terrain and its worker queue.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	valley.finish()
+	var settings:=valley.config.duplicate()
+	settings.world_id+=1
+	var value:=randi_range(1,2147483647)
+	while used_seeds.has(value): value=randi_range(1,2147483647)
+	settings.seed=value
+	var index:=BIOMES.find(settings.biome)
+	if index>=0: settings.biome=BIOMES[(index+1)%BIOMES.size()]
+	valley=Valley.new(settings)
+	ground.free()
+	ground=Node3D.new()
+	vista.mesh=null
+	party.clear()
+	respawn=Vector3(1,0,8)
+	build_ground()
+	reset()
+	aim()
+	set_flight(flying)
+	update_world_label()
+	next_button.text="Next World"
+	next_button.disabled=false
+
+func build_ground()->void:
 	add_child(ground)
 	valley.generate()
 	valley.render(ground)
@@ -73,6 +111,9 @@ func _ready()->void:
 		ground.add_child(hero)
 		hero.create(tint)
 		party.append(hero)
+
+func _ready()->void:
+	build_ground()
 	add_child(camera)
 	var env:=Environment.new()
 	env.background_mode=Environment.BG_COLOR
@@ -102,6 +143,22 @@ func _ready()->void:
 	caption.add_theme_font_size_override("font_size",22)
 	caption.add_theme_constant_override("outline_size",6)
 	hud.add_child(caption)
+	var controls:=VBoxContainer.new()
+	hud.add_child(controls)
+	controls.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	controls.grow_horizontal=Control.GROW_DIRECTION_BEGIN
+	controls.offset_right=-24
+	controls.offset_left=-284
+	controls.offset_top=22
+	next_button.text="Next World"
+	next_button.custom_minimum_size=Vector2(0,44)
+	next_button.focus_mode=Control.FOCUS_NONE
+	next_button.pressed.connect(next_world)
+	controls.add_child(next_button)
+	seed_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	seed_label.add_theme_constant_override("outline_size",5)
+	controls.add_child(seed_label)
+	update_world_label()
 	help.position=Vector2(25,get_viewport().get_visible_rect().size.y-45)
 	help.add_theme_constant_override("outline_size",6)
 	hud.add_child(help)
@@ -221,7 +278,7 @@ func aim()->void:
 	caption.text="%s     /     %s     •     %0.2f m" % [valley.world.zones.definition.id.to_upper(),valley.world.zones.zone_at(roundi(focus.x),roundi(focus.z)).id.replace("_"," ").to_upper(),party[0].position.y]
 
 func _process(dt:float)->void:
-	if capture: return
+	if capture or next_button.disabled: return
 	var horizontal:=int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_Q))
 	var vertical:=int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_Z))
 	var axis:=Vector2(horizontal,vertical)

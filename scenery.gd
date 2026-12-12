@@ -7,7 +7,7 @@ var rng:=RandomNumberGenerator.new()
 var v:=Volume.new()
 
 func grow(parent:Node3D, valley:Valley) -> void:
-	rng.seed=417
+	rng.seed=valley.world.world_seed
 	for x in range(-23,24):
 		for z in range(-23,20):
 			if x>=-5 and x<=-1: continue

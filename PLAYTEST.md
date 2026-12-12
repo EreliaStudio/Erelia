@@ -27,3 +27,7 @@ Generation stages are fixed in this version. All workers sample immutable settin
 Plains includes golden grassland, meadow and grove. Forest includes clearing, deep forest and marsh. Desert includes mesa, dunes and oasis. No specific zone area or connectivity is guaranteed.
 
 Run `godot --resolution 1152x648 --script worlds.gd` to capture three successive worlds. World IDs 1, 2 and 3 use plains, forest and desert respectively. Each scene is freed before the next one loads. The script saves 144 JPEG frames per world to ../worlds for 24 fps playback. To try the first biome interactively, run `Erelia.exe -- --biome=plains`.
+
+## Next World
+
+Click Next World in the upper right to generate a fresh island. The default sequence cycles through plains, forest and desert. Each click advances the world ID and picks a seed unused in this session. The HUD shows both numbers. The party and checkpoint reset to the crossing. Flight stays enabled if active and starts from the new overview. Repeated clicks during loading are ignored. Explicit --biome and --profile overrides pin the biome while seeds change. Restarting restores world.json.

@@ -8,14 +8,19 @@ const NEIGHBORS := [Vector3i.FORWARD,Vector3i.BACK,Vector3i.LEFT,Vector3i.RIGHT,
 enum {AIR, GRASS, EARTH, PATH, ROCK, BRIDGE, WATER, RAMP, STEPS, SLAB}
 const COLORS := [[],["80ad4d","8db954","96bc59"],["946445","a26b47"],["e1b977","ddb16b","dfb677"],["928676","897e71","a69b88"],["a96a39","bc8146","cf9054"],["269da7","28a6ac","38b3b0"],["bdad93"],["cbbb9d"],["b8a892"]]
 const Island=preload("res://island.gd")
-var config:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://world.json"))
-var world:=Island.new(config)
+var config:Dictionary
+var world:Island
 var chunks:Dictionary={}
 var trees:Array[Vector2]=[]
 var instances:Dictionary={}
 var pending:Dictionary={}
 var host:Node3D
-var radius:=clampi(config.radius,2,6)
+var radius:int
+
+func _init(settings:Dictionary={})->void:
+	config=JSON.parse_string(FileAccess.get_file_as_string("res://world.json")) if settings.is_empty() else settings.duplicate()
+	world=Island.new(config)
+	radius=clampi(config.radius,2,6)
 
 # Each column stores occupied half-open Y spans, material and quarter turns.
 func column(x:int,z:int)->Array:
