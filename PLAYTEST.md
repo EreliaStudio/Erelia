@@ -37,3 +37,13 @@ Click Next World in the upper right to generate a fresh island. The default sequ
 Use `Erelia.exe -- --biome=swamp` to test the wetland world directly. Each zone defines a per-cell density and a prefab pool. For example, `"density": 0.12, "prefabs": {"willow": 7, "snag": 2, "reed": 3}` gives a flat eligible land cell a 7% chance of willow, 2% of snag and 3% of reed. Use an empty object for no decoration. The biome can configure water independently via water_density, water_prefabs and water_color. Density and selection use separate coordinate hashes so streaming order cannot change a choice.
 
 The shared prefabs.json catalog defines each object as local cuboids [x, y, z, width, height, depth, hex color] relative to its ground anchor. The solid flag blocks the anchor cell for walking. Editing a profile can reference any bundled entry. Adding catalog models requires repackaging the game. The starting route is reserved and flight displays a coarser sample.
+
+## Prefab Studio
+
+Open Prefab Studio with F4 or the HUD button. The current draft survives returning to the game, but closing the application drops unsaved changes. Choose shrine and Open to see a foundation below the anchor and four outward stair entrances.
+
+* New starts empty. Place on the grid or an existing block face with left click. Right click removes the entire picked block. The tools also support painting and moving the gold anchor. Pick tests use bounding boxes. Use the three coordinate fields to position the anchor inside or outside geometry.
+* Choose a block size and cube, stairs, slope or slab. R rotates the brush by 90 degrees. Shift+R turns an existing stair or slope under the pointer. The high edge starts toward negative Z. The optional random quarter-turn rotates the full model around its anchor at spawn, consistently for the same coordinates and seed.
+* Middle drag orbits, Shift+middle drag pans and the wheel zooms. Frame recentres. Undo and Redo cover block and anchor edits.
+* Enter a lowercase identifier and save. Open folder shows the local JSON files. Saving a built-in ID overrides it locally after Next World. Delete the override and reload to restore the original asset. For a new ID, add it to a zone's weighted prefabs in a custom profile and launch with --profile as above. A new asset does not automatically spawn.
+* Block rows optionally append shape (0 cube, 1 stairs, 2 slope, 3 slab) and quarter turns (0–3). Slabs store their actual height. The runtime subtracts the anchor before rotating the local offset. Local orientation is composed with the instance turn. The ground collision system still only checks the solid anchor cell. Prefab shapes are visual and do not yet provide walkable terrain.

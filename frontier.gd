@@ -158,6 +158,11 @@ func _ready()->void:
 	seed_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	seed_label.add_theme_constant_override("outline_size",5)
 	controls.add_child(seed_label)
+	var edit:=Button.new()
+	edit.text="Prefab Studio   F4"
+	edit.focus_mode=Control.FOCUS_NONE
+	edit.pressed.connect(toggle_workshop)
+	controls.add_child(edit)
 	update_world_label()
 	help.position=Vector2(25,get_viewport().get_visible_rect().size.y-45)
 	help.add_theme_constant_override("outline_size",6)
@@ -187,7 +192,37 @@ func reset()->void:
 	zoom=5.6
 	overhead=false
 
+const Workshop=preload("res://workshop.gd")
+var workshop:Workshop
+var previous_hud:=true
+
+func toggle_workshop()->void:
+	if next_button.disabled: return
+	if workshop==null:
+		workshop=Workshop.new()
+		add_child(workshop)
+		workshop.closed.connect(toggle_workshop)
+	var editing:=not workshop.active
+	workshop.active=editing
+	workshop.visible=editing
+	workshop.hud.visible=editing
+	if editing:
+		previous_hud=hud.visible
+		workshop.camera.make_current()
+	else:
+		if flying: aerial.make_current()
+		else: camera.make_current()
+	hud.visible=not editing and previous_hud
+	ground.visible=not editing and not flying
+	vista.visible=not editing and flying
+	sunlight.visible=editing or not flying
+	skylight.visible=not editing and flying
+
 func _input(event:InputEvent)->void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F4:
+		toggle_workshop()
+		return
+	if workshop and workshop.active: return
 	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		if flying:
 			tour=-1
@@ -278,7 +313,7 @@ func aim()->void:
 	caption.text="%s     /     %s     •     %0.2f m" % [valley.world.zones.definition.id.to_upper(),valley.world.zones.zone_at(roundi(focus.x),roundi(focus.z)).id.replace("_"," ").to_upper(),party[0].position.y]
 
 func _process(dt:float)->void:
-	if capture or next_button.disabled: return
+	if capture or next_button.disabled or (workshop and workshop.active): return
 	var horizontal:=int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_Q))
 	var vertical:=int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_Z))
 	var axis:=Vector2(horizontal,vertical)

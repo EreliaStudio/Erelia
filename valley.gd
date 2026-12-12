@@ -117,7 +117,8 @@ func cap(v:Volume,p:Vector2i,s:Vector4i)->void:
 	if s.z in [GRASS,WATER]:
 		var water:=s.z==WATER
 		var id:=world.prefab(p.x,p.y,water)
-		world.zones.plants.draw(v,id,c-Vector3.UP*(0.2 if water else 0.0),1.0)
+		var facing:=world.zones.plants.facing(id,p.x,p.y,world.world_seed)
+		world.zones.plants.draw(v,id,c-Vector3.UP*(0.2 if water else 0.0),1.0,facing)
 	match s.z:
 		STEPS:
 			for i in 4:

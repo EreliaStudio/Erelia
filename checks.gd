@@ -7,6 +7,7 @@ const Traveler = preload("res://traveler.gd")
 func _initialize()->void:
 	check_zones()
 	check_prefabs()
+	check_workshop()
 	var a:=Valley.new()
 	var b:=Valley.new()
 	a.generate()
@@ -88,6 +89,18 @@ func exercise()->void:
 	assert(game.party.size()==3 and game.party[0].position==Vector3(1,0,8))
 	assert(game.respawn==game.party[0].position)
 	assert(game.used_seeds.size()==2)
+	game.toggle_workshop()
+	var editor=game.workshop
+	editor.load_item("")
+	editor.shapes.select(1)
+	editor.rotate_part()
+	editor.apply_hit(editor.pick(editor.camera.unproject_position(Vector3.ZERO)),0)
+	assert(editor.blocks.size()==1 and editor.blocks[0][8]==1)
+	editor.change_axis(1,1)
+	editor.restore(editor.history,editor.future)
+	assert(editor.anchor==Vector3.ZERO)
+	game.toggle_workshop()
+	assert(game.camera.current)
 	game.queue_free()
 	await process_frame
 	print("Terrain height checks passed")
@@ -137,3 +150,26 @@ func check_prefabs()->void:
 	var points:=choices.keys()
 	points.reverse()
 	for p in points: assert(two.prefab(p.x,p.y,false)==choices[p])
+
+func check_workshop()->void:
+	const Store=preload("res://prefab_store.gd")
+	const Catalog=preload("res://plants.gd")
+	var model:Dictionary=Store.catalog().shrine
+	assert(Store.valid(JSON.parse_string(JSON.stringify(model))))
+	assert(Store.anchor(model)==Vector3.UP)
+	var catalog:=Catalog.new()
+	assert(catalog.models.shrine.blocks[0][0].y==-0.5)
+	for local_turn in 4:
+		for world_turn in 4:
+			var volume:=Volume.new()
+			catalog.models["probe"]={"solid":false,"blocks":[[Vector3.RIGHT,Vector3.ONE,"aaaaaa",1,local_turn]]}
+			catalog.draw(volume,"probe",Vector3.ZERO,1.0,world_turn)
+			var vertices:PackedVector3Array=volume.surface.commit_to_arrays()[Mesh.ARRAY_VERTEX]
+			var origin:=Vector3.RIGHT.rotated(Vector3.UP,world_turn*PI/2)
+			var up_direction:=Vector3.FORWARD.rotated(Vector3.UP,(local_turn+world_turn)*PI/2)
+			var found_top:=false
+			for vertex in vertices:
+				if vertex.y>0.49:
+					found_top=true
+					assert((vertex-origin).dot(up_direction)>0.24)
+			assert(found_top)
