@@ -367,6 +367,10 @@ func rotate_part()->void:
 	rotate_button.text="R   %d°"%(90*turns)
 	preview(get_viewport().get_mouse_position())
 
+func _input(event:InputEvent)->void:
+	if active and event is InputEventMouseButton and event.button_index==1 and not event.pressed and assets.sketch.pulling:
+		assets.finish_pull()
+
 func _unhandled_input(event:InputEvent)->void:
 	if not active: return
 	if assets.tabs.current_tab!=3:

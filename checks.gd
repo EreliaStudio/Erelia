@@ -10,6 +10,7 @@ func _initialize()->void:
 	check_workshop()
 	check_voxels()
 	check_barrel()
+	check_extrusions()
 	var a:=Valley.new()
 	var b:=Valley.new()
 	a.generate()
@@ -93,6 +94,30 @@ func exercise()->void:
 	assert(game.used_seeds.size()==2)
 	game.toggle_workshop()
 	var editor=game.workshop
+	var tools=editor.assets
+	tools.tabs.current_tab=0
+	tools.select_plane(0)
+	var sketch=tools.sketch
+	var target:=Vector2(0.316,0.372)
+	var screen_point:Vector2=sketch.screen(editor.camera,target)
+	assert(sketch.hit(editor.camera,screen_point).is_equal_approx(Vector2(0.375,0.375)))
+	tools.grid_toggle.button_pressed=false
+	assert(sketch.hit(editor.camera,screen_point).is_equal_approx(target))
+	for p in [Vector2(0.2,0.2),Vector2(0.8,0.2),Vector2(0.5,0.8),Vector2(0.2,0.2)]:
+		var event:=InputEventMouseButton.new()
+		event.button_index=MOUSE_BUTTON_LEFT
+		event.pressed=true
+		event.position=sketch.screen(editor.camera,p)
+		tools.pointer(event)
+	assert(sketch.closed)
+	sketch.start=sketch.tip(editor.camera)
+	sketch.pulling=true
+	sketch.drag(editor.camera,sketch.start+sketch.axis(editor.camera)*2)
+	tools.finish_pull()
+	assert(tools.mesh().vertices.size()==6)
+	tools.restore(tools.undo,tools.redo)
+	assert(tools.mesh().vertices.is_empty())
+	tools.tabs.current_tab=3
 	editor.load_item("")
 	editor.shapes.select(1)
 	editor.rotate_part()
@@ -229,3 +254,33 @@ func check_barrel()->void:
 	assert(Poly.valid(mesh))
 	mesh.vertices[0][1]=1.01
 	assert(not Poly.valid(mesh))
+
+func check_extrusions()->void:
+	const Sketch=preload("res://extrusion.gd")
+	const Poly=preload("res://poly.gd")
+	for side in 6:
+		for reverse in [false,true]:
+			var s:=Sketch.new()
+			s.face=side
+			var outline:=[Vector2(0,0),Vector2(1,0),Vector2(1,1),Vector2(0.5,0.5),Vector2(0,1)]
+			if reverse: outline.reverse()
+			for p in outline: assert(s.append(p))
+			assert(s.close())
+			s.set_depth(-1)
+			assert(s.depth==0)
+			s.set_depth(2)
+			assert(s.depth==1)
+			var m:=s.build(Poly.empty())
+			assert(Poly.valid(m) and m.vertices.size()==10 and m.faces.size()==11)
+			var volume:=0.0
+			for f in m.faces:
+				for i in range(1,f.size()-1):
+					volume+=Poly.vertex(m,f[0]).dot(Poly.vertex(m,f[i]).cross(Poly.vertex(m,f[i+1])))/6
+			assert(absf(volume-0.75)<0.0001)
+	var free:=Sketch.new()
+	free.snap=false
+	free.set_depth(0.3721)
+	assert(is_equal_approx(free.depth,0.3721))
+	assert(not free.append(Vector2(1.1,0)))
+	assert(free.append(Vector2.ZERO) and free.append(Vector2.ONE) and free.append(Vector2.RIGHT))
+	assert(not free.append(Vector2.DOWN))

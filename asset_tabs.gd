@@ -2,6 +2,13 @@ extends RefCounted
 const Lib=preload("res://voxel_library.gd")
 const Volume=preload("res://volume.gd")
 const Store=preload("res://prefab_store.gd")
+var sketch:=preload("res://extrusion.gd").new()
+var advanced:=CheckButton.new()
+var simple_panel:=VBoxContainer.new()
+var detail_panel:=VBoxContainer.new()
+var plane_choice:=OptionButton.new()
+var grid_toggle:=CheckBox.new()
+var spacing:=OptionButton.new()
 var host
 var tabs:=TabBar.new()
 var panels:Array[VBoxContainer]=[]
@@ -95,6 +102,38 @@ func setup(owner)->void:
 	shape_id.placeholder_text="Shape ID"
 	option(panel,layer,["Visual geometry","Collision geometry"])
 	layer.item_selected.connect(func(_i): update_mesh())
+	advanced.text="Advanced mesh tools"
+	panel.add_child(advanced)
+	panel.add_child(simple_panel)
+	panel.add_child(detail_panel)
+	panel=simple_panel
+	note("DRAWING FACE")
+	option(panel,plane_choice,["Bottom   Y = 0","Top   Y = 1","Front   Z = 1","Back   Z = 0","Left   X = 0","Right   X = 1"])
+	plane_choice.item_selected.connect(select_plane)
+	r=row()
+	grid_toggle.text="Snap points"
+	grid_toggle.button_pressed=true
+	r.add_child(grid_toggle)
+	option(r,spacing,["4 × 4","8 × 8","16 × 16","32 × 32"])
+	spacing.select(1)
+	grid_toggle.toggled.connect(func(on):
+		sketch.snap=on
+		spacing.disabled=not on
+		handles.queue_redraw())
+	spacing.item_selected.connect(func(i):
+		sketch.divisions=4<<i
+		handles.queue_redraw())
+	r=row()
+	host.button(r,"Close outline",close_path)
+	host.button(r,"Cancel",cancel_path)
+	note("1   Click points on the face.\n2   Click the first point to close.\n3   Drag the gold arrow and release.\n\nRight click   Remove last point\nMiddle drag   Orbit    •    Wheel   Zoom")
+	panel=detail_panel
+	detail_panel.visible=false
+	advanced.toggled.connect(func(on):
+		cancel_path()
+		simple_panel.visible=not on
+		detail_panel.visible=on
+		refresh())
 	note("Vertex    /    X   Y   Z")
 	option(panel,points,[])
 	points.item_selected.connect(func(_i): sync_vertex())
@@ -131,6 +170,7 @@ func setup(owner)->void:
 	field(r,factor,1,200,90)
 	host.button(r,"Cut",cut)
 	host.button(r,"Scale",scale_ring)
+	panel=panels[0]
 	r=row()
 	host.button(r,"Undo",func(): restore(undo,redo))
 	host.button(r,"Redo",func(): restore(redo,undo))
@@ -202,7 +242,7 @@ Each face has independent UVs.")
 	host.hud.add_child(status)
 	draft=Lib.atlas.duplicate()
 	sheet_view.texture=ImageTexture.create_from_image(draft)
-	load_shape("column_base")
+	load_shape("")
 	load_voxel("brick")
 	tabs.current_tab=3
 	tabs.tab_changed.connect(switch)
@@ -237,7 +277,7 @@ func switch(index:int)->void:
 		host.rebuild()
 	else:
 		host.focus=Vector3.ZERO
-		host.distance=2.65
+		host.distance=3.0 if index==0 else 2.65
 		host.orient()
 		refresh()
 
@@ -366,6 +406,7 @@ func scale_ring()->void:
 	update_mesh()
 
 func update_mesh()->void:
+	sketch.clear()
 	chosen.clear()
 	points.clear()
 	polygons.clear()
@@ -432,6 +473,9 @@ func delete_face()->void:
 	update_mesh()
 
 func save_shape()->void:
+	if not sketch.path.is_empty():
+		status.text="Finish the extrusion or cancel the outline first."
+		return
 	var id:=shape_id.text
 	if not Store.valid_id(id) or meshes[0].faces.is_empty() or not Poly.valid(meshes[0]) or not Poly.valid(meshes[1]):
 		status.text="Check the ID, missing faces or degenerate triangles."
@@ -452,13 +496,16 @@ func refresh()->void:
 	if tabs.current_tab not in [0,2]: return
 	var volume:=Volume.new()
 	var editing:=tabs.current_tab==0
-	var m:Dictionary=mesh() if editing else Lib.shapes[selected(voxel_shapes)].visual
+	var m:Dictionary=sketch.build(mesh()) if editing else Lib.shapes[selected(voxel_shapes)].visual
 	if not editing and not Poly.compatible(m,faces): return
 	var tint:="ffffff"
 	if editing: tint="67c5b6" if layer.selected==0 else "ffab57"
 	volume.custom({"visual":m,"collision":Poly.empty()},Poly.mappings(m,0) if editing else faces,Vector3.ZERO,Vector3.ONE,0,tint)
 	host.model.mesh=volume.surface.commit() if not m.faces.is_empty() else null
-	if editing: status.text="%d vertices   •   %d faces\nSelection %s"%[m.vertices.size(),m.faces.size(),chosen]
+	if editing:
+		status.text="%d vertices   •   %d faces"%[m.vertices.size(),m.faces.size()]
+		if advanced.button_pressed: status.text+="   %s"%[chosen]
+		elif sketch.closed: status.text="Drag the arrow    •    %.3f m"%sketch.depth
 
 func screen(m:Dictionary,i:int)->Vector2:
 	return host.camera.unproject_position(Poly.vertex(m,i)-Vector3.ONE*0.5)
@@ -477,6 +524,9 @@ func draw_handles()->void:
 				var a:Vector2=host.camera.unproject_position(p)
 				p[axis]=0.5
 				handles.draw_dashed_line(a,host.camera.unproject_position(p),Color("8cc0d077"),1,5)
+	if editing and not advanced.button_pressed:
+		sketch.draw(handles,host.camera)
+		return
 	if editing:
 		for polygon in m.faces:
 			for j in polygon.size():
@@ -503,6 +553,9 @@ func point_label(control:Control,p:Vector2,index:int,active:bool)->void:
 	control.draw_string(ThemeDB.fallback_font,p+Vector2(8,-6),"V%d"%index,HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color.WHITE)
 
 func pointer(event:InputEvent)->void:
+	if not advanced.button_pressed:
+		sketch_pointer(event)
+		return
 	if event is InputEventMouseButton and event.button_index==1:
 		dragging=false
 		if not event.pressed: return
@@ -636,3 +689,67 @@ func pick_face(pos:Vector2)->void:
 	if index>=0:
 		face.select(index)
 		sync_face()
+
+func select_plane(index:int)->void:
+	sketch.face=index
+	cancel_path()
+	host.pitch=[0.78,-0.78,0.3,0.3,0.3,0.3][index]
+	host.yaw=[0.45,0.45,0.5,PI+0.5,-PI/2+0.5,PI/2+0.5][index]
+	host.orient()
+	handles.queue_redraw()
+
+func close_path()->void:
+	if sketch.closed: return
+	if not sketch.close():
+		status.text="Draw a simple outline with at least three corners."
+		return
+	refresh()
+
+func cancel_path()->void:
+	sketch.clear()
+	refresh()
+
+func finish_pull()->void:
+	if not sketch.pulling: return
+	sketch.pulling=false
+	if sketch.depth<0.0001: return
+	var result:=sketch.build(mesh())
+	if not Poly.valid(result):
+		status.text="Invalid extrusion. Adjust the outline."
+		return
+	remember()
+	meshes[layer.selected]=result
+	update_mesh()
+
+func sketch_pointer(event:InputEvent)->void:
+	var camera:Camera3D=host.camera
+	if event is InputEventMouseMotion:
+		if sketch.pulling:
+			sketch.drag(camera,event.position)
+			refresh()
+		else: sketch.hover=sketch.hit(camera,event.position)
+	if not event is InputEventMouseButton: return
+	if not event.pressed:
+		if event.button_index==1: finish_pull()
+		return
+	if event.button_index==2:
+		if sketch.closed:
+			sketch.closed=false
+			sketch.pulling=false
+			sketch.depth=0
+		elif not sketch.path.is_empty(): sketch.path.resize(sketch.path.size()-1)
+		refresh()
+	if event.button_index!=1: return
+	if sketch.closed:
+		var tip:=sketch.tip(camera)
+		var base:=sketch.screen(camera,sketch.center(),sketch.depth)
+		if Geometry2D.get_closest_point_to_segment(event.position,base,tip).distance_to(event.position)<=16:
+			sketch.pulling=true
+			sketch.start=event.position
+			sketch.previous=sketch.depth
+		return
+	var p:=sketch.hit(camera,event.position)
+	if sketch.path.size()>=3 and (sketch.screen(camera,sketch.path[0]).distance_to(event.position)<12 or p==sketch.path[0]):
+		close_path()
+	elif not sketch.append(p): status.text="Choose a new point inside the highlighted face."
+	else: refresh()
