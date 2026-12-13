@@ -5,6 +5,8 @@ const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Config = preload("res://shared/world_config.gd")
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
+const Store = preload("res://applications/server/world/chunk_store.gd")
+const Motion = preload("res://applications/server/world/character_motion.gd")
 const Passages = preload("res://shared/voxel/terrace_passages.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 
@@ -29,6 +31,9 @@ func _run() -> void:
 		_fail("terrace passage contract")
 		return
 	_catalog = Chunk.catalog("res://content")
+	if not await _test_traversal():
+		_fail("native three-voxel terrace traversal")
+		return
 	var config := _configuration()
 	var terrain := Terrain.new()
 	var error := terrain.configure("res://content", config, "island-test", _catalog)
@@ -217,7 +222,7 @@ func _test_passages() -> bool:
 		var origin := Vector2i(12, 12)
 		var base := func(x: int, z: int) -> Dictionary:
 			var offset := Vector2i(x, z) - start
-			var distance := offset.dot(direction)
+			var distance := offset.x * direction.x + offset.y * direction.y
 			return {"height": 30 if distance <= 0 else 33, "bottom": 20}
 		var reserve := func(_x: int, _z: int) -> bool: return false
 		var planner := Passages.new()
@@ -252,3 +257,119 @@ func _test_passages() -> bool:
 			if column.has("transition"):
 				changes += 1
 	return changes == 6
+
+
+func _test_traversal() -> bool:
+	var base := func(x: int, _z: int) -> Dictionary: return {"height": 4 if x < 4 else 7, "bottom": 0}
+	var reserve := func(_x: int, _z: int) -> bool: return false
+	var planner := Passages.new()
+	planner.configure(base, reserve, "native-course")
+	var changes := planner._candidate(Vector2i(3, 2), 0, Vector2i.ZERO, false)
+	changes.merge(planner._candidate(Vector2i(3, 8), 0, Vector2i.ZERO, true))
+	if changes.size() != 20:
+		return false
+	var cells: Dictionary = {}
+	var mapping := {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/stone-stair.json"],
+		"voxels/stone-block.json": ["voxels/stone-slope.json", "voxels/stone-stair.json"]}
+	for z in range(12):
+		for x in range(12):
+			var sample: Dictionary = base.call(x, z)
+			sample.merge(changes.get(Vector2i(x, z), {}), true)
+			var height := int(sample["height"])
+			for y in range(height):
+				cells[Vector3i(x, y, z)] = {"voxel": "voxels/grass-block.json" if y == height - 1 else "voxels/stone-block.json", "orientation": 0}
+			Generator._apply_transition(cells, Vector3i(x, height - 1, z), sample, mapping)
+	var bytes := Chunk.encode(cells, _catalog["codes"])
+	var geometry := Geometry.new()
+	if bytes.size() != Chunk.BYTE_COUNT or not geometry.configure("res://content", _catalog["references"]).is_empty():
+		return false
+	var store := Store.new()
+	store.geometry = geometry
+	store.terrain.dimensions = Vector3i(16, 16, 16)
+	store._publish(Vector3i.ZERO, bytes, Chunk.wire(bytes), geometry.faces(bytes))
+	var motion := Motion.new()
+	motion.attach(store.physics.space)
+	await physics_frame
+	await physics_frame
+	var passed := true
+	for z in [2.5, 8.5]:
+		if not motion.place(Vector3(2.5, 4.05, z)):
+			passed = false
+			break
+		for i in range(36):
+			await physics_frame
+			motion.step(Vector2.RIGHT, false, 0.05)
+		print("TERRACE_ASCENT z=%s position=%s" % [z, motion.position])
+		if motion.position.x < 7.5 or absf(motion.position.y - 7.0) > 0.15:
+			passed = false
+			break
+		for i in range(36):
+			await physics_frame
+			motion.step(Vector2.LEFT, false, 0.05)
+		for i in range(10):
+			await physics_frame
+			motion.step(Vector2.ZERO, false, 0.05)
+		print("TERRACE_DESCENT z=%s position=%s" % [z, motion.position])
+		if motion.position.x > 3.5 or absf(motion.position.y - 4.0) > 0.15:
+			passed = false
+			break
+	if passed:
+		passed = motion.place(Vector3(2.5, 4.05, 6.5))
+		for i in range(20):
+			await physics_frame
+			motion.step(Vector2.RIGHT, false, 0.05)
+		passed = passed and motion.position.x < 3.8 and absf(motion.position.y - 4.0) < 0.15
+	motion.close()
+	store.shutdown()
+	if passed and DisplayServer.get_name() != "headless":
+		passed = await _capture_terraces(bytes)
+	return passed
+
+
+func _capture_terraces(bytes: PackedByteArray) -> bool:
+	root.size = Vector2i(1280, 800)
+	var scene := Node3D.new()
+	root.add_child(scene)
+	var renderer := Renderer.new()
+	renderer.root = "res://content"
+	renderer.references = _catalog["references"]
+	if not renderer.configure().is_empty():
+		scene.queue_free()
+		return false
+	var node := renderer.build(Vector3i.ZERO, bytes)
+	if node == null:
+		scene.queue_free()
+		return false
+	scene.add_child(node)
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR
+	environment.environment.background_color = Color("#99bad6")
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color = Color.WHITE
+	environment.environment.ambient_light_energy = 0.65
+	scene.add_child(environment)
+	var sun := DirectionalLight3D.new()
+	sun.layers = 3
+	sun.light_cull_mask = 3
+	sun.rotation_degrees = Vector3(-55, -35, 0)
+	scene.add_child(sun)
+	var camera := Camera3D.new()
+	scene.add_child(camera)
+	camera.position = Vector3(-12, 16, 18)
+	camera.look_at(Vector3(6, 4, 6))
+	camera.current = true
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 18.0
+	for layer in [1, 2]:
+		camera.cull_mask = layer
+		for i in range(2):
+			await process_frame
+			await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		if image == null or image.save_png("res://build/evidence/terrace-passages-" + ("normal" if layer == 1 else "colliders") + ".png") != OK:
+			scene.queue_free()
+			return false
+	scene.queue_free()
+	await process_frame
+	return true
