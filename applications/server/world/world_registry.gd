@@ -53,6 +53,7 @@ func join(account_id: String, label: String) -> Error:
 		return result["error"]
 	var destination: String = result["world_id"]
 	var player := Player.new(account_id, label, destination)
+	player.saved_position = result.get("position")
 	_players[account_id] = player
 	_worlds[destination].members[account_id] = player
 	return OK
@@ -74,6 +75,20 @@ func player(account_id: String) -> Player:
 
 func world(id: String) -> World:
 	return _worlds.get(id) as World
+
+
+func checkpoint(account_id: String, world_id: String, position: Vector3) -> void:
+	var member := player(account_id)
+	if member != null and member.world_id == world_id and not _pending.has(account_id):
+		_state.queue_position(account_id, world_id, position)
+
+
+func collect_positions() -> void:
+	_state.collect_positions()
+
+
+func flush_positions() -> void:
+	_state.flush_positions()
 
 
 func catalog() -> Array[Dictionary]:
@@ -113,6 +128,7 @@ func travel(account_id: String, destination: String) -> String:
 		return "disconnected"
 	_worlds[member.world_id].members.erase(account_id)
 	member.world_id = destination
+	member.saved_position = null
 	_worlds[destination].members[account_id] = member
 	return ""
 

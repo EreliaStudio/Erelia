@@ -47,6 +47,14 @@ jobs:
         run: python3 tests/run_prefabs.py "$GODOT"
       - name: Test biome authoring and terrain generation
         run: python3 tests/run_biomes.py "$GODOT"
+      - name: Test voxel occlusion and native physics course
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/physics_course_test.gd 2>&1 | tee physics.log
+          grep -q PHYSICS_COURSE_PASSED physics.log
+          mkdir -p build/evidence
+          grep TRIANGLE_COUNT physics.log > build/evidence/triangle-counts.txt
+          if grep -E "SCRIPT ERROR|Parse Error" physics.log; then exit 1; fi
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Capture account and server selection menus
@@ -58,6 +66,7 @@ jobs:
           python3 tests/run_voxel_assets.py "$GODOT" --visual
           python3 tests/run_prefabs.py "$GODOT" --visual
           python3 tests/run_biomes.py "$GODOT" --visual
+          xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --script tests/physics_course_test.gd
       - uses: actions/upload-artifact@v4
         if: always()
         with:

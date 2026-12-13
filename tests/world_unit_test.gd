@@ -31,10 +31,22 @@ func _run() -> void:
 	if await registry.travel("account", "world-2") != "" or registry.presence("world-1").size() != 0 or registry.presence("world-2") != ["Player"]:
 		_fail("transfer membership")
 		return
+	registry.checkpoint("account", "world-2", Vector3(130.5, 9.0, 131.5))
 	registry.leave("account")
+	registry.flush_positions()
 	var restored := Registry.new()
 	if restored.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK or await restored.join("account", "Player") != OK or restored.player("account").world_id != "world-2":
 		_fail("restore state")
+		return
+	if restored.player("account").saved_position != Vector3(130.5, 9.0, 131.5):
+		_fail("restore position checkpoint")
+		return
+	if await restored.travel("account", "world-1") != "" or await restored.travel("account", "world-2") != "":
+		_fail("checkpoint travel fixture")
+		return
+	restored.leave("account")
+	if await restored.join("account", "Player") != OK or restored.player("account").saved_position != null:
+		_fail("travel clears old checkpoint")
 		return
 	var incompatible := Registry.new()
 	if incompatible.initialize("res://content/worlds.json", path, "unit", "other-seed") == OK:

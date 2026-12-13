@@ -57,7 +57,8 @@ $env:ERELIA_ACCOUNT_URL = 'http://127.0.0.1:8080'
 Register with an email and a password of 15 to 128 characters, or log in with
 an existing account. Select **Local Erelia** and click **Join server**.
 Click the terrain view, move with ZQSD/WASD, jump with Space, orbit with the
-middle mouse button and zoom with the wheel. A second client needs a different
+middle mouse button and zoom with the wheel. F5 switches first/third person;
+F7 switches between textured terrain and collision geometry only. A second client needs a different
 account to join the same server.
 
 ## 4. Stop and restart
@@ -82,3 +83,18 @@ Keep the same server ID and state when upgrading. Do not delete the state or
 change its seed to troubleshoot authentication.
 
 These commands are for local testing, not public hosting.
+
+
+## Optional streaming distance
+
+Set these variables in the game-server terminal before launching. The defaults
+are 2 horizontal chunks and 1 vertical chunk. Bounds prevent unbounded requests.
+
+```powershell
+$env:ERELIA_STREAM_RADIUS_XZ = '3'
+$env:ERELIA_STREAM_RADIUS_Y = '1'
+```
+
+Horizontal radius must be 1–4, vertical radius 1–2. Larger radii increase memory,
+geometry generation and network traffic. Changing these settings does not change
+the world seed or saved terrain.

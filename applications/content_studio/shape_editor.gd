@@ -4,6 +4,8 @@ const Shape = preload("res://shared/voxel/shape.gd")
 const Builder = preload("res://shared/voxel/mesh_builder.gd")
 
 var _slots := LineEdit.new()
+var _collision := OptionButton.new()
+var _show_collision := CheckButton.new()
 var _polygons := ItemList.new()
 var _slot := LineEdit.new()
 var _vertices := preload("res://applications/content_studio/vertex_table.gd").new()
@@ -19,6 +21,14 @@ func _init() -> void:
 
 
 func build_fields() -> void:
+	label(inspector, "Collision shape")
+	inspector.add_child(_collision)
+	_collision.item_selected.connect(func(_index: int) -> void:
+		changed()
+		_update_preview())
+	_show_collision.text = "Preview collision geometry"
+	_show_collision.toggled.connect(func(_enabled: bool) -> void: _update_preview())
+	inspector.add_child(_show_collision)
 	label(inspector, "Named slots (comma-separated)")
 	inspector.add_child(_slots)
 	_slots.text_changed.connect(func(_value: String) -> void: changed())
@@ -59,6 +69,14 @@ func validate(candidate: Dictionary) -> String:
 	var error := Shape.validate(candidate)
 	if not error.is_empty():
 		return error
+	var collision := Shape.collision(workspace, candidate)
+	if collision.has("error"):
+		return str(collision["error"])
+	if candidate.has("collision_shape"):
+		for file in list_files("shapes"):
+			var existing := Shape.load_file(workspace.path_join("shapes").path_join(file))
+			if not existing.has("error") and existing["data"].get("collision_shape") == "shapes/" + candidate["id"] + ".json":
+				return "Shape is already referenced as direct collision geometry by " + file
 	# Do not leave existing voxels with missing or extra slot bindings.
 	for file in list_files("voxels"):
 		var loaded := JsonFile.read(workspace.path_join("voxels").path_join(file))
@@ -77,6 +95,21 @@ func validate(candidate: Dictionary) -> String:
 
 
 func render_fields() -> void:
+	_collision.clear()
+	_collision.add_item("Use visual geometry")
+	_collision.set_item_metadata(0, "")
+	for file in list_files("shapes"):
+		if file == str(data["id"]) + ".json":
+			continue
+		var loaded := Shape.load_file(workspace.path_join("shapes").path_join(file))
+		if loaded.has("error") or loaded["data"].has("collision_shape"):
+			continue
+		_collision.add_item(file.get_basename())
+		var index := _collision.item_count - 1
+		var reference := "shapes/" + file
+		_collision.set_item_metadata(index, reference)
+		if data.get("collision_shape") == reference:
+			_collision.select(index)
 	_slots.text = ", ".join(data["slots"].keys())
 	_polygon_dirty = false
 	_render_polygons(0)
@@ -115,6 +148,10 @@ func _edit_polygon() -> void:
 func collect() -> Dictionary:
 	var candidate := data.duplicate(true)
 	candidate["id"] = asset_id.text
+	if _collision.selected > 0:
+		candidate["collision_shape"] = _collision.get_item_metadata(_collision.selected)
+	else:
+		candidate.erase("collision_shape")
 	var slots: Dictionary = {}
 	for value in _slots.text.split(","):
 		var slot := value.strip_edges()
@@ -164,4 +201,14 @@ func _remove_polygon() -> void:
 
 func _update_preview() -> void:
 	if Shape.validate(data).is_empty():
-		_preview.show_mesh(Builder.build(data, "", {}, _orientation.selected, _selected))
+		var selected_shape := data
+		if _show_collision.button_pressed:
+			var candidate := data.duplicate(true)
+			candidate.erase("collision_shape")
+			if _collision.selected > 0:
+				candidate["collision_shape"] = _collision.get_item_metadata(_collision.selected)
+			var loaded := Shape.collision(workspace, candidate)
+			if loaded.has("error"):
+				return
+			selected_shape = loaded["data"]
+		_preview.show_mesh(Builder.build(selected_shape, "", {}, _orientation.selected, -1 if _show_collision.button_pressed else _selected))

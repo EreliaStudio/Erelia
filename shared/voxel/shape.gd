@@ -21,8 +21,10 @@ static func _coordinates(value: Variant, count: int) -> bool:
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.size() != 3 or not JsonFile.valid_id(data.get("id")):
+	if not data is Dictionary or (data.size() != 3 and data.size() != 4) or not JsonFile.valid_id(data.get("id")):
 		return "Invalid Shape schema."
+	if data.size() == 4 and not JsonFile.valid_reference(data.get("collision_shape"), "shapes"):
+		return "Invalid collision shape reference."
 	var slots: Variant = data.get("slots")
 	var polygons: Variant = data.get("polygons")
 	if not slots is Dictionary or slots.is_empty() or slots.size() > 32:
@@ -67,3 +69,19 @@ static func load_file(path: String) -> Dictionary:
 	if error.is_empty() and result["data"]["id"] != path.get_file().get_basename():
 		error = "Shape ID must match filename."
 	return result if error.is_empty() else {"error": error}
+
+
+# Resolve the independent collider asset directly, without recursive aliases.
+# A shape without a reference uses its own polygons.
+static func collision(root: String, data: Dictionary) -> Dictionary:
+	if not data.has("collision_shape"):
+		return {"data": data}
+	var reference: String = data["collision_shape"]
+	if reference == "shapes/" + str(data["id"]) + ".json":
+		return {"error": "A shape cannot reference itself as collision geometry."}
+	var loaded := load_file(root.path_join(reference))
+	if loaded.has("error"):
+		return loaded
+	if loaded["data"].has("collision_shape"):
+		return {"error": "A collision shape must reference direct geometry, not another collision shape."}
+	return loaded
