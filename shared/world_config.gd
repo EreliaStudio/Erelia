@@ -31,9 +31,9 @@ static func validate(data: Variant) -> String:
 	for biome in data["prefabs"]:
 		if not biome in data["biomes"] or not _references(data["prefabs"][biome], "prefabs"):
 			return "Invalid prefab mapping for biome " + str(biome)
-	if data.get("city") != "" and not JsonFile.reference(data.get("city"), "cities"):
+	if data.get("city") != "" and not JsonFile.valid_reference(data.get("city"), "cities"):
 		return "Invalid City reference."
-	if data.get("grand_dungeon") != "" and not JsonFile.reference(data.get("grand_dungeon"), "dungeons"):
+	if data.get("grand_dungeon") != "" and not JsonFile.valid_reference(data.get("grand_dungeon"), "dungeons"):
 		return "Invalid Grand Dungeon reference."
 	return ""
 
@@ -43,7 +43,7 @@ static func _references(values: Variant, folder: String) -> bool:
 		return false
 	var seen: Dictionary = {}
 	for value in values:
-		if not JsonFile.reference(value, folder) or seen.has(value):
+		if not JsonFile.valid_reference(value, folder) or seen.has(value):
 			return false
 		seen[value] = true
 	return true

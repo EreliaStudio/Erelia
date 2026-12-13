@@ -45,5 +45,5 @@ static func valid_name(value: Variant) -> bool:
 	return true
 
 
-static func reference(value: Variant, folder: String) -> bool:
+static func valid_reference(value: Variant, folder: String) -> bool:
 	return value is String and value.begins_with(folder + "/") and value.ends_with(".json") and valid_id(value.get_file().get_basename()) and value == folder + "/" + value.get_file()

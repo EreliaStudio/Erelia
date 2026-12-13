@@ -19,7 +19,7 @@ static func validate(data: Variant) -> String:
 		return "Expected 1 to 12 floors."
 	var ids: Dictionary = {}
 	for entry in floors:
-		if not entry is Dictionary or entry.size() != 3 or not JsonFile.valid_id(entry.get("id")) or not JsonFile.reference(entry.get("world"), "worlds"):
+		if not entry is Dictionary or entry.size() != 3 or not JsonFile.valid_id(entry.get("id")) or not JsonFile.valid_reference(entry.get("world"), "worlds"):
 			return "Invalid floor ID or World reference."
 		if ids.has(entry["id"]):
 			return "Duplicate floor ID: " + entry["id"]
