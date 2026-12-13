@@ -3,19 +3,19 @@
   "id": "cottage",
   "size": [
     8,
-    8,
+    10,
     8
   ],
   "anchor": [
     3,
-    0,
+    2,
     3
   ],
   "cells": [
     {
       "position": [
         1,
-        0,
+        2,
         1
       ],
       "voxel": "voxels/stone-block.json",
@@ -24,7 +24,7 @@
     {
       "position": [
         1,
-        0,
+        2,
         2
       ],
       "voxel": "voxels/stone-block.json",
@@ -33,7 +33,7 @@
     {
       "position": [
         1,
-        0,
+        2,
         3
       ],
       "voxel": "voxels/stone-block.json",
@@ -42,7 +42,7 @@
     {
       "position": [
         1,
-        0,
+        2,
         4
       ],
       "voxel": "voxels/stone-block.json",
@@ -51,7 +51,7 @@
     {
       "position": [
         1,
-        0,
+        2,
         5
       ],
       "voxel": "voxels/stone-block.json",
@@ -60,7 +60,7 @@
     {
       "position": [
         2,
-        0,
+        2,
         1
       ],
       "voxel": "voxels/stone-block.json",
@@ -69,7 +69,7 @@
     {
       "position": [
         2,
-        0,
+        2,
         2
       ],
       "voxel": "voxels/stone-block.json",
@@ -78,7 +78,7 @@
     {
       "position": [
         2,
-        0,
+        2,
         3
       ],
       "voxel": "voxels/stone-block.json",
@@ -87,7 +87,7 @@
     {
       "position": [
         2,
-        0,
+        2,
         4
       ],
       "voxel": "voxels/stone-block.json",
@@ -96,7 +96,7 @@
     {
       "position": [
         2,
-        0,
+        2,
         5
       ],
       "voxel": "voxels/stone-block.json",
@@ -105,7 +105,7 @@
     {
       "position": [
         3,
-        0,
+        2,
         1
       ],
       "voxel": "voxels/stone-block.json",
@@ -114,7 +114,7 @@
     {
       "position": [
         3,
-        0,
+        2,
         2
       ],
       "voxel": "voxels/stone-block.json",
@@ -123,7 +123,7 @@
     {
       "position": [
         3,
-        0,
+        2,
         3
       ],
       "voxel": "voxels/stone-block.json",
@@ -132,7 +132,7 @@
     {
       "position": [
         3,
-        0,
+        2,
         4
       ],
       "voxel": "voxels/stone-block.json",
@@ -141,7 +141,7 @@
     {
       "position": [
         3,
-        0,
+        2,
         5
       ],
       "voxel": "voxels/stone-block.json",
@@ -150,7 +150,7 @@
     {
       "position": [
         4,
-        0,
+        2,
         1
       ],
       "voxel": "voxels/stone-block.json",
@@ -159,7 +159,7 @@
     {
       "position": [
         4,
-        0,
+        2,
         2
       ],
       "voxel": "voxels/stone-block.json",
@@ -168,7 +168,7 @@
     {
       "position": [
         4,
-        0,
+        2,
         3
       ],
       "voxel": "voxels/stone-block.json",
@@ -177,7 +177,7 @@
     {
       "position": [
         4,
-        0,
+        2,
         4
       ],
       "voxel": "voxels/stone-block.json",
@@ -186,7 +186,7 @@
     {
       "position": [
         4,
-        0,
+        2,
         5
       ],
       "voxel": "voxels/stone-block.json",
@@ -195,7 +195,7 @@
     {
       "position": [
         5,
-        0,
+        2,
         1
       ],
       "voxel": "voxels/stone-block.json",
@@ -204,7 +204,7 @@
     {
       "position": [
         5,
-        0,
+        2,
         2
       ],
       "voxel": "voxels/stone-block.json",
@@ -213,7 +213,7 @@
     {
       "position": [
         5,
-        0,
+        2,
         3
       ],
       "voxel": "voxels/stone-block.json",
@@ -222,7 +222,7 @@
     {
       "position": [
         5,
-        0,
+        2,
         4
       ],
       "voxel": "voxels/stone-block.json",
@@ -231,280 +231,10 @@
     {
       "position": [
         5,
-        0,
+        2,
         5
       ],
       "voxel": "voxels/stone-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        1,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        1,
-        2
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        1,
-        3
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        1,
-        4
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        1,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        2,
-        1,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        2,
-        1,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        3,
-        1,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        4,
-        1,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        4,
-        1,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        1,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        1,
-        2
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        1,
-        3
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        1,
-        4
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        1,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        2,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        2,
-        2
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        2,
-        3
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        2,
-        4
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        1,
-        2,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        2,
-        2,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        2,
-        2,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        3,
-        2,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        4,
-        2,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        4,
-        2,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        2,
-        1
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        2,
-        2
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        2,
-        3
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        2,
-        4
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
-        5,
-        2,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
       "orientation": 0
     },
     {
@@ -581,15 +311,6 @@
     },
     {
       "position": [
-        3,
-        3,
-        5
-      ],
-      "voxel": "voxels/wood-block.json",
-      "orientation": 0
-    },
-    {
-      "position": [
         4,
         3,
         1
@@ -653,8 +374,287 @@
     },
     {
       "position": [
-        0,
+        1,
         4,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        4,
+        2
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        4,
+        3
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        4,
+        4
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        4,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        4,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        4,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        4,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        4,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        4,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        4,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        4,
+        2
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        4,
+        3
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        4,
+        4
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        4,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        5,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        5,
+        2
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        5,
+        3
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        5,
+        4
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        5,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        5,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        5,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        5,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        5,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        5,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        5,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        5,
+        1
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        5,
+        2
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        5,
+        3
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        5,
+        4
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        5,
+        5
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        0,
+        6,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -663,7 +663,7 @@
     {
       "position": [
         0,
-        4,
+        6,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -672,7 +672,7 @@
     {
       "position": [
         0,
-        4,
+        6,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -681,7 +681,7 @@
     {
       "position": [
         0,
-        4,
+        6,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -690,7 +690,7 @@
     {
       "position": [
         0,
-        4,
+        6,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -699,7 +699,7 @@
     {
       "position": [
         0,
-        4,
+        6,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -708,7 +708,7 @@
     {
       "position": [
         0,
-        4,
+        6,
         6
       ],
       "voxel": "voxels/wood-stair.json",
@@ -717,7 +717,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -726,7 +726,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -735,7 +735,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -744,7 +744,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -753,7 +753,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -762,7 +762,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -771,7 +771,7 @@
     {
       "position": [
         1,
-        5,
+        7,
         6
       ],
       "voxel": "voxels/wood-stair.json",
@@ -780,7 +780,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -789,7 +789,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -798,7 +798,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -807,7 +807,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -816,7 +816,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -825,7 +825,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -834,7 +834,7 @@
     {
       "position": [
         2,
-        6,
+        8,
         6
       ],
       "voxel": "voxels/wood-stair.json",
@@ -843,7 +843,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -852,7 +852,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -861,7 +861,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -870,7 +870,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -879,7 +879,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -888,7 +888,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -897,7 +897,7 @@
     {
       "position": [
         3,
-        6,
+        8,
         6
       ],
       "voxel": "voxels/wood-stair.json",
@@ -906,7 +906,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -915,7 +915,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -924,7 +924,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -933,7 +933,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -942,7 +942,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -951,7 +951,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -960,7 +960,7 @@
     {
       "position": [
         4,
-        6,
+        8,
         6
       ],
       "voxel": "voxels/wood-stair.json",
@@ -969,7 +969,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -978,7 +978,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -987,7 +987,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -996,7 +996,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1005,7 +1005,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1014,7 +1014,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1023,7 +1023,7 @@
     {
       "position": [
         5,
-        5,
+        7,
         6
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1032,7 +1032,7 @@
     {
       "position": [
         6,
-        4,
+        6,
         0
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1041,7 +1041,7 @@
     {
       "position": [
         6,
-        4,
+        6,
         1
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1050,7 +1050,7 @@
     {
       "position": [
         6,
-        4,
+        6,
         2
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1059,7 +1059,7 @@
     {
       "position": [
         6,
-        4,
+        6,
         3
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1068,7 +1068,7 @@
     {
       "position": [
         6,
-        4,
+        6,
         4
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1077,7 +1077,7 @@
     {
       "position": [
         6,
-        4,
+        6,
         5
       ],
       "voxel": "voxels/wood-stair.json",
@@ -1086,11 +1086,461 @@
     {
       "position": [
         6,
-        4,
+        6,
         6
       ],
       "voxel": "voxels/wood-stair.json",
       "orientation": 2
+    },
+    {
+      "position": [
+        1,
+        0,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        0,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        0,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        0,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        0,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        0,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        0,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        0,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        0,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        0,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        0,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        0,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        0,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        0,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        0,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        0,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        0,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        0,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        0,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        0,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        0,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        0,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        0,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        0,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        0,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        1,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        1,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        1,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        1,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        1,
+        1,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        1,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        1,
+        2
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        1,
+        3
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        1,
+        4
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        2,
+        1,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        1,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        1,
+        2
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        1,
+        3
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        1,
+        4
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        3,
+        1,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        1,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        1,
+        2
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        1,
+        3
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        1,
+        4
+      ],
+      "voxel": "air",
+      "orientation": 0
+    },
+    {
+      "position": [
+        4,
+        1,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        1,
+        1
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        1,
+        2
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        1,
+        3
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        1,
+        4
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
+    },
+    {
+      "position": [
+        5,
+        1,
+        5
+      ],
+      "voxel": "voxels/stone-block.json",
+      "orientation": 0
     }
   ]
 }

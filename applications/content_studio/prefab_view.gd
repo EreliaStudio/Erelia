@@ -1,6 +1,7 @@
 extends SubViewportContainer
 
 signal cell_requested(point: Vector3i, erase: bool)
+signal anchor_requested(point: Vector3i)
 signal hovered(point: Vector3i)
 const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
@@ -15,6 +16,8 @@ var _cursor := MeshInstance3D.new()
 var _anchor_marker := MeshInstance3D.new()
 var _cache: Dictionary = {}
 var _instances: Dictionary = {}
+var _air_cells: Dictionary = {}
+var anchor_mode := false
 var _workspace := ""
 var _size := Vector3i(8, 8, 8)
 var _layer := 0
@@ -56,6 +59,8 @@ func _ready() -> void:
 	_camera.fov = 48.0
 	_cursor.mesh = _wire_box(Color("#ffe08a"))
 	_anchor_marker.mesh = _wire_box(Color("#50d8ff"))
+	var anchor_material := _anchor_marker.mesh.surface_get_material(0) as StandardMaterial3D
+	anchor_material.no_depth_test = true
 	_cursor.visible = false
 	_update_camera()
 	mouse_exited.connect(func() -> void: _cursor.visible = false)
@@ -72,9 +77,14 @@ func _clear_instances() -> void:
 		_models.remove_child(node)
 		node.queue_free()
 	_instances.clear()
+	_air_cells.clear()
 
 
 func _mesh(reference: String, orientation: int) -> Mesh:
+	if reference == Prefab.AIR:
+		if not _cache.has(Prefab.AIR):
+			_cache[Prefab.AIR] = _wire_box(Color("#c58cff"))
+		return _cache[Prefab.AIR]
 	var key := reference + ":" + str(orientation)
 	if not _cache.has(key):
 		var loaded := JsonFile.read(_workspace.path_join(reference))
@@ -95,10 +105,13 @@ func display(data: Dictionary, layer: int, turns: int, hide_upper: bool = false)
 	_turns = turns
 	# Preview around the anchor; edit coordinates remain local and unrotated.
 	var wanted: Dictionary = {}
+	_air_cells.clear()
 	for cell in Prefab.placement(data, _anchor, turns):
 		var position := Prefab.coordinate(cell["position"])
 		if not hide_upper or position.y <= layer:
 			wanted[position] = cell
+			if cell["voxel"] == Prefab.AIR:
+				_air_cells[position] = true
 	for position in _instances.keys():
 		if not wanted.has(position):
 			var node: MeshInstance3D = _instances[position]
@@ -208,11 +221,32 @@ func pick_ray(origin: Vector3, direction: Vector3) -> Vector3i:
 	return point if Prefab.in_bounds(point, _size) else Vector3i(-1, -1, -1)
 
 
-func _pick(screen: Vector2) -> Vector3i:
+# Select the nearest occupied cell volume, independent of the construction layer.
+func pick_anchor_ray(origin: Vector3, direction: Vector3) -> Vector3i:
+	var nearest := INF
+	var result := Vector3i(-1, -1, -1)
+	if _turns != 0:
+		return result
+	for point in _instances:
+		if _air_cells.has(point):
+			continue
+		var bounds := AABB(Vector3(point), Vector3.ONE)
+		var hit: Variant = bounds.intersects_ray(origin, direction)
+		if hit != null:
+			var distance := origin.distance_squared_to(hit)
+			if distance < nearest:
+				nearest = distance
+				result = point
+	return result
+
+
+func _pick(screen: Vector2, anchor: bool = false) -> Vector3i:
 	if size.x <= 0 or size.y <= 0:
 		return Vector3i(-1, -1, -1)
 	var viewport_point := screen * Vector2(_viewport.size) / size
-	return pick_ray(_camera.project_ray_origin(viewport_point), _camera.project_ray_normal(viewport_point))
+	var origin := _camera.project_ray_origin(viewport_point)
+	var direction := _camera.project_ray_normal(viewport_point)
+	return pick_anchor_ray(origin, direction) if anchor else pick_ray(origin, direction)
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -229,7 +263,7 @@ func _gui_input(event: InputEvent) -> void:
 			_cursor.visible = false
 			accept_event()
 			return
-		_hover = _pick(event.position)
+		_hover = _pick(event.position, anchor_mode)
 		_cursor.visible = Prefab.in_bounds(_hover, _size)
 		if _cursor.visible:
 			_cursor.position = Vector3(_hover) + Vector3(0.5, 0.5, 0.5)
@@ -240,9 +274,13 @@ func _gui_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_distance = minf(maxf(120.0, Vector3(_size).length() * 4.0), _distance * 1.1)
 		elif event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
-			var point := _pick(event.position)
-			if Prefab.in_bounds(point, _size):
-				cell_requested.emit(point, event.button_index == MOUSE_BUTTON_RIGHT)
+			if anchor_mode or (event.ctrl_pressed and event.button_index == MOUSE_BUTTON_LEFT):
+				if event.button_index == MOUSE_BUTTON_LEFT:
+					anchor_requested.emit(_pick(event.position, true))
+			else:
+				var point := _pick(event.position)
+				if Prefab.in_bounds(point, _size):
+					cell_requested.emit(point, event.button_index == MOUSE_BUTTON_RIGHT)
 			accept_event()
 			return
 		else:

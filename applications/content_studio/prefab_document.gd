@@ -69,7 +69,7 @@ func _apply(change: Dictionary, side: String) -> void:
 func put(point: Vector3i, voxel: String, orientation: int) -> bool:
 	if not Prefab.in_bounds(point, size) or orientation < 0 or orientation > 7:
 		return false
-	var cell := {"voxel": voxel, "orientation": orientation}
+	var cell := {"voxel": voxel, "orientation": 0 if voxel == Prefab.AIR else orientation}
 	var previous: Variant = cells.get(point)
 	if previous == cell:
 		return false

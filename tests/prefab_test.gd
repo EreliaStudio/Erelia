@@ -16,7 +16,7 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._prefab_editor
-	if editor.files.item_count != 3 or editor._palette.item_count != 7:
+	if editor.files.item_count != 3 or editor._palette.item_count != 8:
 		_fail("sample workspace")
 		return
 	for id in ["cottage", "tree", "rock"]:
@@ -79,6 +79,53 @@ func _run() -> void:
 	if editor._view._instances.size() != 2:
 		_fail("show all layers")
 		return
+	# Picking a visible voxel sets the anchor independently of the active layer.
+	var selected_anchor := editor._view.pick_anchor_ray(Vector3(3.5, 6, 3.5), Vector3.DOWN)
+	if selected_anchor != second:
+		_fail("pick visible anchor voxel")
+		return
+	editor._anchor_mode(true)
+	editor._view.anchor_requested.emit(selected_anchor)
+	if editor._document.anchor != second or not editor.dirty or editor._view.anchor_mode:
+		_fail("anchor selection")
+		return
+	var underground := Prefab.placement(editor.collect(), Vector3i(10, 20, 30), 1)
+	if Prefab.coordinate(underground[0]["position"]) != Vector3i(10, 18, 31) or Prefab.coordinate(underground[1]["position"]) != Vector3i(10, 20, 30):
+		_fail("below-ground anchor placement")
+		return
+	editor._undo()
+	if editor._document.anchor != point:
+		_fail("undo anchor")
+		return
+	editor._redo()
+	if editor._document.anchor != second:
+		_fail("redo anchor")
+		return
+	editor._undo()
+	editor._palette.select(editor._palette.item_count - 1)
+	var carve := Vector3i(3, 0, 4)
+	editor._view.cell_requested.emit(carve, false)
+	if editor._document.cells[carve]["voxel"] != Prefab.AIR or editor._document.cells[carve]["orientation"] != 0:
+		_fail("explicit carving cell")
+		return
+	var carved := editor.collect()
+	if not Prefab.validate(workspace, carved).is_empty():
+		_fail("validate explicit air")
+		return
+	var carved_placement := Prefab.placement(carved, Vector3i(10, 20, 30), 1)
+	var found_air := false
+	for cell in carved_placement:
+		if cell["voxel"] == Prefab.AIR:
+			found_air = cell["position"] == [11, 20, 29] and cell["orientation"] == 0
+	if not found_air:
+		_fail("carving placement and rotation")
+		return
+	editor._view.anchor_requested.emit(carve)
+	if editor._document.anchor != point:
+		_fail("air must not be selectable as anchor")
+		return
+	editor._undo()
+	editor._palette.select(0)
 	var current := editor.collect()
 	var placed := Prefab.placement(current, Vector3i(10, 20, 30), 1)
 	if Prefab.coordinate(placed[0]["position"]) != Vector3i(10, 20, 30) or int(placed[0]["orientation"]) != 3:
@@ -183,6 +230,13 @@ func _run() -> void:
 		editor._view.cell_requested.emit(Vector3i(4, 0, 3), false)
 		editor._layer.value = 1
 		editor._view.cell_requested.emit(Vector3i(3, 1, 3), false)
+		# Select a visible voxel through the actual camera input path.
+		editor._pick_anchor.button_pressed = true
+		mouse.position = view._camera.unproject_position(Vector3(3.5, 1.5, 3.5)) * view.size / Vector2(view._viewport.size)
+		view._gui_input(mouse)
+		if editor._document.anchor != Vector3i(3, 1, 3):
+			_fail("actual camera anchor picking")
+			return
 		if not await _capture("studio-prefabs"):
 			return
 	print("PREFABS_PASSED")

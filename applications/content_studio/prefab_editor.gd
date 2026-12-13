@@ -15,6 +15,7 @@ var _hide_upper := CheckBox.new()
 var _orientation := OptionButton.new()
 var _rotation := OptionButton.new()
 var _summary := Label.new()
+var _pick_anchor := Button.new()
 
 
 func _init() -> void:
@@ -69,6 +70,10 @@ func build_fields() -> void:
 	_caption(anchors, "Anchor", 82)
 	_anchor_fields = _vector_fields(anchors, 0, Prefab.MAX_DIMENSION - 1)
 	button(anchors, "Apply", _apply_prefab_anchor)
+	_pick_anchor.text = "Pick voxel"
+	_pick_anchor.toggle_mode = true
+	_pick_anchor.toggled.connect(_anchor_mode)
+	anchors.add_child(_pick_anchor)
 	var paint := _toolbar(view_column)
 	_caption(paint, "Orientation")
 	for flip in range(2):
@@ -102,6 +107,7 @@ func build_fields() -> void:
 	_summary.autowrap_mode = TextServer.AUTOWRAP_OFF
 	view_column.add_child(_summary)
 	_view.cell_requested.connect(_edit_cell)
+	_view.anchor_requested.connect(_select_anchor)
 	_view.hovered.connect(_hovered)
 
 
@@ -147,6 +153,8 @@ func render_fields() -> void:
 	_palette.load_voxels(workspace)
 	_view.open_workspace(workspace)
 	_rotation.select(0)
+	_pick_anchor.set_pressed_no_signal(false)
+	_view.anchor_mode = false
 	_layer.value = 0
 	_sync_fields()
 	_update_view()
@@ -181,6 +189,25 @@ func _resize() -> void:
 func _apply_prefab_anchor() -> void:
 	if _document.set_anchor(_read_vector(_anchor_fields)):
 		_modified()
+
+
+func _anchor_mode(active: bool) -> void:
+	_view.anchor_mode = active
+	if active:
+		_rotation.select(0)
+		_update_view()
+		status.text = "Click a visible solid voxel to set the placement anchor."
+
+
+func _select_anchor(point: Vector3i) -> void:
+	if not _document.cells.has(point) or _document.cells[point]["voxel"] == Prefab.AIR:
+		status.text = "Select an occupied voxel, not an empty or carving cell."
+		return
+	if _document.set_anchor(point):
+		_modified()
+	_pick_anchor.set_pressed_no_signal(false)
+	_view.anchor_mode = false
+	status.text = "Anchor set to " + str(point)
 
 
 func _edit_cell(point: Vector3i, erase: bool) -> void:

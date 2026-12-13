@@ -4,6 +4,8 @@ const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
 ## Vector3i representation limit; not a gameplay or authoring size budget.
 const MAX_DIMENSION := 2147483647
+## Explicit terrain removal, distinct from an absent (preserve) cell.
+const AIR := "air"
 
 
 static func coordinate(value: Array) -> Vector3i:
@@ -56,6 +58,10 @@ static func validate(root: String, data: Variant) -> String:
 			return "Out-of-bounds or duplicate cell."
 		occupied[point] = true
 		var reference: Variant = cell.get("voxel")
+		if reference == AIR:
+			if cell["orientation"] != 0:
+				return "Air cells cannot have an orientation."
+			continue
 		if not JsonFile.valid_reference(reference, "voxels"):
 			return "Invalid voxel reference."
 		if not checked.has(reference):
@@ -97,5 +103,5 @@ static func placement(data: Dictionary, origin: Vector3i, turns: int) -> Array[D
 		var position := origin + rotate(coordinate(cell["position"]) - anchor, turns)
 		var orientation := int(cell["orientation"])
 		result.append({"position": components(position), "voxel": cell["voxel"],
-			"orientation": posmod(orientation + turns, 4) + (4 if orientation >= 4 else 0)})
+			"orientation": 0 if cell["voxel"] == AIR else posmod(orientation + turns, 4) + (4 if orientation >= 4 else 0)})
 	return result

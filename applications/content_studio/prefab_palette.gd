@@ -1,6 +1,7 @@
 extends ItemList
 
 signal selected_voxel(reference: String)
+const Prefab = preload("res://shared/voxel/prefab.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
 const TextureAsset = preload("res://shared/voxel/texture.gd")
@@ -37,6 +38,10 @@ func load_voxels(workspace: String) -> void:
 		set_item_metadata(item_count - 1, "voxels/" + file)
 		if previous == "voxels/" + file:
 			select(item_count - 1)
+	add_item("Air (carve terrain)")
+	set_item_metadata(item_count - 1, Prefab.AIR)
+	if previous == Prefab.AIR:
+		select(item_count - 1)
 	if item_count > 0 and get_selected_items().is_empty():
 		select(0)
 
