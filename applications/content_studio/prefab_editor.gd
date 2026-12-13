@@ -22,43 +22,71 @@ func _init() -> void:
 	folder = "prefabs"
 
 
-func build_fields() -> void:
-	# Keep the inspector compact; the viewport is the main workspace.
+func _ready() -> void:
+	add_theme_constant_override("separation", 12)
 	inspector.custom_minimum_size.x = 205
-	label(inspector, "Dimensions X / Y / Z")
-	_size_fields = _vector_fields(inspector, 1, Prefab.MAX_DIMENSION)
-	button(inspector, "Apply dimensions", _resize)
-	label(inspector, "Anchor X / Y / Z")
-	_anchor_fields = _vector_fields(inspector, 0, Prefab.MAX_DIMENSION - 1)
-	button(inspector, "Apply anchor", _apply_prefab_anchor)
-	label(inspector, "Voxel palette")
+	add_child(inspector)
+	_caption(inspector, "PREFABS")
+	files.custom_minimum_size.y = 95
+	files.item_selected.connect(_select)
+	inspector.add_child(files)
+	var file_actions := HBoxContainer.new()
+	inspector.add_child(file_actions)
+	button(file_actions, "New", _new)
+	button(file_actions, "Save", save)
+	_caption(inspector, "Stable asset ID")
+	inspector.add_child(asset_id)
+	asset_id.text_changed.connect(func(_value: String) -> void: changed())
+	_caption(inspector, "VOXEL PALETTE")
 	inspector.add_child(_palette)
-	label(inspector, "Cell orientation")
+	_palette.size_flags_vertical = SIZE_EXPAND_FILL
+	build_fields()
+
+
+func _caption(parent: Control, title: String, width: float = 0.0) -> void:
+	var item := Label.new()
+	item.text = title
+	item.custom_minimum_size.x = width
+	parent.add_child(item)
+
+
+func _toolbar(parent: VBoxContainer) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	return row
+
+
+func build_fields() -> void:
+	var view_column := VBoxContainer.new()
+	view_column.size_flags_horizontal = SIZE_EXPAND_FILL
+	view_column.size_flags_vertical = SIZE_EXPAND_FILL
+	add_child(view_column)
+	var dimensions := _toolbar(view_column)
+	_caption(dimensions, "Size X/Y/Z", 82)
+	_size_fields = _vector_fields(dimensions, 1, Prefab.MAX_DIMENSION)
+	button(dimensions, "Apply", _resize)
+	var anchors := _toolbar(view_column)
+	_caption(anchors, "Anchor", 82)
+	_anchor_fields = _vector_fields(anchors, 0, Prefab.MAX_DIMENSION - 1)
+	button(anchors, "Apply", _apply_prefab_anchor)
+	var paint := _toolbar(view_column)
+	_caption(paint, "Orientation")
 	for flip in range(2):
 		for turn in range(4):
 			_orientation.add_item("%d°%s" % [turn * 90, " inverted" if flip else ""])
-	inspector.add_child(_orientation)
-	label(inspector, "Construction layer Y")
+	paint.add_child(_orientation)
+	_caption(paint, "Layer Y")
 	_layer.min_value = 0
 	_layer.step = 1
 	_layer.value_changed.connect(func(_value: float) -> void:
 		if not rendering:
 			_update_view())
-	inspector.add_child(_layer)
-	_hide_upper.text = "Hide upper layers"
+	paint.add_child(_layer)
+	_hide_upper.text = "Hide above"
 	_hide_upper.toggled.connect(func(_value: bool) -> void: _update_view())
-	inspector.add_child(_hide_upper)
-	var history := HBoxContainer.new()
-	inspector.add_child(history)
-	button(history, "Undo", _undo)
-	button(history, "Redo", _redo)
-	var view_column := VBoxContainer.new()
-	view_column.size_flags_horizontal = SIZE_EXPAND_FILL
-	view_column.size_flags_stretch_ratio = 3.0
-	add_child(view_column)
-	var controls := HBoxContainer.new()
-	view_column.add_child(controls)
-	label(controls, "Preview")
+	paint.add_child(_hide_upper)
+	var controls := _toolbar(view_column)
+	_caption(controls, "Preview")
 	for turn in range(4):
 		_rotation.add_item("%d°" % (turn * 90))
 	_rotation.item_selected.connect(func(_index: int) -> void:
@@ -66,10 +94,12 @@ func build_fields() -> void:
 		_view.frame())
 	controls.add_child(_rotation)
 	button(controls, "Frame", _view.frame)
+	button(controls, "Undo", _undo)
+	button(controls, "Redo", _redo)
 	view_column.add_child(_view)
-	label(view_column, "Left: place / replace • Right: erase • Middle drag: orbit • Wheel: zoom")
-	label(view_column, "Select a Y layer to build. Rotate preview to inspect; return to 0° to edit.")
-	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_view.custom_minimum_size = Vector2(320, 230)
+	_caption(view_column, "LMB: place • RMB: erase • Middle drag: orbit • Wheel: zoom")
+	_summary.autowrap_mode = TextServer.AUTOWRAP_OFF
 	view_column.add_child(_summary)
 	_view.cell_requested.connect(_edit_cell)
 	_view.hovered.connect(_hovered)
@@ -78,6 +108,7 @@ func build_fields() -> void:
 func _vector_fields(parent: Control, minimum: int, maximum: int) -> Array[SpinBox]:
 	var result: Array[SpinBox] = []
 	var row := HBoxContainer.new()
+	row.size_flags_horizontal = SIZE_EXPAND_FILL
 	parent.add_child(row)
 	for axis in range(3):
 		var field := SpinBox.new()
@@ -178,6 +209,8 @@ func _modified() -> void:
 func _update_view() -> void:
 	_view.display(_document.snapshot(), int(_layer.value), maxi(0, _rotation.selected), _hide_upper.button_pressed)
 	_summary.text = "%d cells | Layer %d | Anchor %s" % [_document.cells.size(), int(_layer.value), str(_document.anchor)]
+	if _rotation.selected != 0:
+		_summary.text += " | Rotated preview (read-only)"
 
 
 func _hovered(point: Vector3i) -> void:

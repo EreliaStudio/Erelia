@@ -127,6 +127,11 @@ func _run() -> void:
 	if DisplayServer.get_name() != "headless":
 		var tabs := studio.find_child("Editors", true, false) as TabContainer
 		tabs.current_tab = 4
+		await process_frame
+		await RenderingServer.frame_post_draw
+		if not Rect2(Vector2.ZERO, Vector2(root.size)).encloses(editor._view.get_global_rect()):
+			_fail("viewport clipped at default window size")
+			return
 		for id in ["cottage", "tree", "rock"]:
 			editor.load_asset(id + ".json")
 			studio._status.text = "Prefab: " + id
@@ -140,7 +145,17 @@ func _run() -> void:
 			return
 		editor.new_asset()
 		editor._palette.select(0)
-		editor._view.cell_requested.emit(Vector3i(3, 0, 3), false)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var view := editor._view
+		var mouse := InputEventMouseButton.new()
+		mouse.button_index = MOUSE_BUTTON_LEFT
+		mouse.pressed = true
+		mouse.position = view._camera.unproject_position(Vector3(3.5, 0, 3.5)) * view.size / Vector2(view._viewport.size)
+		view._gui_input(mouse)
+		if not editor._document.cells.has(Vector3i(3, 0, 3)):
+			_fail("actual camera mouse picking")
+			return
 		editor._view.cell_requested.emit(Vector3i(4, 0, 3), false)
 		editor._layer.value = 1
 		editor._view.cell_requested.emit(Vector3i(3, 1, 3), false)
