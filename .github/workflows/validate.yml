@@ -78,6 +78,10 @@ jobs:
           test -s build/client/Erelia.exe
           test -s build/server-windows/EreliaServer.exe
           test -s build/server-linux/EreliaServer.x86_64
+      - name: Assemble and verify role-specific installed content
+        run: |
+          python3 tools/package_content.py
+          python3 tests/check_content_packages.py "$GODOT"
       - name: Test packaged Linux server
         run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer.x86_64" --headless
       - uses: actions/upload-artifact@v4

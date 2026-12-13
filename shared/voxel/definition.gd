@@ -5,7 +5,7 @@ const Shape = preload("res://shared/voxel/shape.gd")
 const TextureAsset = preload("res://shared/voxel/texture.gd")
 
 
-static func resolve(root: String, data: Variant) -> Dictionary:
+static func resolve_geometry(root: String, data: Variant) -> Dictionary:
 	if not data is Dictionary or data.size() != 3 or not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_reference(data.get("shape"), "shapes") or not data.get("slots") is Dictionary:
 		return {"error": "Invalid Voxel schema."}
 	var result := Shape.load_file(root.path_join(data["shape"]))
@@ -14,7 +14,7 @@ static func resolve(root: String, data: Variant) -> Dictionary:
 	var shape: Dictionary = result["data"]
 	if data["slots"].size() != shape["slots"].size():
 		return {"error": "Every shape slot needs exactly one binding."}
-	var materials: Dictionary = {}
+	var bindings: Dictionary = {}
 	for slot in shape["slots"]:
 		var binding: Variant = data["slots"].get(slot)
 		if not binding is Dictionary or binding.size() != 2:
@@ -22,10 +22,22 @@ static func resolve(root: String, data: Variant) -> Dictionary:
 		var opacity: Variant = binding.get("opacity")
 		if not (opacity is int or opacity is float) or not is_finite(float(opacity)) or opacity < 0 or opacity > 1:
 			return {"error": "Invalid opacity."}
-		if not binding.get("texture") is String:
+		if not JsonFile.valid_reference(binding.get("texture"), "textures"):
 			return {"error": "Missing texture."}
+		bindings[slot] = binding.duplicate()
+	return {"shape": shape, "bindings": bindings}
+
+
+# Only the presentation layer needs texture images and atlas definitions.
+static func resolve(root: String, data: Variant) -> Dictionary:
+	var geometry := resolve_geometry(root, data)
+	if geometry.has("error"):
+		return geometry
+	var materials: Dictionary = {}
+	for slot in geometry["bindings"]:
+		var binding: Dictionary = geometry["bindings"][slot]
 		var loaded := TextureAsset.load_file(root, binding["texture"])
 		if loaded.has("error"):
 			return loaded
-		materials[slot] = {"texture": loaded["data"], "opacity": opacity}
-	return {"shape": shape, "materials": materials}
+		materials[slot] = {"texture": loaded["data"], "opacity": binding["opacity"]}
+	return {"shape": geometry["shape"], "materials": materials}

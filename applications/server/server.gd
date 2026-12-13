@@ -5,6 +5,7 @@ const Session = preload("res://applications/server/session.gd")
 const Router = preload("res://applications/server/request_router.gd")
 const Commands = preload("res://applications/server/commands.gd")
 const Accounts = preload("res://shared/account_api.gd")
+const ContentRoot = preload("res://shared/content_root.gd")
 const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
 const MAX_CONNECTIONS := 64
 const HANDSHAKE_TIMEOUT_MS := 15000
@@ -26,7 +27,7 @@ func start(port: int, address: String) -> Error:
 	if config.is_empty():
 		config = OS.get_environment("ERELIA_WORLD_CONFIG")
 	if config.is_empty():
-		config = "res://content/servers/official.json"
+		config = ContentRoot.installed().path_join("servers/official.json")
 	var state_path := OS.get_environment("ERELIA_WORLD_STATE")
 	if state_path.is_empty():
 		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"
