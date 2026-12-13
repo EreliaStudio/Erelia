@@ -49,8 +49,8 @@ func _poll_session(session: Session) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not session.opened:
 				session.opened = true
-				_send(session, Protocol.notification("session.welcome", {"name": session.name}))
-				_broadcast(Protocol.notification("players.changed", {"players": Array(_player_names())}))
+				_send(session, Protocol.make_notification("session.welcome", {"name": session.name}))
+				_broadcast(Protocol.make_notification("players.changed", {"players": Array(_player_names())}))
 			for index in range(mini(socket.get_available_packet_count(), 20)):
 				var packet := socket.get_packet()
 				if not session.allow_request():
@@ -71,7 +71,7 @@ func _poll_session(session: Session) -> void:
 func _remove(session: Session) -> void:
 	_sessions.erase(session)
 	if session.opened:
-		_broadcast(Protocol.notification("players.changed", {"players": Array(_player_names())}))
+		_broadcast(Protocol.make_notification("players.changed", {"players": Array(_player_names())}))
 
 
 func _player_names() -> PackedStringArray:
@@ -88,7 +88,7 @@ func _chat(identity: String, id: String, params: Dictionary) -> Dictionary:
 	var text: String = params["text"]
 	if text.begins_with("/"):
 		return Protocol.failure(id, "invalid_arguments", "Use command.execute for commands.")
-	_broadcast(Protocol.notification("chat.message", {"sender": identity, "text": text}))
+	_broadcast(Protocol.make_notification("chat.message", {"sender": identity, "text": text}))
 	return Protocol.response(id, {})
 
 

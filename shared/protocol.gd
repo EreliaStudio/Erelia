@@ -19,7 +19,7 @@ static func failure(id: String, code: String, message: String) -> Dictionary:
 		"error": {"code": code, "message": message}}
 
 
-static func notification(event: String, data: Dictionary) -> Dictionary:
+static func make_notification(event: String, data: Dictionary) -> Dictionary:
 	return {"v": VERSION, "type": "notification", "event": event, "data": data}
 
 
