@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "id": "meadow-region",
+  "height": {
+    "minimum": 9,
+    "maximum": 12,
+    "frequency": 0.025,
+    "octaves": 3
+  },
+  "strata": [
+    {
+      "thickness": "fixed",
+      "minimum": 1,
+      "maximum": 1,
+      "frequency": 0.08,
+      "distribution": "weighted",
+      "materials": [
+        {
+          "voxel": "voxels/grass-block.json",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "thickness": "variable",
+      "minimum": 2,
+      "maximum": 4,
+      "frequency": 0.08,
+      "distribution": "perlin",
+      "materials": [
+        {
+          "voxel": "voxels/dirt-block.json",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "thickness": "infinite",
+      "minimum": 1,
+      "maximum": 1,
+      "frequency": 0.08,
+      "distribution": "weighted",
+      "materials": [
+        {
+          "voxel": "voxels/stone-block.json",
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "prefabs": [
+    {
+      "choices": [
+        {
+          "prefab": "prefabs/tree.json",
+          "weight": 1
+        },
+        {
+          "prefab": "prefabs/rock.json",
+          "weight": 2
+        }
+      ],
+      "spacing": 12,
+      "jitter": 3,
+      "probability": 0.65,
+      "rotations": [
+        0,
+        1,
+        2,
+        3
+      ]
+    }
+  ],
+  "sub_biomes": [
+    {
+      "biome": "biomes/forest.json",
+      "weight": 1.25,
+      "frequency": 0.04,
+      "transition": 5
+    },
+    {
+      "biome": "biomes/highlands.json",
+      "weight": 0.7,
+      "frequency": 0.065,
+      "transition": 3
+    }
+  ]
+}

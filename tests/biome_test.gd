@@ -18,7 +18,7 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._biome_editor
-	if editor.files.item_count != 3:
+	if editor.files.item_count != 6:
 		_fail("sample workspace")
 		return
 	var forest := Biome.load_file(workspace, "biomes/forest.json")
@@ -45,6 +45,48 @@ func _run() -> void:
 		if whole["cells"].get(point + Vector3i(16, 0, 16)) != sub["cells"][point]:
 			_fail("global coordinate terrain consistency")
 			return
+
+	var composite := Biome.load_file(workspace, "biomes/forest-region.json")
+	if composite.has("error"):
+		_fail(str(composite["error"]))
+		return
+	var mixed := Generator.generate(workspace, composite["data"], "12345", Vector3i(64, 64, 64))
+	if mixed.has("error"):
+		_fail(str(mixed["error"]))
+		return
+	var present: Dictionary = {}
+	for column in mixed["dominant"]:
+		present[mixed["dominant"][column]] = true
+		var sum := 0.0
+		for weight in mixed["influences"][column].values():
+			sum += float(weight)
+		if not is_equal_approx(sum, 1.0):
+			_fail("normalized biome influences")
+			return
+	if present.size() < 2:
+		_fail("multiple dominant biomes")
+		return
+	if Generator.generate(workspace, composite["data"], "12345", Vector3i(64, 64, 64)) != mixed:
+		_fail("hierarchy reproducibility")
+		return
+	var mixed_sub := Generator.generate(workspace, composite["data"], "12345", Vector3i(16, 64, 16), Vector2i(16, 16))
+	for column in mixed_sub["heights"]:
+		if mixed_sub["heights"][column] != mixed["heights"][column + Vector2i(16, 16)] or mixed_sub["dominant"][column] != mixed["dominant"][column + Vector2i(16, 16)]:
+			_fail("hierarchy terrain seam")
+			return
+	var nested := Biome.load_file(workspace, "biomes/highlands-region.json")
+	if nested.has("error") or Biome.resolve(workspace, nested["data"])["definitions"].size() < 4:
+		_fail("recursive graph")
+		return
+	var cycle: Dictionary = composite["data"].duplicate(true)
+	cycle["sub_biomes"] = [{"biome": "biomes/highlands-region.json", "weight": 1, "frequency": 0.04, "transition": 4}]
+	if Biome.validate(workspace, cycle).is_empty():
+		_fail("indirect cycle accepted")
+		return
+	cycle["sub_biomes"][0]["biome"] = "biomes/missing.json"
+	if Biome.validate(workspace, cycle).is_empty():
+		_fail("missing child accepted")
+		return
 	var flat := Biome.create("flat-test")
 	flat["height"]["minimum"] = 8
 	flat["height"]["maximum"] = 8
@@ -118,12 +160,26 @@ func _run() -> void:
 	if int(editor.data["height"]["minimum"]) != 10 or editor.data["prefabs"].size() != 1:
 		_fail("reload biome")
 		return
+
+	editor.load_asset("forest-region.json")
+	editor._show_section(3)
+	var weight_field := editor._fields.find_child("weight", true, false) as SpinBox
+	# Existing weight fields in other sections are also named weight.
+	var child_section: Control = editor._fields._sections[3]
+	weight_field = child_section.find_child("weight", true, false) as SpinBox
+	weight_field.value = 0.0
+	editor.regenerate()
+	if editor._result.is_empty() or editor._preview_dirty or float(editor.data["sub_biomes"][0]["weight"]) != 0.0:
+		_fail("unsaved sub-biome controls")
+		return
+	editor.load_asset("forest-region.json")
 	if DisplayServer.get_name() != "headless":
 		var tabs := studio.find_child("Editors", true, false) as TabContainer
 		tabs.current_tab = 5
-		editor._region.select(2)
+		editor._region.select(3)
+		editor._show_section(3)
 		editor._seed.text = "12345"
-		for id in ["forest", "highlands", "meadow"]:
+		for id in ["forest-region", "highlands-region", "meadow-region"]:
 			editor.load_asset(id + ".json")
 			editor.regenerate()
 			await process_frame
@@ -136,19 +192,23 @@ func _run() -> void:
 			if not available.encloses(viewport_rect) or viewport_rect.size.x <= 300 or viewport_rect.size.y < 250:
 				_fail("preview clipped")
 				return
-		editor.load_asset("forest.json")
+		editor.load_asset("forest-region.json")
+		editor._map.button_pressed = true
+		if not await _capture("biome-forest-region-map"):
+			return
+		editor._map.button_pressed = false
 		editor._show_section(2)
-		if not await _capture("biome-forest-prefabs"):
+		if not await _capture("biome-forest-region-prefabs"):
 			return
 		editor._show_section(0)
 		editor._seed.text = "54321"
 		editor.regenerate()
-		if not await _capture("biome-forest-seed-54321"):
+		if not await _capture("biome-forest-region-seed-54321"):
 			return
 		editor._show_section(1)
 		editor._cut.button_pressed = true
 		editor._cut_height.value = 8
-		if not await _capture("biome-forest-strata"):
+		if not await _capture("biome-forest-region-strata"):
 			return
 	print("BIOMES_PASSED")
 	quit()
