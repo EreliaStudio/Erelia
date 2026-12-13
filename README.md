@@ -10,7 +10,7 @@ No public hosting readiness, email verification, account recovery, production re
 
 ## World configuration and persistence
 
-The server loads `content/servers/official.json` or `ERELIA_SERVER_CONFIG`. It contains a seed override, a floor count (1–12 in this milestone) and `worlds_between_cities`. It no longer contains manually assigned floors. Every JSON definition under the sibling `worlds/` directory is a candidate. Floor 1 has a City, followed by N floors without a City; N=0 means every floor has a City. City floors select only candidates with a City reference; other floors select any candidate. The server sorts filenames and derives a deterministic selection from the server seed and floor identity; repeated templates are allowed. Each floor has independent progression and membership. World fixed seeds are optional; otherwise terrain seeds derive from server seed and floor ID. The old array catalog remains supported for v0.0.3 compatibility.
+The server loads `content/servers/official.json` or `ERELIA_SERVER_CONFIG`. It contains a seed override, a floor count (1–12 in this milestone) and `worlds_between_cities`. It no longer contains manually assigned floors. Every JSON definition under the sibling `worlds/` directory is a candidate. Floor 1 has a City, followed by N floors without a City; N=0 means every floor has a City. Every World definition can be selected for any floor. City presence is determined independently of the selected terrain template; the same terrain can be used with or without a City. The server sorts filenames and derives a deterministic selection from the server seed and floor identity; repeated templates are allowed. Each floor has independent progression and membership. World fixed seeds are optional; otherwise terrain seeds derive from server seed and floor ID. The old array catalog remains supported for v0.0.3 compatibility.
 
 State is stored in `user://servers/<hash-of-server-id>/world-state.sqlite3`, or an explicit absolute `ERELIA_WORLD_STATE` path. Each game server owns its local database. SQLite rollback journal (DELETE), EXTRA synchronous mode, bound parameters, schema version, indexed account IDs and foreign keys protect the stored state. Runtime queries execute on worker threads with separate connections and a bounded busy timeout; the main thread applies changes only after successful storage. One request per session and one pending transition per account prevent conflicting operations. Do not run multiple simulations against the same database. Use SQLite's online backup API or stop the server before copying its database and associated journal files. The previous default JSON save is imported transactionally on first startup and retained as a backup. For a custom legacy path, set the SQLite path to the same basename with a .sqlite3 extension. Invalid state fails startup, not silent reset.
 
@@ -22,8 +22,18 @@ Network: `world.travel` takes only world_id. `world.catalog` broadcasts the conf
 
 ## Content Studio
 
-Launch `EreliaContentStudio.exe` or `godot -- --content-studio`. Create or open an external content workspace. The Worlds tab authors reusable World files (ID, name, optional fixed seed, generator, dimensions, biome/prefab, city and dungeon references). The city interval is a single progression setting at the top of the tab. There is no manual server-floor editor. Seed and floor count remain host configuration fields.
+Launch `EreliaContentStudio.exe` or `godot -- --content-studio`. Create or open an external content workspace. The Worlds tab authors reusable World files (ID, name, optional fixed seed, generator, dimensions, biome/prefab and dungeon references). The city interval is a single progression setting at the top of the tab. There is no manual server-floor editor. Seed and floor count remain host configuration fields.
 
 The resolved plan is stored transactionally in SQLite before players connect. Restart restores the exact assigned definitions and flags, even if new templates are added or old ones edited. Changing the policy of an existing automatic server is rejected rather than silently regenerating its worlds; create a new database for a new progression. v0.0.3 saves migrate the unlocked prefix using the matching World IDs; no terrain existed in that release. Keep a backup. Earlier unmerged review configurations are not a supported release format.
 
-City configuration, biome, prefab and dungeon references are still syntax-only until their respective editors and generators exist. The sample City reference is a placeholder, not a generated town. No terrain rendering, live content deployment or game-state editing.
+Biome, prefab and dungeon references are still syntax-only until their respective editors and generators exist. City definitions will be authored separately; no City asset is required by a terrain template. No terrain rendering, live content deployment or game-state editing.
+
+## Planned generation sequence
+
+1. Generate the base terrain and biome distribution from the selected World definition.
+2. If the floor has a City, select a City definition independently, reserve its footprint, flatten the terrain in that zone and place the City.
+3. Place minor dungeon entrances, then the Grand Dungeon entrance, outside reserved footprints.
+4. Place monster camps.
+5. Place spawnable resources after structural placements, using the biome rules and excluding reserved footprints.
+
+This is the agreed generation design, not an implemented terrain generator. Each stage will have deterministic random streams and validate placement against earlier reservations. City placement may modify generated terrain; the reusable terrain definition remains unchanged.

@@ -60,7 +60,6 @@ static func compose(path: String, host_seed: String, existing: Dictionary) -> Di
 	var names := DirAccess.get_files_at(folder)
 	names.sort()
 	var pool: Array[Dictionary] = []
-	var cities: Array[Dictionary] = []
 	var by_id: Dictionary = {}
 	for filename in names:
 		if not filename.ends_with(".json"):
@@ -71,10 +70,8 @@ static func compose(path: String, host_seed: String, existing: Dictionary) -> Di
 		var world: Dictionary = loaded_world["data"]
 		pool.append(world)
 		by_id[world["id"]] = world
-		if not world["city"].is_empty():
-			cities.append(world)
-	if pool.is_empty() or cities.is_empty():
-		return {"error": "At least one World with a City configuration is required."}
+	if pool.is_empty():
+		return {"error": "At least one World definition is required."}
 	var resolved: Array = []
 	var previous: Array = existing.get("unlocked", [])
 	if previous.size() > int(policy["floor_count"]):
@@ -82,17 +79,14 @@ static func compose(path: String, host_seed: String, existing: Dictionary) -> Di
 	for index in range(int(policy["floor_count"])):
 		var id := "world-%d" % (index + 1)
 		var city := index % (int(policy["worlds_between_cities"]) + 1) == 0
-		var candidates := cities if city else pool
 		var draw := JSON.stringify([seed, id, "world-selection-v1"]).sha256_text().substr(0, 8).hex_to_int()
-		var world: Dictionary = candidates[draw % candidates.size()]
+		var world: Dictionary = pool[draw % pool.size()]
 		# v0.0.3 used floor IDs as template IDs; keep the unlocked prefix
 		# during migration. There was no generated terrain in that release.
 		if index < previous.size():
 			if previous[index] != id or not by_id.has(id):
 				return {"error": "Cannot migrate existing floor " + str(previous[index])}
 			world = by_id[id]
-			if city and world["city"].is_empty():
-				return {"error": "Existing city floor has no City reference: " + id}
 		resolved.append({"id": id, "name": world["name"], "definition": world, "features": flags(city, world)})
 	var plan := {"policy": policy, "worlds": resolved}
 	return {"worlds": resolved, "seed": seed, "plan": plan}
@@ -114,6 +108,6 @@ static func validate_plan(plan: Dictionary) -> String:
 		if not error.is_empty():
 			return error
 		var city := index % (int(policy["worlds_between_cities"]) + 1) == 0
-		if item.get("name") != item["definition"]["name"] or (city and item["definition"]["city"].is_empty()) or item.get("features") != flags(city, item["definition"]):
+		if item.get("name") != item["definition"]["name"] or item.get("features") != flags(city, item["definition"]):
 			return "Invalid saved floor configuration."
 	return ""

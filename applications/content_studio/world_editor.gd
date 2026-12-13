@@ -48,7 +48,7 @@ func _ready() -> void:
 			_policy_dirty = true)
 	progression.add_child(_city_interval)
 	_button(progression, "Save interval", _save_policy)
-	_label(page, "City on floor 1, then every N + 1 floors. Applies to new servers.")
+	_label(page, "City on floor 1, then every N + 1 floors. Every World supports cities.")
 	var body := HBoxContainer.new()
 	page.add_child(body)
 	var left := VBoxContainer.new()
@@ -91,7 +91,7 @@ func _ready() -> void:
 		dimension.value_changed.connect(func(_value: float) -> void: _changed())
 		sizes.add_child(dimension)
 		_dimensions.append(dimension)
-	for pair in [["biomes", "Biome files (comma-separated)"], ["city", "City configuration"], ["minor_dungeons", "Minor dungeon files"], ["grand_dungeon", "Grand Dungeon"]]:
+	for pair in [["biomes", "Biome files (comma-separated)"], ["minor_dungeons", "Minor dungeon files"], ["grand_dungeon", "Grand Dungeon"]]:
 		var edit := LineEdit.new()
 		_field(right, pair[1], edit)
 		_references[pair[0]] = edit
@@ -99,7 +99,7 @@ func _ready() -> void:
 	_prefabs.custom_minimum_size.y = 72
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
-	_label(page, "Generation parameters are authored now; terrain and referenced asset editors follow.")
+	_label(page, "City placement is independent of terrain. Generation and asset editors follow.")
 
 func open_workspace(path: String) -> void:
 	_root = path
@@ -241,7 +241,6 @@ func _save_world() -> void:
 	data["size"] = [int(_dimensions[0].value), int(_dimensions[1].value), int(_dimensions[2].value)]
 	data["biomes"] = _split(_references["biomes"].text)
 	data["minor_dungeons"] = _split(_references["minor_dungeons"].text)
-	data["city"] = _references["city"].text.strip_edges()
 	data["grand_dungeon"] = _references["grand_dungeon"].text.strip_edges()
 	data["prefabs"] = JSON.parse_string(_prefabs.text)
 	var error := WorldConfig.validate(data)

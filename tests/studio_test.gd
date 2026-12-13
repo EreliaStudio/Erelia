@@ -31,7 +31,6 @@ func _run() -> void:
 	editor._world_seed.text = "fixed-terrain"
 	editor._generator.select(1)
 	editor._references["biomes"].text = "biomes/forest.json"
-	editor._references["city"].text = "cities/greenhaven.json"
 	editor._prefabs.text = '{"biomes/forest.json":["prefabs/oak.json"]}'
 	editor._save_world()
 	if editor._world_file != "greenhaven.json" or editor._world_dirty:
@@ -58,9 +57,6 @@ func _run() -> void:
 		if item["id"] != "world-%d" % (i + 1) or item["features"]["city"] != (i % 3 == 0):
 			_fail("city interval")
 			return
-		if item["features"]["city"] and item["definition"]["city"].is_empty():
-			_fail("city eligibility")
-			return
 	if ServerConfig.compose(path, "seed", {}) != result:
 		_fail("deterministic selection")
 		return
@@ -76,7 +72,6 @@ func _run() -> void:
 		_fail("player travel")
 		return
 	var added := WorldConfig.create("new-template", "New template")
-	added["city"] = "cities/new.json"
 	if WorldConfig.save_file(workspace.path_join("worlds/new-template.json"), added) != "":
 		_fail("add candidate")
 		return
@@ -100,9 +95,42 @@ func _run() -> void:
 	if all_cities.has("error"):
 		_fail("zero interval")
 		return
-	for item in all_cities["worlds"]:
-		if not item["features"]["city"]:
-			_fail("zero interval requires all cities")
+	# Changing the city cadence must not change the terrain-template draw.
+	# Compose against the original pool for this comparison.
+	if DirAccess.remove_absolute(workspace.path_join("worlds/new-template.json")) != OK:
+		_fail("remove added candidate")
+		return
+	all_cities = ServerConfig.compose(path, "seed", {})
+	if all_cities.has("error"):
+		_fail("compose with all cities")
+		return
+	for i in range(all_cities["worlds"].size()):
+		var item: Dictionary = all_cities["worlds"][i]
+		if not item["features"]["city"] or item["definition"] != result["worlds"][i]["definition"]:
+			_fail("city cadence must not constrain terrain selection")
+			return
+	# A single reusable terrain can host alternating city and wilderness floors.
+	var single_root := workspace.path_join("single-template")
+	for folder in ["servers", "worlds"]:
+		if DirAccess.make_dir_recursive_absolute(single_root.path_join(folder)) != OK:
+			_fail("single-template workspace")
+			return
+	var single := WorldConfig.create("only-world", "Only World")
+	if WorldConfig.save_file(single_root.path_join("worlds/only-world.json"), single) != "":
+		_fail("single terrain save")
+		return
+	var single_path := single_root.path_join("servers/official.json")
+	if ServerConfig.save_file(single_path, policy["data"]) != "":
+		_fail("single policy save")
+		return
+	var single_plan := ServerConfig.compose(single_path, "seed", {})
+	if single_plan.has("error"):
+		_fail("single reusable terrain")
+		return
+	for i in range(7):
+		var item: Dictionary = single_plan["worlds"][i]
+		if item["definition"] != single or item["features"]["city"] != (i % 3 == 0):
+			_fail("same terrain with and without city")
 			return
 	var incompatible := Registry.new()
 	if incompatible.initialize(path, state_path, "studio", "seed") == OK:

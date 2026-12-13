@@ -5,12 +5,12 @@ const JsonFile = preload("res://shared/content_json.gd")
 
 static func create(id: String, label: String) -> Dictionary:
 	return {"version": 1, "id": id, "name": label, "seed": "", "generator": "flat",
-		"size": [256, 128, 256], "biomes": [], "prefabs": {}, "city": "",
+		"size": [256, 128, 256], "biomes": [], "prefabs": {},
 		"minor_dungeons": [], "grand_dungeon": ""}
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.size() != 11 or data.get("version") != 1:
+	if not data is Dictionary or data.size() != 10 or data.get("version") != 1:
 		return "Invalid World configuration schema."
 	if not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_name(data.get("name")):
 		return "Invalid World ID or name."
@@ -31,8 +31,6 @@ static func validate(data: Variant) -> String:
 	for biome in data["prefabs"]:
 		if not biome in data["biomes"] or not _references(data["prefabs"][biome], "prefabs"):
 			return "Invalid prefab mapping for biome " + str(biome)
-	if data.get("city") != "" and not JsonFile.valid_reference(data.get("city"), "cities"):
-		return "Invalid City reference."
 	if data.get("grand_dungeon") != "" and not JsonFile.valid_reference(data.get("grand_dungeon"), "dungeons"):
 		return "Invalid Grand Dungeon reference."
 	return ""
