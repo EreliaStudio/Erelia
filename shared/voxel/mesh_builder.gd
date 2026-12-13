@@ -1,7 +1,7 @@
 extends RefCounted
 
 const Shape = preload("res://shared/voxel/shape.gd")
-const Texture = preload("res://shared/voxel/texture.gd")
+const TextureAsset = preload("res://shared/voxel/texture.gd")
 const COLORS := [Color("#85b86a"), Color("#b09062"), Color("#7899bf"), Color("#ce967b"), Color("#ab8cc8")]
 
 
@@ -50,7 +50,7 @@ static func build(shape: Dictionary, root: String = "", bindings: Dictionary = {
 			material.albedo_color = Color("#ffc44d")
 		elif bindings.has(key):
 			var binding: Dictionary = bindings[key]
-			var image := Texture.crop(root, binding["texture"])
+			var image := TextureAsset.crop(root, binding["texture"])
 			if image != null:
 				material.albedo_texture = ImageTexture.create_from_image(image)
 			material.albedo_color.a = float(binding["opacity"])

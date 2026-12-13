@@ -1,6 +1,6 @@
 extends "res://applications/content_studio/asset_editor.gd"
 
-const Texture = preload("res://shared/voxel/texture.gd")
+const TextureAsset = preload("res://shared/voxel/texture.gd")
 
 var _image := LineEdit.new()
 var _rect: Array[SpinBox] = []
@@ -59,7 +59,7 @@ func default_data() -> Dictionary:
 
 
 func validate(candidate: Dictionary) -> String:
-	return Texture.validate(workspace, candidate)
+	return TextureAsset.validate(workspace, candidate)
 
 
 func render_fields() -> void:
@@ -78,11 +78,11 @@ func collect() -> Dictionary:
 
 func _update_preview() -> void:
 	var current := collect()
-	var image := Texture.load_image(workspace.path_join(current["image"]))
+	var image := TextureAsset.load_image(workspace.path_join(current["image"]))
 	_atlas.texture = ImageTexture.create_from_image(image) if image != null else null
 	_tile.texture = null
 	if validate(current).is_empty():
-		_tile.texture = ImageTexture.create_from_image(Texture.crop(workspace, current))
+		_tile.texture = ImageTexture.create_from_image(TextureAsset.crop(workspace, current))
 
 
 func _import_dialog() -> void:
@@ -93,7 +93,7 @@ func _import_dialog() -> void:
 
 
 func _import_png(path: String) -> void:
-	var image := Texture.load_image(path)
+	var image := TextureAsset.load_image(path)
 	if image == null:
 		status.text = "Invalid PNG (maximum 4096 × 4096)."
 		return

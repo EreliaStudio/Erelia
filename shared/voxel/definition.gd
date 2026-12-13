@@ -2,7 +2,7 @@ extends RefCounted
 
 const JsonFile = preload("res://shared/content_json.gd")
 const Shape = preload("res://shared/voxel/shape.gd")
-const Texture = preload("res://shared/voxel/texture.gd")
+const TextureAsset = preload("res://shared/voxel/texture.gd")
 
 
 static func resolve(root: String, data: Variant) -> Dictionary:
@@ -24,7 +24,7 @@ static func resolve(root: String, data: Variant) -> Dictionary:
 			return {"error": "Invalid opacity."}
 		if not binding.get("texture") is String:
 			return {"error": "Missing texture."}
-		var loaded := Texture.load_file(root, binding["texture"])
+		var loaded := TextureAsset.load_file(root, binding["texture"])
 		if loaded.has("error"):
 			return loaded
 		materials[slot] = {"texture": loaded["data"], "opacity": opacity}
