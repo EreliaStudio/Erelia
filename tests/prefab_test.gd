@@ -66,7 +66,7 @@ func _run() -> void:
 		return
 	editor._anchor_fields[0].value = 2
 	editor._anchor_fields[2].value = 3
-	editor._set_anchor()
+	editor._apply_prefab_anchor()
 	if editor._document.anchor != point or editor._document.resize(Vector3i(1, 1, 1)):
 		_fail("anchor and safe resize")
 		return

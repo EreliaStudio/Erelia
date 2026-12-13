@@ -30,7 +30,7 @@ func build_fields() -> void:
 	button(inspector, "Apply dimensions", _resize)
 	label(inspector, "Anchor X / Y / Z")
 	_anchor_fields = _vector_fields(inspector, 0, Prefab.MAX_DIMENSION - 1)
-	button(inspector, "Apply anchor", _set_anchor)
+	button(inspector, "Apply anchor", _apply_prefab_anchor)
 	label(inspector, "Voxel palette")
 	inspector.add_child(_palette)
 	label(inspector, "Cell orientation")
@@ -143,7 +143,7 @@ func _resize() -> void:
 	_modified()
 
 
-func _set_anchor() -> void:
+func _apply_prefab_anchor() -> void:
 	if _document.set_anchor(_read_vector(_anchor_fields)):
 		_modified()
 
