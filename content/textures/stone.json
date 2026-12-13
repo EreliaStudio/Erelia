@@ -1,0 +1,10 @@
+{
+  "id": "stone",
+  "image": "textures/images/sample.png",
+  "rect": [
+    32,
+    0,
+    16,
+    16
+  ]
+}

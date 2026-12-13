@@ -1,4 +1,4 @@
-# Erelia v0.0.4 — Content Studio
+# Erelia v0.0.5 — Voxel assets
 
 See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
 
@@ -6,7 +6,7 @@ See [Account Server setup](applications/account_server/README.md) to start the a
 
 Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise registration, login and private/official joins. The CI also validates the packaged Linux game server.
 
-No public hosting readiness, email verification, account recovery, production readiness, terrain or voxel asset editing is claimed.
+No public hosting readiness, email verification, account recovery, production readiness, terrain or prefab editing is claimed.
 
 ## World configuration and persistence
 
@@ -37,3 +37,12 @@ Biome, prefab and dungeon references are still syntax-only until their respectiv
 5. Place spawnable resources after structural placements, using the biome rules and excluding reserved footprints.
 
 This is the agreed generation design, not an implemented terrain generator. Each stage will have deterministic random streams and validate placement against earlier reservations. City placement may modify generated terrain; the reusable terrain definition remains unchanged.
+
+
+## Shape, Texture and Voxel authoring
+
+The Studio has three additional tabs. Shapes store named slots and strictly convex planar polygons with normalized positions and UVs, using the original Sparkle fixture winding. Godot meshes reverse triangle winding for its clockwise front-face convention; vertical reflection reverses it again. The shape editor exposes individual polygons, slot assignment, editable vertex/UV JSON, duplication and removal; it is not a constructive-solid-geometry modeling tool. Middle-button drag orbits the preview, wheel zooms. Four yaw rotations and vertical inversion yield eight orientations.
+
+Textures bind a rectangular region of a workspace PNG spritesheet, with bounded image dimensions and region validation. Voxels reference a shape and bind every declared slot to one texture and opacity. The shared runtime builders validate geometry and resolve references, triangulate surfaces by slot, and use nearest-filtered cropped textures. Sample cube/slab/slope/stair shapes are sourced from Sparkle revision 74a31532564978d18ab104cd668da05d8b5c1b3b; sample pixel textures are original procedural fixtures. The editor does not delete assets; changing slots of a referenced shape is rejected if the existing voxel would become invalid. All workspace definitions are external JSON; the sample workspace can be copied from the application.
+
+Run `python3 tests/run_voxel_assets.py /path/to/godot` (add `--visual` on Linux with xvfb). Unit-cell preview geometry is not yet a chunk mesher, collision representation or a closed-volume validator. Prefab editing follows next.

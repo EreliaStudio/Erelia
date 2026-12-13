@@ -1,9 +1,16 @@
 extends Control
 
 const JsonFile = preload("res://shared/content_json.gd")
+const ShapeEditor = preload("res://applications/content_studio/shape_editor.gd")
+const TextureEditor = preload("res://applications/content_studio/texture_editor.gd")
+const VoxelEditor = preload("res://applications/content_studio/voxel_editor.gd")
+const TextureAsset = preload("res://shared/voxel/texture.gd")
 const WorldEditor = preload("res://applications/content_studio/world_editor.gd")
 
 var _world_editor := WorldEditor.new()
+var _shape_editor := ShapeEditor.new()
+var _texture_editor := TextureEditor.new()
+var _voxel_editor := VoxelEditor.new()
 var _status := Label.new()
 var _workspace := Label.new()
 var _dialog := FileDialog.new()
@@ -23,7 +30,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "ERELIA CONTENT STUDIO  |  0.0.4"
+	heading.text = "ERELIA CONTENT STUDIO  |  0.0.5"
 	heading.add_theme_font_size_override("font_size", 24)
 	layout.add_child(heading)
 	var toolbar := HBoxContainer.new()
@@ -39,6 +46,10 @@ func _ready() -> void:
 	layout.add_child(tabs)
 	_world_editor.configure(_status, _ask)
 	tabs.add_child(_world_editor)
+	for editor in [_shape_editor, _texture_editor, _voxel_editor]:
+		editor.configure(_status, _ask)
+		tabs.add_child(editor)
+	tabs.tab_changed.connect(_refresh_dependencies)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status)
 	add_child(_dialog)
@@ -65,11 +76,18 @@ func _choose_workspace(create: bool) -> void:
 
 func _workspace_selected(path: String) -> void:
 	if _creating:
-		for folder in ["servers", "worlds"]:
+		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels"]:
 			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
-		var names := ["servers/official.json", "worlds/world-1.json", "worlds/world-2.json", "worlds/world-3.json"]
+		var names: Array[String] = ["servers/official.json", "worlds/world-1.json", "worlds/world-2.json", "worlds/world-3.json"]
+		for folder in ["shapes", "textures", "voxels"]:
+			for filename in DirAccess.get_files_at("res://content/" + folder):
+				if filename.ends_with(".json"):
+					names.append(folder + "/" + filename)
+		if FileAccess.file_exists(path.path_join("textures/images/sample.png")):
+			_status.text = "Sample image already exists; nothing overwritten."
+			return
 		for name in names:
 			if FileAccess.file_exists(path.path_join(name)):
 				_status.text = "Workspace already contains sample filenames; nothing overwritten."
@@ -79,11 +97,15 @@ func _workspace_selected(path: String) -> void:
 			if source.has("error") or not JsonFile.write(path.path_join(name), source["data"]).is_empty():
 				_status.text = "Cannot create sample workspace."
 				return
+		var image := TextureAsset.load_image("res://content/textures/images/sample.png")
+		if image == null or image.save_png(path.path_join("textures/images/sample.png")) != OK:
+			_status.text = "Cannot copy sample atlas."
+			return
 	_open_workspace(path)
 
 
 func _guard(action: Callable) -> void:
-	if _world_editor.is_dirty():
+	if _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty():
 		_ask("Discard unsaved configuration changes?", action)
 	else:
 		action.call()
@@ -109,4 +131,12 @@ func _notification(what: int) -> void:
 func _open_workspace(path: String) -> void:
 	_workspace.text = path
 	_world_editor.open_workspace(path)
+	_shape_editor.open_workspace(path)
+	_texture_editor.open_workspace(path)
+	_voxel_editor.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."
+
+
+func _refresh_dependencies(index: int) -> void:
+	if index == 3 and not _voxel_editor.is_dirty() and not _voxel_editor.filename.is_empty():
+		_voxel_editor.load_asset(_voxel_editor.filename)

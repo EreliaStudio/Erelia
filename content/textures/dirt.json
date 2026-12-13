@@ -1,0 +1,10 @@
+{
+  "id": "dirt",
+  "image": "textures/images/sample.png",
+  "rect": [
+    16,
+    0,
+    16,
+    16
+  ]
+}

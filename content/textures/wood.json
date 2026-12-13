@@ -1,0 +1,10 @@
+{
+  "id": "wood",
+  "image": "textures/images/sample.png",
+  "rect": [
+    48,
+    0,
+    16,
+    16
+  ]
+}
