@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Connection = preload("res://applications/client/connection.gd")
+const Fixtures = preload("res://tests/account_fixtures.gd")
 
 var _clients: Array[Connection] = []
 var _messages: Array = [[], [], []]
@@ -63,20 +64,25 @@ func _count(index: int, count: int) -> bool:
 
 
 func _run() -> void:
-	var url := "ws://127.0.0.1:8765"
 	for index in range(3):
 		var client := Connection.new()
 		root.add_child(client)
 		_clients.append(client)
 		client.received.connect(_record.bind(index))
 		client.status_changed.connect(_status.bind(index))
-		client.connect_to_server(url)
+		if not await Fixtures.join(root, client, index, "A"):
+			quit(1)
+			return
 	if not await _wait(func() -> bool: return not _welcome(0).is_empty() and not _welcome(1).is_empty() and not _welcome(2).is_empty() and _count(0, 3), "three clients"):
 		quit(1)
 		return
 	var sender := _welcome(0)
 	if sender == _welcome(1) or sender == _welcome(2) or _welcome(1) == _welcome(2):
 		_failed = true
+	for messages in _messages:
+		for idx in range(messages.size() - 1, -1, -1):
+			if messages[idx].get("type") == "response":
+				messages.remove_at(idx)
 	var id := _clients[0].send_request("chat.send", {"text": "Hello Érelia"})
 	await _wait(func() -> bool: return _response(0, id, true) and _chat(0, sender, "Hello Érelia") and _chat(1, sender, "Hello Érelia") and _chat(2, sender, "Hello Érelia"), "broadcast")
 	for i in range(3):
@@ -122,8 +128,10 @@ func _run() -> void:
 	_clients[2].disconnect_from_server()
 	await _wait(func() -> bool: return _statuses[2] == "Disconnected" and _count(0, 2), "disconnect")
 	_messages[2].clear()
-	_clients[2].connect_to_server(url)
-	await _wait(func() -> bool: return not _welcome(2).is_empty() and _welcome(2) != old and _count(0, 3), "reconnect")
+	if not await Fixtures.join(root, _clients[2], 2, "A"):
+		quit(1)
+		return
+	await _wait(func() -> bool: return _welcome(2) == old and _count(0, 3), "reconnect with stable account")
 	for client in _clients:
 		client.disconnect_from_server()
 	if _failed:
