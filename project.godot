@@ -3,6 +3,7 @@ config_version=5
 [application]
 config/name="Erelia"
 config/version="0.0.1"
+run/flush_stdout_on_print=true
 run/main_scene="res://applications/bootstrap.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
 

@@ -42,6 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/evidence
+          touch build/.gdignore
           "$GODOT" --headless -- --server > build/evidence/server.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
