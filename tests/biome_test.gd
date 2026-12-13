@@ -163,14 +163,28 @@ func _run() -> void:
 
 	editor.load_asset("forest-region.json")
 	editor._show_section(3)
-	var weight_field := editor._fields.find_child("weight", true, false) as SpinBox
-	# Existing weight fields in other sections are also named weight.
 	var child_section: Control = editor._fields._sections[3]
-	weight_field = child_section.find_child("weight", true, false) as SpinBox
+	var weight_field := child_section.find_child("weight", true, false) as SpinBox
 	weight_field.value = 0.0
 	editor.regenerate()
 	if editor._result.is_empty() or editor._preview_dirty or float(editor.data["sub_biomes"][0]["weight"]) != 0.0:
 		_fail("unsaved sub-biome controls")
+		return
+	for weights in editor._result["influences"].values():
+		if float(weights.get("meadow", 0.0)) > 0.0:
+			_fail("zero weight contributes")
+			return
+	for placement in editor._result["placements"]:
+		if placement["biome"] == "meadow":
+			_fail("disabled biome prefab")
+			return
+	editor.save()
+	if editor.dirty or Biome.load_file(workspace, "biomes/forest-region.json")["data"]["sub_biomes"][0]["weight"] != 0.0:
+		_fail("save sub-biome configuration")
+		return
+	# Restore the original demonstration asset for graphical evidence.
+	if JsonFile.write(workspace.path_join("biomes/forest-region.json"), composite["data"]) != "":
+		_fail("restore sample")
 		return
 	editor.load_asset("forest-region.json")
 	if DisplayServer.get_name() != "headless":

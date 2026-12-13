@@ -14,6 +14,7 @@ var _region := OptionButton.new()
 var _depth := OptionButton.new()
 var _cut := CheckBox.new()
 var _map := CheckBox.new()
+var _legend := HFlowContainer.new()
 var _cut_height := SpinBox.new()
 var _summary := Label.new()
 var _result: Dictionary = {}
@@ -107,6 +108,8 @@ func _ready() -> void:
 	_map.text = "Biome colors"
 	_map.toggled.connect(func(_value: bool) -> void: _display(false))
 	section.add_child(_map)
+	_legend.visible = false
+	right.add_child(_legend)
 	right.add_child(_view)
 	_caption(right, "MMB: orbit • Shift+MMB: pan • Wheel: zoom")
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -198,4 +201,23 @@ func _display(reframe: bool) -> void:
 	var present: Dictionary = {}
 	for id in _result["dominant"].values():
 		present[id] = true
+	_update_legend(present)
 	_summary.text = "%d voxels • %d prefabs • %d biomes • Seed: %s%s" % [_result["cells"].size(), _result["placements"].size(), present.size(), _result["preview_seed"], " • stale preview" if _preview_dirty else ""]
+
+
+func _update_legend(present: Dictionary) -> void:
+	for child in _legend.get_children():
+		_legend.remove_child(child)
+		child.queue_free()
+	_legend.visible = _map.button_pressed
+	if not _legend.visible:
+		return
+	for id in present:
+		var row := HBoxContainer.new()
+		_legend.add_child(row)
+		var swatch := ColorRect.new()
+		swatch.custom_minimum_size = Vector2(12, 12)
+		var digest: String = str(id).sha256_text()
+		swatch.color = Color.from_hsv(float(digest.substr(0, 4).hex_to_int()) / 65536.0, 0.65, 0.85)
+		row.add_child(swatch)
+		_caption(row, str(id))

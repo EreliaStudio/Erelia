@@ -78,6 +78,8 @@ static func _influences(graph: Dictionary, contexts: Dictionary, x: int, z: int)
 			total += share
 		for candidate in shares:
 			var amount: float = mass * float(shares[candidate]) / total
+			if amount <= 0.0:
+				continue
 			if candidate == id:
 				result[id] = amount
 			else:
@@ -134,7 +136,7 @@ static func generate(root: String, biome: Dictionary, seed: String, size: Vector
 		return {"error": "Region dimensions must be positive."}
 	var contexts: Dictionary = {}
 	for id in graph["order"]:
-		var stream := seed if id == biome["id"] else seed + ":biome:" + id
+		var stream: String = seed if id == biome["id"] else seed + ":biome:" + str(id)
 		contexts[id] = _context(graph["definitions"][id], stream)
 	var cells: Dictionary = {}
 	var heights: Dictionary = {}
