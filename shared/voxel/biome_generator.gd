@@ -155,10 +155,10 @@ static func sample_column(graph: Dictionary, contexts: Dictionary, gx: int, gz: 
 		if weight > maximum:
 			maximum = weight
 			selected = id
-	return {"height": clampi(roundi(elevation), 1, ceiling), "dominant": selected, "weights": weights}
+	return {"height": clampi(roundi(elevation), 1, ceiling), "dominant": selected, "weights": weights, "elevation": elevation}
 
 
-static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: int, gz: int, h: int, bottom: int, top: int) -> void:
+static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: int, gz: int, h: int, bottom: int, top: int, floor_limit: int = 0) -> void:
 	var y := h - 1
 	var stream: String = context["stream"]
 	var strata: Array = context["data"]["strata"]
@@ -173,7 +173,7 @@ static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: 
 		if layer["distribution"] == "perlin":
 			sample = _normalized(context["material"][index], gx, gz)
 		var reference := _choice(layer["materials"], sample, "voxel")
-		for height in range(maxi(bottom, y - thickness + 1), mini(top, y + 1)):
+		for height in range(maxi(maxi(bottom, floor_limit), y - thickness + 1), mini(top, y + 1)):
 			cells[Vector3i(x, height - bottom, z)] = {"voxel": reference, "orientation": 0}
 		y -= thickness
 		if y < bottom:
@@ -190,7 +190,7 @@ static func generate(root: String, biome: Dictionary, seed: String, size: Vector
 
 # Coordinates are global for sampling and arbitration, local in the returned cells.
 # A region can be a whole preview or an individual 16-cubed chunk.
-static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB) -> Dictionary:
+static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, sampler: Callable = Callable(), reserve: Callable = Callable(), transitions: Dictionary = {}) -> Dictionary:
 	if size.x <= 0 or size.y <= 0 or size.z <= 0:
 		return {"error": "Region dimensions must be positive."}
 	var graph: Dictionary = prepared["graph"]
@@ -205,12 +205,16 @@ static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, 
 			var gx := origin.x + x
 			var gz := origin.z + z
 			var column := Vector2i(x, z)
-			var sample := sample_column(graph, contexts, gx, gz, ceiling)
+			var sample: Dictionary = sampler.call(gx, gz) if sampler.is_valid() else sample_column(graph, contexts, gx, gz, ceiling)
 			heights[column] = sample["height"]
 			dominant[column] = sample["dominant"]
 			influences[column] = sample["weights"]
-			_column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y)
-	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells)
+			if sample["height"] <= 0:
+				continue
+			_column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y, int(sample.get("bottom", 0)))
+			if sampler.is_valid() and not transitions.is_empty() and not (reserve.is_valid() and reserve.call(gx, gz)):
+				_apply_transition(cells, Vector3i(x, int(sample["height"]) - 1 - origin.y, z), sample, sampler, gx, gz, transitions)
+	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells, sampler, reserve)
 	return {"cells": cells, "heights": heights, "placements": placements, "size": size,
 		"origin": Vector2i(origin.x, origin.z), "dominant": dominant, "influences": influences}
 
@@ -219,7 +223,7 @@ static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, 
 # cell. This local arbitration intentionally allows holes instead of recursively
 # depending on arbitrarily distant candidates. A 3-radius halo includes every
 # possible competitor of every candidate touching the requested region.
-static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, cells: Dictionary) -> Array[Dictionary]:
+static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, cells: Dictionary, sampler: Callable = Callable(), reserve: Callable = Callable()) -> Array[Dictionary]:
 	var halo: int = prepared["radius"] * 3
 	var first := Vector2i(maxi(int(bounds.position.x), origin.x - halo), maxi(int(bounds.position.z), origin.z - halo))
 	var last := Vector2i(mini(int(bounds.end.x) - 1, origin.x + size.x - 1 + halo), mini(int(bounds.end.z) - 1, origin.z + size.z - 1 + halo))
@@ -246,8 +250,14 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 						continue
 					var column := Vector2i(x, z)
 					if not samples.has(column):
-						samples[column] = sample_column(graph, contexts, x, z, int(bounds.end.y))
+						samples[column] = sampler.call(x, z) if sampler.is_valid() else sample_column(graph, contexts, x, z, int(bounds.end.y))
 					var sample: Dictionary = samples[column]
+					if sample["height"] <= 0 or (reserve.is_valid() and reserve.call(x, z)):
+						continue
+					# Rounded terrain transitions have a full-cell support only at
+					# integer plateaus. Do not anchor a prefab above a partial top.
+					if sampler.is_valid() and not _flat_support(sample, sampler, x, z):
+						continue
 					var influence: float = sample["weights"].get(id, 0.0)
 					if chance >= float(rule["probability"]) * influence:
 						continue
@@ -261,6 +271,11 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 					var valid := true
 					for cell in placed:
 						var point := Prefab.coordinate(cell["position"])
+						if sampler.is_valid():
+							var support: Dictionary = sampler.call(point.x, point.z)
+							if support["height"] <= 0 or point.y < int(support["bottom"]) or (reserve.is_valid() and reserve.call(point.x, point.z)):
+								valid = false
+								break
 						if not _inside(point, Vector3i(bounds.position), Vector3i(bounds.size)):
 							valid = false
 							break
@@ -301,3 +316,38 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 
 static func _inside(point: Vector3i, origin: Vector3i, size: Vector3i) -> bool:
 	return Prefab.in_bounds(point - origin, size)
+
+
+# The slope asset rises along +X, then rotates by 90 degrees around Y.
+const RISE := [Vector2i.RIGHT, Vector2i(0, -1), Vector2i.LEFT, Vector2i(0, 1)]
+
+
+static func _transition(sample: Dictionary, sampler: Callable, x: int, z: int) -> int:
+	var h := int(sample["height"])
+	var neighbors: Array[int] = []
+	for direction in RISE:
+		var other: Dictionary = sampler.call(x + direction.x, z + direction.y)
+		neighbors.append(int(other["height"]))
+	# Only fit a ramp when a full-height neighbor is opposite a one-cell
+	# drop and both lateral neighbors match. Avoid cutting cliff corners.
+	for i in range(4):
+		if neighbors[i] == h and neighbors[(i + 2) % 4] == h - 1 and neighbors[(i + 1) % 4] == h and neighbors[(i + 3) % 4] == h:
+			return i
+	return 4 if float(sample["fractional"]) <= float(h) - 0.5 else -1
+
+
+static func _flat_support(sample: Dictionary, sampler: Callable, x: int, z: int) -> bool:
+	return _transition(sample, sampler, x, z) == -1
+
+
+static func _apply_transition(cells: Dictionary, point: Vector3i, sample: Dictionary, sampler: Callable, x: int, z: int, transitions: Dictionary) -> void:
+	if not cells.has(point):
+		return
+	var current: Dictionary = cells[point]
+	if not transitions.has(current["voxel"]):
+		return
+	var kind := _transition(sample, sampler, x, z)
+	if kind < 0:
+		return
+	var choices: Array = transitions[current["voxel"]]
+	cells[point] = {"voxel": choices[1] if kind == 4 else choices[0], "orientation": 0 if kind == 4 else kind}

@@ -10,13 +10,13 @@ static func create(id: String, label: String) -> Dictionary:
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.size() != 10 or data.get("version") != 1:
+	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10):
 		return "Invalid World configuration schema."
 	if not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_name(data.get("name")):
 		return "Invalid World ID or name."
 	if not data.get("seed") is String or data["seed"].length() > 128:
 		return "Invalid fixed seed."
-	if not data.get("generator") in ["flat", "biome"]:
+	if not data.get("generator") in ["flat", "biome", "floating"]:
 		return "Unknown generator."
 	var size: Variant = data.get("size")
 	if not size is Array or size.size() != 3:
@@ -24,6 +24,10 @@ static func validate(data: Variant) -> String:
 	for dimension in size:
 		if not (dimension is int or dimension is float) or dimension != int(dimension) or dimension < 1 or dimension > 65536:
 			return "Dimensions must be integers between 1 and 65536."
+	if data["generator"] == "floating":
+		var island_error := validate_islands(data.get("islands"), size)
+		if not island_error.is_empty():
+			return island_error
 	if not _references(data.get("biomes"), "biomes") or not _references(data.get("minor_dungeons"), "dungeons"):
 		return "Invalid biome or minor dungeon references."
 	if not data.get("prefabs") is Dictionary:
@@ -66,3 +70,28 @@ static func save_file(path: String, data: Dictionary) -> String:
 	if data["id"] != path.get_file().get_basename():
 		return "World ID must match its filename."
 	return JsonFile.write(path, data)
+
+
+static func island_defaults() -> Dictionary:
+	return {"count": 1, "altitude": 48, "depth": 32, "relief": 12, "roughness": 0.18}
+
+
+static func validate_islands(value: Variant, size: Array) -> String:
+	if not value is Dictionary or value.size() != 5:
+		return "Expected floating island settings."
+	for key in ["count", "altitude", "depth", "relief"]:
+		var number: Variant = value.get(key)
+		if not (number is int or number is float) or not is_finite(float(number)) or number != int(number):
+			return "Island settings must be integers."
+	var count := int(value["count"])
+	if count < 1 or count > 9:
+		return "Island count must be between 1 and 9."
+	var grid := ceili(sqrt(float(count)))
+	if mini(int(size[0]), int(size[2])) < grid * 32:
+		return "Each island needs at least 32 x 32 voxels of world space."
+	if value["depth"] < 2 or value["altitude"] < value["depth"] + 4 or value["relief"] < 0 or value["relief"] > 128 or value["altitude"] + value["relief"] + 16 >= int(size[1]):
+		return "Island altitude must leave room for the underside and relief."
+	var roughness: Variant = value.get("roughness")
+	if not (roughness is int or roughness is float) or not is_finite(float(roughness)) or roughness < 0 or roughness > 0.35:
+		return "Island contour roughness must be 0–0.35."
+	return ""

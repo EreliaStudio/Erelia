@@ -3,7 +3,7 @@
   "id": "world-2",
   "name": "World 2",
   "seed": "",
-  "generator": "biome",
+  "generator": "floating",
   "size": [
     256,
     128,
@@ -14,5 +14,12 @@
   ],
   "prefabs": {},
   "minor_dungeons": [],
-  "grand_dungeon": ""
+  "grand_dungeon": "",
+  "islands": {
+    "count": 3,
+    "altitude": 48,
+    "depth": 38,
+    "relief": 26,
+    "roughness": 0.18
+  }
 }

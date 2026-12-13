@@ -4,6 +4,8 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const Biome = preload("res://shared/voxel/biome.gd")
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
+const Islands = preload("res://shared/voxel/island_layout.gd")
+const WorldConfig = preload("res://shared/world_config.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
 var dimensions: Vector3i
@@ -11,13 +13,28 @@ var seed: String
 var prepared: Dictionary = {}
 var codes: Dictionary
 var flat := true
+var floating := false
+var layout := Islands.new()
+var transitions: Dictionary = {}
 
 
 func configure(root: String, config: Dictionary, world_seed: String, catalog: Dictionary) -> String:
+	var validation := WorldConfig.validate(config)
+	if not validation.is_empty():
+		return validation
 	dimensions = Chunk.point(config["size"])
 	seed = world_seed
 	codes = catalog["codes"]
 	flat = config["generator"] == "flat"
+	floating = config["generator"] == "floating"
+	if floating:
+		layout.configure(dimensions, config["islands"], seed)
+		transitions = {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/grass-slab.json"],
+			"voxels/stone-block.json": ["voxels/stone-slope.json", "voxels/stone-slab.json"]}
+		for choices in transitions.values():
+			for reference in choices:
+				if not codes.has(reference):
+					return "Missing terrain transition voxel: " + reference
 	if flat:
 		return "" if codes.has("voxels/grass-block.json") and codes.has("voxels/stone-block.json") else "Missing flat terrain voxels."
 	var references: Array = config["biomes"]
@@ -66,14 +83,17 @@ func contains(coordinate: Vector3i) -> bool:
 func spawn() -> Vector3:
 	var x := int(dimensions.x / 2)
 	var z := int(dimensions.z / 2)
+	if floating:
+		var column := layout.spawn_column()
+		x = column.x
+		z = column.y
 	return Vector3(x + 0.5, surface_at(x, z), z + 0.5)
 
 
 func surface_at(x: int, z: int) -> int:
 	if flat:
 		return mini(8, dimensions.y)
-	var contexts := Generator.contexts_for(prepared, seed)
-	return int(Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)["height"])
+	return int(column_sampler().call(x, z)["height"])
 
 
 # Worker-only generation; published bytes are immutable.
@@ -93,7 +113,25 @@ func generate(coordinate: Vector3i) -> PackedByteArray:
 				for z in range(size.z):
 					bytes.encode_u16(Chunk.index(Vector3i(x, y, z)) * 2, code)
 		return bytes
-	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)))
+	var sampler := column_sampler() if floating else Callable()
+	var reserve := layout.spawn_reserved if floating else Callable()
+	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)), sampler, reserve, transitions)
 	if result.has("error"):
 		return PackedByteArray()
 	return Chunk.encode(result["cells"], codes)
+
+
+# One immutable layout and one local noise context per generation task.
+func column_sampler() -> Callable:
+	if flat:
+		return func(_x: int, _z: int) -> Dictionary:
+			return {"height": mini(8, dimensions.y), "bottom": 0, "dominant": "flat"}
+	var contexts := Generator.contexts_for(prepared, seed)
+	if floating:
+		var noise := layout.context()
+		return func(x: int, z: int) -> Dictionary:
+			return layout.sample(prepared["graph"], contexts, noise, x, z)
+	return func(x: int, z: int) -> Dictionary:
+		var sample := Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)
+		sample["bottom"] = 0
+		return sample
