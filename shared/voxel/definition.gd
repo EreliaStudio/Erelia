@@ -25,7 +25,10 @@ static func resolve_geometry(root: String, data: Variant) -> Dictionary:
 		if not JsonFile.valid_reference(binding.get("texture"), "textures"):
 			return {"error": "Missing texture."}
 		bindings[slot] = binding.duplicate()
-	return {"shape": shape, "bindings": bindings}
+	var collider := Shape.collision(root, shape)
+	if collider.has("error"):
+		return collider
+	return {"shape": shape, "collision_shape": collider["data"], "bindings": bindings}
 
 
 # Only the presentation layer needs texture images and atlas definitions.

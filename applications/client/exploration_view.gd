@@ -3,6 +3,7 @@ extends VBoxContainer
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
+const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Body = preload("res://shared/character_geometry.gd")
 const Connection = preload("res://applications/client/connection.gd")
 
@@ -46,7 +47,7 @@ func _ready() -> void:
 	_renderer.root = ContentRoot.installed()
 	_renderer.references = _catalog.get("references", [])
 	if not _catalog.has("error"):
-		var error := _renderer.geometry.configure(_renderer.root, _renderer.references)
+		var error := _renderer.configure()
 		if not error.is_empty():
 			_catalog["error"] = error
 	_camera_probe.radius = 0.18
@@ -151,13 +152,8 @@ func apply_event(event: String, data: Dictionary) -> void:
 			if bytes.is_empty():
 				show_error("Invalid chunk payload.")
 				return
-			var node := _renderer.build(coordinate, bytes)
-			if node == null:
-				show_error("Missing visual asset.")
-				return
-			_scene.add_child(node)
-			_chunks[coordinate] = node
 			_chunk_bytes[coordinate] = bytes
+			_rebuild_around(coordinate)
 		"exploration.unload":
 			if not _vector(data.get("coordinate")):
 				return
@@ -168,6 +164,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 				node.queue_free()
 				_chunks.erase(coordinate)
 				_chunk_bytes.erase(coordinate)
+				_rebuild_around(coordinate)
 		"exploration.players":
 			if not _vector(data.get("position")) or not data.get("ready") is bool or not data.get("players") is Array:
 				return
@@ -312,3 +309,28 @@ func _physics_process(_delta: float) -> void:
 		fraction = minf(fraction, maxf(0.0, (target.distance_to(hit["position"]) - 0.2) / _distance))
 	_camera.position = target + desired * maxf(0.02, fraction - 0.01)
 	_camera.look_at(target)
+
+
+func _rebuild_around(coordinate: Vector3i) -> void:
+	_rebuild(coordinate)
+	for side in Geometry.DIRECTIONS:
+		_rebuild(coordinate + side)
+
+
+func _rebuild(coordinate: Vector3i) -> void:
+	if not _chunk_bytes.has(coordinate):
+		return
+	var neighbors: Dictionary = {}
+	for side in Geometry.DIRECTIONS:
+		if _chunk_bytes.has(coordinate + side):
+			neighbors[side] = _chunk_bytes[coordinate + side]
+	var node := _renderer.build(coordinate, _chunk_bytes[coordinate], neighbors)
+	if node == null:
+		show_error("Missing visual asset.")
+		return
+	if _chunks.has(coordinate):
+		var previous: Node3D = _chunks[coordinate]
+		_scene.remove_child(previous)
+		previous.queue_free()
+	_scene.add_child(node)
+	_chunks[coordinate] = node

@@ -118,7 +118,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 			continue
 		var member = worlds.player(session.account_id)
 		if member == null:
-			_observers.erase(session)
+			leave(session, worlds)
 			continue
 		var observer: Observer = _observers[session]
 		if observer.world_id != member.world_id:

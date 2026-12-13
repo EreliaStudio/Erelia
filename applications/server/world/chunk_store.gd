@@ -19,17 +19,17 @@ func can_request(coordinate: Vector3i) -> bool:
 
 func request(coordinate: Vector3i) -> void:
 	_retry_at.erase(coordinate)
-	var result: Array = [PackedByteArray(), "", PackedVector3Array()]
+	var result: Array = [PackedByteArray(), ""]
 	var task := WorkerThreadPool.add_task(func() -> void:
 		var bytes := terrain.generate(coordinate)
 		result[0] = bytes
 		if bytes.size() == Chunk.BYTE_COUNT:
-			result[1] = Chunk.wire(bytes)
-			result[2] = geometry.faces(bytes))
+			result[1] = Chunk.wire(bytes))
 	pending[coordinate] = {"task": task, "result": result}
 
 
 func collect(wanted: Dictionary) -> void:
+	var dirty: Dictionary = {}
 	for coordinate in pending.keys():
 		var entry: Dictionary = pending[coordinate]
 		if not WorkerThreadPool.is_task_completed(entry["task"]):
@@ -37,7 +37,8 @@ func collect(wanted: Dictionary) -> void:
 		WorkerThreadPool.wait_for_task_completion(entry["task"])
 		pending.erase(coordinate)
 		if wanted.has(coordinate) and entry["result"][0].size() == Chunk.BYTE_COUNT:
-			_publish(coordinate, entry["result"][0], entry["result"][1], entry["result"][2])
+			chunks[coordinate] = {"bytes": entry["result"][0], "wire": entry["result"][1], "body": RID(), "shape": null}
+			_mark(dirty, coordinate)
 		elif wanted.has(coordinate):
 			_retry_at[coordinate] = Time.get_ticks_msec() + 1000
 			push_warning("Chunk generation failed: " + str(coordinate))
@@ -47,6 +48,10 @@ func collect(wanted: Dictionary) -> void:
 	for coordinate in chunks.keys():
 		if not wanted.has(coordinate):
 			_remove(coordinate)
+			_mark(dirty, coordinate)
+	for coordinate in dirty:
+		if chunks.has(coordinate):
+			_rebuild(coordinate)
 
 
 func shutdown() -> void:
@@ -92,3 +97,20 @@ func region_known(at: Vector3) -> bool:
 				if not chunks.has(Vector3i(x, y, z)):
 					return false
 	return true
+
+
+func _mark(dirty: Dictionary, coordinate: Vector3i) -> void:
+	dirty[coordinate] = true
+	for side in Geometry.DIRECTIONS:
+		dirty[coordinate + side] = true
+
+
+func _rebuild(coordinate: Vector3i) -> void:
+	var entry: Dictionary = chunks[coordinate]
+	var neighbors: Dictionary = {}
+	for side in Geometry.DIRECTIONS:
+		if chunks.has(coordinate + side):
+			neighbors[side] = chunks[coordinate + side]["bytes"]
+	var faces := geometry.faces(entry["bytes"], neighbors)
+	_remove(coordinate)
+	_publish(coordinate, entry["bytes"], entry["wire"], faces)
