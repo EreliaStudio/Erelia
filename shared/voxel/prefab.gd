@@ -2,8 +2,8 @@ extends RefCounted
 
 const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
-const MAX_DIMENSION := 32
-const MAX_CELLS := 2048
+## Vector3i representation limit; not a gameplay or authoring size budget.
+const MAX_DIMENSION := 2147483647
 
 
 static func coordinate(value: Array) -> Vector3i:
@@ -44,8 +44,8 @@ static func validate(root: String, data: Variant) -> String:
 	if not in_bounds(coordinate(data["anchor"]), size):
 		return "Anchor must be inside the prefab."
 	var cells: Variant = data.get("cells")
-	if not cells is Array or cells.size() > MAX_CELLS:
-		return "Invalid cell count (maximum %d)." % MAX_CELLS
+	if not cells is Array:
+		return "Invalid cell list."
 	var occupied: Dictionary = {}
 	var checked: Dictionary = {}
 	for cell in cells:
@@ -74,7 +74,7 @@ static func validate(root: String, data: Variant) -> String:
 static func load_file(root: String, reference: String) -> Dictionary:
 	if not JsonFile.valid_reference(reference, "prefabs"):
 		return {"error": "Invalid Prefab reference."}
-	var loaded := JsonFile.read(root.path_join(reference))
+	var loaded := JsonFile.read(root.path_join(reference), 0)
 	if loaded.has("error"):
 		return loaded
 	var error := validate(root, loaded["data"])

@@ -23,6 +23,7 @@ var _anchor := Vector3i.ZERO
 var _yaw := -0.75
 var _pitch := 0.60
 var _distance := 14.0
+const GRID_LINES := 96
 var _target := Vector3.ZERO
 var _hover := Vector3i(-1, -1, -1)
 
@@ -120,9 +121,10 @@ func display(data: Dictionary, layer: int, turns: int, hide_upper: bool = false)
 		node.position = Vector3(position) + Vector3(0.5, 0.5, 0.5)
 	_anchor_marker.position = Vector3(_anchor) + Vector3(0.5, 0.5, 0.5)
 	_cursor.visible = false
-	_redraw_grid()
 	if old_size != _size or turns != 0:
 		frame()
+	else:
+		_redraw_grid()
 
 
 func frame() -> void:
@@ -147,12 +149,25 @@ func _grid_point(point: Vector3) -> Vector3:
 func _redraw_grid() -> void:
 	var lines := ImmediateMesh.new()
 	lines.surface_begin(Mesh.PRIMITIVE_LINES, _line_material(Color("#75889c")))
-	for x in range(_size.x + 1):
-		lines.surface_add_vertex(_grid_point(Vector3(x, _layer + 0.004, 0)))
-		lines.surface_add_vertex(_grid_point(Vector3(x, _layer + 0.004, _size.z)))
-	for z in range(_size.z + 1):
-		lines.surface_add_vertex(_grid_point(Vector3(0, _layer + 0.004, z)))
-		lines.surface_add_vertex(_grid_point(Vector3(_size.x, _layer + 0.004, z)))
+	var pivot := Vector3(_anchor) + Vector3(0.5, 0, 0.5)
+	var local_center := _target - pivot
+	for i in range(posmod(-_turns, 4)):
+		local_center = Vector3(local_center.z, local_center.y, -local_center.x)
+	local_center += pivot
+	# Draw a bounded patch around the camera target. Coarsen only at a distance.
+	var radius := maxf(4.0, _distance * 1.5)
+	var step := maxi(1, ceili(radius * 2.0 / GRID_LINES))
+	var x0 := maxi(0, floori((local_center.x - radius) / step) * step)
+	var z0 := maxi(0, floori((local_center.z - radius) / step) * step)
+	var x1 := mini(_size.x, ceili((local_center.x + radius) / step) * step)
+	var z1 := mini(_size.z, ceili((local_center.z + radius) / step) * step)
+	# Bound grid work independently of prefab dimensions.
+	for x in range(x0, x1 + 1, step):
+		lines.surface_add_vertex(_grid_point(Vector3(x, _layer + 0.004, z0)))
+		lines.surface_add_vertex(_grid_point(Vector3(x, _layer + 0.004, z1)))
+	for z in range(z0, z1 + 1, step):
+		lines.surface_add_vertex(_grid_point(Vector3(x0, _layer + 0.004, z)))
+		lines.surface_add_vertex(_grid_point(Vector3(x1, _layer + 0.004, z)))
 	lines.surface_end()
 	_grid.mesh = lines
 
@@ -203,8 +218,13 @@ func _pick(screen: Vector2) -> Vector3i:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
-			_yaw -= event.relative.x * 0.01
-			_pitch = clampf(_pitch + event.relative.y * 0.01, 0.15, 1.52)
+			if event.shift_pressed:
+				var right := _camera.transform.basis.x
+				var up := _camera.transform.basis.y
+				_target += (-right * event.relative.x + up * event.relative.y) * (_distance / maxf(size.y, 1.0))
+			else:
+				_yaw -= event.relative.x * 0.01
+				_pitch = clampf(_pitch + event.relative.y * 0.01, 0.15, 1.52)
 			_update_camera()
 			_cursor.visible = false
 			accept_event()
@@ -218,7 +238,7 @@ func _gui_input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_distance = maxf(2.0, _distance * 0.9)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_distance = minf(120.0, _distance * 1.1)
+			_distance = minf(maxf(120.0, Vector3(_size).length() * 4.0), _distance * 1.1)
 		elif event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			var point := _pick(event.position)
 			if Prefab.in_bounds(point, _size):
@@ -233,4 +253,6 @@ func _gui_input(event: InputEvent) -> void:
 
 func _update_camera() -> void:
 	_camera.position = _target + _distance * Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
+	_camera.far = maxf(4000.0, _distance + Vector3(_size).length() * 4.0)
 	_camera.look_at(_target)
+	_redraw_grid()

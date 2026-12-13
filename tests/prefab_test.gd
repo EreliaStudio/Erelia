@@ -116,14 +116,38 @@ func _run() -> void:
 	if Prefab.validate(workspace, broken).is_empty():
 		_fail("invalid orientation")
 		return
-	# Round-trip the maximum accepted cell count using compact prefab JSON.
-	var maximum := Prefab.create("max-volume")
-	maximum["size"] = [32, 32, 32]
-	for i in range(Prefab.MAX_CELLS):
-		maximum["cells"].append({"position": [i % 32, int(i / 1024), int(i / 32) % 32], "voxel": "voxels/grass-block.json", "orientation": i % 8})
-	if not Prefab.validate(workspace, maximum).is_empty() or not JsonFile.write(workspace.path_join("prefabs/max-volume.json"), maximum, "").is_empty() or Prefab.load_file(workspace, "prefabs/max-volume.json").has("error"):
-		_fail("maximum prefab round trip")
+	# Round-trip a large volume exceeding both old authoring and JSON limits.
+	var maximum := Prefab.create("large-volume")
+	maximum["size"] = [128, 64, 128]
+	for i in range(12000):
+		maximum["cells"].append({"position": [i % 128, int(i / 16384), int(i / 128) % 128], "voxel": "voxels/grass-block.json", "orientation": i % 8})
+	if not Prefab.validate(workspace, maximum).is_empty() or not JsonFile.write(workspace.path_join("prefabs/large-volume.json"), maximum, "", 0).is_empty() or Prefab.load_file(workspace, "prefabs/large-volume.json").has("error"):
+		_fail("large prefab round trip")
 		return
+	if FileAccess.get_file_as_string(workspace.path_join("prefabs/large-volume.json")).length() <= 262144:
+		_fail("large prefab fixture must exceed the old file limit")
+		return
+	editor.load_asset("large-volume.json")
+	if editor._document.size != Vector3i(128, 64, 128) or editor._document.cells.size() != 12000:
+		_fail("large editor load")
+		return
+	editor._size_fields[0].value = 256
+	editor._size_fields[1].value = 128
+	editor._size_fields[2].value = 256
+	editor._resize()
+	var distant := Vector3i(255, 127, 255)
+	if not editor._document.put(distant, "voxels/grass-block.json", 7):
+		_fail("large configurable volume")
+		return
+	if not editor._document.undo() or editor._document.cells.has(distant) or not editor._document.redo() or not editor._document.cells.has(distant):
+		_fail("large delta history")
+		return
+	editor.save()
+	var reopened := Prefab.load_file(workspace, "prefabs/large-volume.json")
+	if editor.dirty or reopened.has("error") or Prefab.coordinate(reopened["data"]["size"]) != Vector3i(256, 128, 256) or reopened["data"]["cells"].size() != 12001:
+		_fail("large editor save and reopen")
+		return
+	editor.load_asset("cottage.json")
 	if DisplayServer.get_name() != "headless":
 		var tabs := studio.find_child("Editors", true, false) as TabContainer
 		tabs.current_tab = 4

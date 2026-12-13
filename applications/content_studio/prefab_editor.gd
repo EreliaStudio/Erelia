@@ -98,7 +98,7 @@ func build_fields() -> void:
 	button(controls, "Redo", _redo)
 	view_column.add_child(_view)
 	_view.custom_minimum_size = Vector2(320, 230)
-	_caption(view_column, "LMB: place • RMB: erase • Middle drag: orbit • Wheel: zoom")
+	_caption(view_column, "LMB: place • RMB: erase • MMB: orbit • Shift+MMB: pan • Wheel: zoom")
 	_summary.autowrap_mode = TextServer.AUTOWRAP_OFF
 	view_column.add_child(_summary)
 	_view.cell_requested.connect(_edit_cell)
@@ -115,7 +115,7 @@ func _vector_fields(parent: Control, minimum: int, maximum: int) -> Array[SpinBo
 		field.min_value = minimum
 		field.max_value = maximum
 		field.step = 1
-		field.custom_minimum_size.x = 60
+		field.custom_minimum_size.x = 75
 		field.size_flags_horizontal = SIZE_EXPAND_FILL
 		row.add_child(field)
 		result.append(field)
@@ -124,6 +124,10 @@ func _vector_fields(parent: Control, minimum: int, maximum: int) -> Array[SpinBo
 
 func _read_vector(fields: Array[SpinBox]) -> Vector3i:
 	return Vector3i(int(fields[0].value), int(fields[1].value), int(fields[2].value))
+
+
+func file_size_limit() -> int:
+	return 0
 
 
 func serialization_indent() -> String:
@@ -207,7 +211,7 @@ func _modified() -> void:
 
 
 func _update_view() -> void:
-	_view.display(_document.snapshot(), int(_layer.value), maxi(0, _rotation.selected), _hide_upper.button_pressed)
+	_view.display(_document.snapshot(false), int(_layer.value), maxi(0, _rotation.selected), _hide_upper.button_pressed)
 	_summary.text = "%d cells | Layer %d | Anchor %s" % [_document.cells.size(), int(_layer.value), str(_document.anchor)]
 	if _rotation.selected != 0:
 		_summary.text += " | Rotated preview (read-only)"
