@@ -41,14 +41,14 @@ func _run() -> void:
 		_fail("floating underside")
 		return
 	var land := 0
-	var void := 0
+	var void_columns := 0
 	var minimum := 65536
 	var maximum := 0
 	for z in range(64):
 		for x in range(64):
 			var sample: Dictionary = sampler.call(x, z)
 			if sample["height"] == 0:
-				void += 1
+				void_columns += 1
 			else:
 				land += 1
 				if sample["bottom"] <= 0 or sample["bottom"] >= sample["height"]:
@@ -56,7 +56,7 @@ func _run() -> void:
 					return
 				minimum = mini(minimum, sample["height"])
 				maximum = maxi(maximum, sample["height"])
-	if land < 500 or void < 500 or maximum <= minimum:
+	if land < 500 or void_columns < 500 or maximum <= minimum:
 		_fail("land, void and global relief")
 		return
 	var bounds := AABB(Vector3.ZERO, Vector3(terrain.dimensions))
@@ -126,7 +126,7 @@ func _run() -> void:
 	if Config.validate(invalid).is_empty():
 		_fail("invalid volume configuration accepted")
 		return
-	print("FLOATING_WORLD_STATS land=%d void=%d height=%d..%d voxels=%d transitions=%d prefab_cells=%d" % [land, void, minimum, maximum, volume, transitions, prefab_cells])
+	print("FLOATING_WORLD_STATS land=%d void=%d height=%d..%d voxels=%d transitions=%d prefab_cells=%d" % [land, void_columns, minimum, maximum, volume, transitions, prefab_cells])
 	if DisplayServer.get_name() != "headless":
 		if not await _capture(chunks):
 			return
