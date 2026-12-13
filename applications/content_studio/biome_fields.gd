@@ -36,7 +36,7 @@ func _row(parent: Control, title: String) -> HBoxContainer:
 	if not title.is_empty():
 		var item := Label.new()
 		item.text = title
-		item.custom_minimum_size.x = 94
+		item.custom_minimum_size.x = 86
 		row.add_child(item)
 	return row
 
@@ -44,6 +44,7 @@ func _row(parent: Control, title: String) -> HBoxContainer:
 func _number(parent: Control, title: String, target: Dictionary, key: String, minimum: float, maximum: float, step: float) -> void:
 	var row := _row(parent, title)
 	var field := SpinBox.new()
+	field.name = key
 	field.min_value = minimum
 	field.max_value = maximum
 	field.step = step
@@ -58,10 +59,13 @@ func _number(parent: Control, title: String, target: Dictionary, key: String, mi
 func _option(parent: Control, title: String, target: Dictionary, key: String, choices: Array) -> void:
 	var row := _row(parent, title)
 	var field := OptionButton.new()
+	field.name = key
+	field.fit_to_longest_item = false
+	field.custom_minimum_size.x = 92
 	field.size_flags_horizontal = SIZE_EXPAND_FILL
 	field.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	for value in choices:
-		field.add_item(value)
+		field.add_item(value.get_file().get_basename() if value.contains("/") else value)
 		if value == target[key]:
 			field.select(field.item_count - 1)
 	if not target[key] in choices:

@@ -59,6 +59,7 @@ jobs:
           python3 tests/run_prefabs.py "$GODOT" --visual
           python3 tests/run_biomes.py "$GODOT" --visual
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Erelia-Visual-Evidence
           path: build/evidence/

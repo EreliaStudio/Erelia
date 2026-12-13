@@ -29,7 +29,7 @@
       "distribution": "perlin",
       "materials": [
         {
-          "voxel": "voxels/stone-block.json",
+          "voxel": "voxels/dirt-block.json",
           "weight": 1
         }
       ]

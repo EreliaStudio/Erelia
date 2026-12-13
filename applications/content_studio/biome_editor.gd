@@ -25,13 +25,13 @@ func _init() -> void:
 func _ready() -> void:
 	add_theme_constant_override("separation", 12)
 	var left := VBoxContainer.new()
-	left.custom_minimum_size.x = 310
+	left.custom_minimum_size.x = 300
 	add_child(left)
 	var toolbar := HBoxContainer.new()
 	left.add_child(toolbar)
 	button(toolbar, "New", _new)
 	button(toolbar, "Save", save)
-	files.custom_minimum_size.y = 70
+	files.custom_minimum_size.y = 58
 	files.item_selected.connect(_select)
 	left.add_child(files)
 	label(left, "Stable biome ID")
@@ -39,6 +39,7 @@ func _ready() -> void:
 	asset_id.text_changed.connect(func(_value: String) -> void: changed())
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left.add_child(scroll)
 	_fields.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(_fields)
@@ -49,11 +50,12 @@ func _ready() -> void:
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	right.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(right)
-	label(right, "GENERATED TERRAIN PREVIEW")
+	label(right, "TERRAIN PREVIEW")
 	var seed_row := HBoxContainer.new()
 	right.add_child(seed_row)
 	label(seed_row, "Seed")
 	_seed.text = "12345"
+	_seed.max_length = 128
 	_seed.size_flags_horizontal = SIZE_EXPAND_FILL
 	_seed.text_changed.connect(func(_value: String) -> void: _mark_preview())
 	_seed.text_submitted.connect(func(_value: String) -> void: regenerate())
@@ -83,13 +85,14 @@ func _ready() -> void:
 	_cut.toggled.connect(func(_value: bool) -> void: _display(false))
 	section.add_child(_cut)
 	_cut_height.max_value = 255
+	_cut_height.custom_minimum_size.x = 75
 	_cut_height.value = 8
 	_cut_height.value_changed.connect(func(_value: float) -> void:
 		if _cut.button_pressed:
 			_display(false))
 	section.add_child(_cut_height)
 	right.add_child(_view)
-	label(right, "Middle drag: orbit • Shift+middle: pan • Wheel: zoom")
+	label(right, "MMB: orbit • Shift+MMB: pan • Wheel: zoom")
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_summary)
 
@@ -142,6 +145,7 @@ func regenerate() -> void:
 		_preview_dirty = true
 		return
 	_result = result
+	_result["preview_seed"] = _seed.text
 	_preview_dirty = false
 	_display(true)
 
@@ -155,4 +159,4 @@ func _display(reframe: bool) -> void:
 		return
 	if reframe:
 		_view.frame()
-	_summary.text = "%d voxels • %d prefabs • Seed: %s%s" % [_result["cells"].size(), _result["placements"].size(), _seed.text, " • stale preview" if _preview_dirty else ""]
+	_summary.text = "%d voxels • %d prefabs • Seed: %s%s" % [_result["cells"].size(), _result["placements"].size(), _result["preview_seed"], " • stale preview" if _preview_dirty else ""]

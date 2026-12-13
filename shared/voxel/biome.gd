@@ -11,7 +11,7 @@ static func create(id: String) -> Dictionary:
 			{"thickness": "fixed", "minimum": 1, "maximum": 1, "frequency": 0.08,
 				"distribution": "weighted", "materials": [{"voxel": "voxels/grass-block.json", "weight": 1}]},
 			{"thickness": "variable", "minimum": 2, "maximum": 4, "frequency": 0.08,
-				"distribution": "perlin", "materials": [{"voxel": "voxels/stone-block.json", "weight": 1}]},
+				"distribution": "perlin", "materials": [{"voxel": "voxels/dirt-block.json", "weight": 1}]},
 			{"thickness": "infinite", "minimum": 1, "maximum": 1, "frequency": 0.08,
 				"distribution": "weighted", "materials": [{"voxel": "voxels/stone-block.json", "weight": 1}]}
 		], "prefabs": []}

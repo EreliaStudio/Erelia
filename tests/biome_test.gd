@@ -98,8 +98,10 @@ func _run() -> void:
 		return
 	editor.new_asset()
 	editor.asset_id.text = "test-biome"
-	editor.data["height"]["minimum"] = 10
-	editor.data["height"]["maximum"] = 10
+	var min_height := editor._fields.find_child("minimum", true, false) as SpinBox
+	var max_height := editor._fields.find_child("maximum", true, false) as SpinBox
+	min_height.value = 10
+	max_height.value = 10
 	editor.data["prefabs"] = [Biome.rule()]
 	editor._fields.edit(workspace, editor.data)
 	editor._region.select(1)
@@ -126,10 +128,13 @@ func _run() -> void:
 			editor.regenerate()
 			await process_frame
 			await RenderingServer.frame_post_draw
-			if not Rect2(Vector2.ZERO, Vector2(root.size)).encloses(editor._view.get_global_rect()):
-				_fail("preview clipped")
-				return
 			if not await _capture("biome-" + id):
+				return
+			var available := Rect2(Vector2.ZERO, Vector2(root.size))
+			var viewport_rect := editor._view.get_global_rect()
+			print("BIOME_LAYOUT root=", available, " editor=", editor.get_global_rect(), " view=", viewport_rect)
+			if not available.encloses(viewport_rect):
+				_fail("preview clipped")
 				return
 		editor.load_asset("forest.json")
 		editor._seed.text = "54321"

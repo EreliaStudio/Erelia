@@ -15,7 +15,7 @@ var _extent := 60.0
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(300, 240)
+	custom_minimum_size = Vector2(280, 190)
 	size_flags_horizontal = SIZE_EXPAND_FILL
 	size_flags_vertical = SIZE_EXPAND_FILL
 	stretch = true
