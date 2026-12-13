@@ -1,0 +1,235 @@
+extends SubViewportContainer
+
+signal cell_requested(point: Vector3i, erase: bool)
+signal hovered(point: Vector3i)
+const JsonFile = preload("res://shared/content_json.gd")
+const Definition = preload("res://shared/voxel/definition.gd")
+const Builder = preload("res://shared/voxel/mesh_builder.gd")
+const Prefab = preload("res://shared/voxel/prefab.gd")
+
+var _viewport := SubViewport.new()
+var _camera := Camera3D.new()
+var _models := Node3D.new()
+var _grid := MeshInstance3D.new()
+var _cursor := MeshInstance3D.new()
+var _anchor_marker := MeshInstance3D.new()
+var _cache: Dictionary = {}
+var _instances: Dictionary = {}
+var _workspace := ""
+var _size := Vector3i(8, 8, 8)
+var _layer := 0
+var _turns := 0
+var _anchor := Vector3i.ZERO
+var _yaw := -0.75
+var _pitch := 0.85
+var _distance := 14.0
+var _target := Vector3.ZERO
+var _hover := Vector3i(-1, -1, -1)
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(390, 350)
+	size_flags_horizontal = SIZE_EXPAND_FILL
+	size_flags_vertical = SIZE_EXPAND_FILL
+	stretch = true
+	add_child(_viewport)
+	_viewport.world_3d = World3D.new()
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR
+	environment.environment.background_color = Color("#28313d")
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color = Color.WHITE
+	environment.environment.ambient_light_energy = 0.75
+	_viewport.add_child(environment)
+	_viewport.add_child(_models)
+	_viewport.add_child(_grid)
+	_viewport.add_child(_cursor)
+	_viewport.add_child(_anchor_marker)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-55, -35, 0)
+	_viewport.add_child(light)
+	_viewport.add_child(_camera)
+	_camera.current = true
+	_camera.fov = 48.0
+	_cursor.mesh = _wire_box(Color("#ffe08a"))
+	_anchor_marker.mesh = _wire_box(Color("#50d8ff"))
+	_cursor.visible = false
+	_update_camera()
+	mouse_exited.connect(func() -> void: _cursor.visible = false)
+
+
+func open_workspace(path: String) -> void:
+	_workspace = path
+	_cache.clear()
+	_clear_instances()
+
+
+func _clear_instances() -> void:
+	for node in _instances.values():
+		_models.remove_child(node)
+		node.queue_free()
+	_instances.clear()
+
+
+func _mesh(reference: String, orientation: int) -> Mesh:
+	var key := reference + ":" + str(orientation)
+	if not _cache.has(key):
+		var loaded := JsonFile.read(_workspace.path_join(reference))
+		if loaded.has("error"):
+			return null
+		var resolved := Definition.resolve(_workspace, loaded["data"])
+		if resolved.has("error"):
+			return null
+		_cache[key] = Builder.build(resolved["shape"], _workspace, resolved["materials"], orientation)
+	return _cache[key]
+
+
+func display(data: Dictionary, layer: int, turns: int) -> void:
+	var old_size := _size
+	_size = Prefab.coordinate(data["size"])
+	_anchor = Prefab.coordinate(data["anchor"])
+	_layer = layer
+	_turns = turns
+	# Preview around the anchor; edit coordinates remain local and unrotated.
+	var wanted: Dictionary = {}
+	for cell in Prefab.placement(data, _anchor, turns):
+		var position := Prefab.coordinate(cell["position"])
+		wanted[position] = cell
+	for position in _instances.keys():
+		if not wanted.has(position):
+			var node: MeshInstance3D = _instances[position]
+			_models.remove_child(node)
+			node.queue_free()
+			_instances.erase(position)
+	for position in wanted:
+		var cell: Dictionary = wanted[position]
+		var mesh := _mesh(cell["voxel"], int(cell["orientation"]))
+		if mesh == null:
+			continue
+		var node: MeshInstance3D
+		if _instances.has(position):
+			node = _instances[position]
+		else:
+			node = MeshInstance3D.new()
+			_models.add_child(node)
+			_instances[position] = node
+		node.mesh = mesh
+		node.position = Vector3(position) + Vector3(0.5, 0.5, 0.5)
+	_anchor_marker.position = Vector3(_anchor) + Vector3(0.5, 0.5, 0.5)
+	_cursor.visible = false
+	_redraw_grid()
+	if old_size != _size or turns != 0:
+		frame()
+
+
+func frame() -> void:
+	var center := Vector3(_size) * 0.5
+	var pivot := Vector3(_anchor) + Vector3(0.5, 0.5, 0.5)
+	var offset := center - pivot
+	for i in range(posmod(_turns, 4)):
+		offset = Vector3(offset.z, offset.y, -offset.x)
+	_target = pivot + offset
+	_distance = maxf(4.0, Vector3(_size).length() * 1.15)
+	_update_camera()
+
+
+func _grid_point(point: Vector3) -> Vector3:
+	var pivot := Vector3(_anchor) + Vector3(0.5, 0, 0.5)
+	var offset := point - pivot
+	for i in range(posmod(_turns, 4)):
+		offset = Vector3(offset.z, offset.y, -offset.x)
+	return pivot + offset
+
+
+func _redraw_grid() -> void:
+	var lines := ImmediateMesh.new()
+	lines.surface_begin(Mesh.PRIMITIVE_LINES, _line_material(Color("#75889c")))
+	for x in range(_size.x + 1):
+		lines.surface_add_vertex(_grid_point(Vector3(x, _layer + 0.004, 0)))
+		lines.surface_add_vertex(_grid_point(Vector3(x, _layer + 0.004, _size.z)))
+	for z in range(_size.z + 1):
+		lines.surface_add_vertex(_grid_point(Vector3(0, _layer + 0.004, z)))
+		lines.surface_add_vertex(_grid_point(Vector3(_size.x, _layer + 0.004, z)))
+	lines.surface_end()
+	_grid.mesh = lines
+
+
+func _line_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = color
+	return material
+
+
+func _wire_box(color: Color) -> ImmediateMesh:
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES, _line_material(color))
+	for axis in range(3):
+		for a in [-0.505, 0.505]:
+			for b in [-0.505, 0.505]:
+				var start := Vector3.ZERO
+				start[axis] = -0.505
+				start[(axis + 1) % 3] = a
+				start[(axis + 2) % 3] = b
+				var finish := start
+				finish[axis] = 0.505
+				mesh.surface_add_vertex(start)
+				mesh.surface_add_vertex(finish)
+	mesh.surface_end()
+	return mesh
+
+
+func pick_ray(origin: Vector3, direction: Vector3) -> Vector3i:
+	if _turns != 0 or absf(direction.y) < 0.00001:
+		return Vector3i(-1, -1, -1)
+	var distance := (float(_layer) - origin.y) / direction.y
+	if distance < 0:
+		return Vector3i(-1, -1, -1)
+	var hit := origin + direction * distance
+	var point := Vector3i(floori(hit.x), _layer, floori(hit.z))
+	return point if Prefab.in_bounds(point, _size) else Vector3i(-1, -1, -1)
+
+
+func _pick(screen: Vector2) -> Vector3i:
+	if size.x <= 0 or size.y <= 0:
+		return Vector3i(-1, -1, -1)
+	var viewport_point := screen * Vector2(_viewport.size) / size
+	return pick_ray(_camera.project_ray_origin(viewport_point), _camera.project_ray_normal(viewport_point))
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
+			_yaw -= event.relative.x * 0.01
+			_pitch = clampf(_pitch + event.relative.y * 0.01, 0.15, 1.52)
+			_update_camera()
+			_cursor.visible = false
+			accept_event()
+			return
+		_hover = _pick(event.position)
+		_cursor.visible = Prefab.in_bounds(_hover, _size)
+		if _cursor.visible:
+			_cursor.position = Vector3(_hover) + Vector3(0.5, 0.5, 0.5)
+		hovered.emit(_hover)
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_distance = maxf(2.0, _distance * 0.9)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_distance = minf(120.0, _distance * 1.1)
+		elif event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			var point := _pick(event.position)
+			if Prefab.in_bounds(point, _size):
+				cell_requested.emit(point, event.button_index == MOUSE_BUTTON_RIGHT)
+			accept_event()
+			return
+		else:
+			return
+		_update_camera()
+		accept_event()
+
+
+func _update_camera() -> void:
+	_camera.position = _target + _distance * Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
+	_camera.look_at(_target)

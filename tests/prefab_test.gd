@@ -1,0 +1,149 @@
+extends SceneTree
+
+const Studio = preload("res://applications/content_studio/studio.gd")
+const Prefab = preload("res://shared/voxel/prefab.gd")
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var studio := Studio.new()
+	root.add_child(studio)
+	var workspace := OS.get_environment("TEST_STUDIO_ROOT")
+	studio._creating = true
+	studio._workspace_selected(workspace)
+	var editor := studio._prefab_editor
+	if editor.files.item_count != 3 or editor._palette.item_count != 4:
+		_fail("sample workspace")
+		return
+	for id in ["cottage", "tree", "rock"]:
+		var loaded := Prefab.load_file(workspace, "prefabs/" + id + ".json")
+		if loaded.has("error"):
+			_fail(str(loaded["error"]))
+			return
+	editor.new_asset()
+	editor.asset_id.text = "test-prefab"
+	editor._palette.select(0)
+	editor._orientation.select(5)
+	var point := editor._view.pick_ray(Vector3(2.5, 6, 3.5), Vector3.DOWN)
+	if point != Vector3i(2, 0, 3):
+		_fail("grid ray")
+		return
+	editor._view.cell_requested.emit(point, false)
+	if editor._document.cells.size() != 1 or editor._document.cells[point]["orientation"] != 5:
+		_fail("place oriented cell")
+		return
+	editor._orientation.select(2)
+	editor._view.cell_requested.emit(point, false)
+	if editor._document.cells[point]["orientation"] != 2:
+		_fail("replace")
+		return
+	editor._view.cell_requested.emit(point, true)
+	if not editor._document.cells.is_empty():
+		_fail("erase")
+		return
+	editor._undo()
+	if editor._document.cells[point]["orientation"] != 2:
+		_fail("undo erase")
+		return
+	editor._undo()
+	if editor._document.cells[point]["orientation"] != 5:
+		_fail("undo replace")
+		return
+	editor._redo()
+	if editor._document.cells[point]["orientation"] != 2:
+		_fail("redo")
+		return
+	editor._layer.value = 2
+	var second := editor._view.pick_ray(Vector3(3.5, 8, 3.5), Vector3.DOWN)
+	editor._orientation.select(7)
+	editor._view.cell_requested.emit(second, false)
+	if second != Vector3i(3, 2, 3) or editor._document.cells.size() != 2:
+		_fail("upper layer")
+		return
+	editor._anchor_fields[0].value = 2
+	editor._anchor_fields[2].value = 3
+	editor._set_anchor()
+	if editor._document.anchor != point or editor._document.resize(Vector3i(1, 1, 1)):
+		_fail("anchor and safe resize")
+		return
+	var current := editor.collect()
+	var placed := Prefab.placement(current, Vector3i(10, 20, 30), 1)
+	if Prefab.coordinate(placed[0]["position"]) != Vector3i(10, 20, 30) or int(placed[0]["orientation"]) != 3:
+		_fail("anchor pivot")
+		return
+	if Prefab.coordinate(placed[1]["position"]) != Vector3i(10, 22, 29) or int(placed[1]["orientation"]) != 4:
+		_fail("rotate cell and reflected orientation")
+		return
+	editor._rotation.select(1)
+	editor._update_view()
+	if editor._view.pick_ray(Vector3(2.5, 6, 3.5), Vector3.DOWN) != Vector3i(-1, -1, -1):
+		_fail("rotated view is read only")
+		return
+	editor._rotation.select(0)
+	editor.save()
+	if editor.dirty or editor.filename != "test-prefab.json":
+		_fail("save")
+		return
+	editor.load_asset("test-prefab.json")
+	if editor._document.anchor != point or editor._document.cells.size() != 2:
+		_fail("reload")
+		return
+	var broken := editor.collect()
+	broken["cells"].append(broken["cells"][0].duplicate(true))
+	if Prefab.validate(workspace, broken).is_empty():
+		_fail("duplicate cell")
+		return
+	broken = editor.collect()
+	broken["cells"][0]["voxel"] = "voxels/missing.json"
+	if Prefab.validate(workspace, broken).is_empty():
+		_fail("missing voxel")
+		return
+	broken = editor.collect()
+	broken["cells"][0]["orientation"] = 8
+	if Prefab.validate(workspace, broken).is_empty():
+		_fail("invalid orientation")
+		return
+	if DisplayServer.get_name() != "headless":
+		var tabs := studio.find_child("Editors", true, false) as TabContainer
+		tabs.current_tab = 4
+		for id in ["cottage", "tree", "rock"]:
+			editor.load_asset(id + ".json")
+			studio._status.text = "Prefab: " + id
+			if not await _capture("prefab-" + id):
+				return
+		editor.load_asset("cottage.json")
+		editor._rotation.select(1)
+		editor._update_view()
+		editor._view.frame()
+		if not await _capture("prefab-cottage-rotated"):
+			return
+		editor.new_asset()
+		editor._palette.select(0)
+		editor._view.cell_requested.emit(Vector3i(3, 0, 3), false)
+		editor._view.cell_requested.emit(Vector3i(4, 0, 3), false)
+		editor._layer.value = 1
+		editor._view.cell_requested.emit(Vector3i(3, 1, 3), false)
+		if not await _capture("studio-prefabs"):
+			return
+	print("PREFABS_PASSED")
+	quit()
+
+
+func _capture(name: String) -> bool:
+	await process_frame
+	await RenderingServer.frame_post_draw
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if image == null or image.save_png("res://build/evidence/" + name + ".png") != OK:
+		_fail("capture " + name)
+		return false
+	return true
+
+
+func _fail(reason: String) -> void:
+	push_error("Prefab test: " + reason)
+	quit(1)

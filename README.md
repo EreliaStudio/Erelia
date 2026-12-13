@@ -1,4 +1,4 @@
-# Erelia v0.0.5 — Voxel assets
+# Erelia v0.0.6 — Prefabs
 
 See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
 
@@ -6,7 +6,7 @@ See [Account Server setup](applications/account_server/README.md) to start the a
 
 Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise registration, login and private/official joins. The CI also validates the packaged Linux game server.
 
-No public hosting readiness, email verification, account recovery, production readiness, terrain or prefab editing is claimed.
+No public hosting readiness, email verification, account recovery, production readiness, terrain exploration is claimed.
 
 ## World configuration and persistence
 
@@ -45,7 +45,7 @@ The Studio has three additional tabs. Shapes store named slots and strictly conv
 
 Textures bind a rectangular region of a workspace PNG spritesheet, with bounded image dimensions and region validation. Voxels reference a shape and bind every declared slot to one texture and opacity. The shared runtime builders validate geometry and resolve references, triangulate surfaces by slot, and use nearest-filtered cropped textures. Sample cube/slab/slope/stair shapes are sourced from Sparkle revision 74a31532564978d18ab104cd668da05d8b5c1b3b; sample pixel textures are original procedural fixtures. The editor does not delete assets; changing slots of a referenced shape is rejected if the existing voxel would become invalid. All workspace definitions are external JSON; the sample workspace can be copied from the application.
 
-Run `python3 tests/run_voxel_assets.py /path/to/godot` (add `--visual` on Linux with xvfb). Unit-cell preview geometry is not yet a chunk mesher, collision representation or a closed-volume validator. Prefab editing follows next.
+Run `python3 tests/run_voxel_assets.py /path/to/godot` (add `--visual` on Linux with xvfb). Unit-cell preview geometry is not yet a chunk mesher, collision representation or a closed-volume validator. Prefab editing uses the same voxel definitions.
 
 
 ## Installed content distribution
@@ -58,3 +58,12 @@ The authoring workspace is the single source of truth. CI exports the game execu
 - Account service: no gameplay content.
 
 `shared/content_root.gd` resolves installed content relative to the executable, independent of working directory. Server-side geometry resolution does not load texture files; presentation resolution does. A content manifest lists SHA-256 digests of installed files and a common revision derived from shapes and voxels. CI checks the actual exported PCK directories and installed files. Client/server network revision negotiation and deployment of custom content are later milestones. The manifest is a consistency check, not an anti-cheat or signature mechanism.
+
+
+## Prefab authoring
+
+Prefabs are sparse voxel volumes with integer dimensions, an integer anchor and cells that reference a voxel ID and orientation (0–7). No shape or texture geometry is duplicated. The server resolves a placement by rotating cell coordinates around the anchor and composing the horizontal orientation with each cell's existing vertical flip. Empty cells do not overwrite terrain. Placement policy, biome distributions, collision and terrain integration are future work.
+
+In the Prefabs tab choose a voxel in the texture-icon palette, its orientation and the active Y layer. Left click on the construction plane to place/replace a cell, right click to erase, middle drag to orbit and wheel to zoom. Editing is explicitly layer-based, not surface-face placement. Set dimensions and anchor with Apply; shrinking never deletes cells. Undo/redo stores up to 64 document states. The four horizontal prefab previews rotate around the anchor and are read-only except at 0 degrees. Save writes a validated external JSON asset. Current authoring limits: 32 voxels per axis, 2048 occupied cells. The sample cottage, tree and rock use the demonstration voxel palette.
+
+Prefab JSON is included in server installation packages, never client packages. Server validation resolves geometry without requiring textures. Studio includes the sample prefabs. The current editor caches oriented voxel meshes and instantiates cells; it is not the final optimized chunk mesher. Run `python3 tests/run_prefabs.py /path/to/godot` (add `--visual` for screenshots).
