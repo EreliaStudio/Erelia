@@ -116,6 +116,7 @@ func _run() -> void:
 		await _capture("studio-servers")
 		var tabs := studio.find_child("Editors", true, false) as TabContainer
 		tabs.current_tab = 1
+		studio._world_editor._load_world("greenhaven.json")
 		await _capture("studio-worlds")
 	print("STUDIO_TESTS_PASSED")
 	quit()

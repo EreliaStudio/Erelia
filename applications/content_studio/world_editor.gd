@@ -41,7 +41,7 @@ func _ready() -> void:
 	left.custom_minimum_size.x = 240
 	body.add_child(left)
 	_label(left, "WORLD FILES")
-	_world_files.custom_minimum_size.y = 400
+	_world_files.custom_minimum_size.y = 290
 	_world_files.item_selected.connect(_select_world)
 	left.add_child(_world_files)
 	_button(left, "New World", _new_world)
@@ -51,15 +51,24 @@ func _ready() -> void:
 	body.add_child(right)
 	_field(right, "World ID (filename)", _world_id)
 	_field(right, "Display name", _world_name)
-	_field(right, "Fixed seed (empty = derived from floor)", _world_seed)
-	_label(right, "Generator")
+	_field(right, "Fixed seed (optional)", _world_seed)
+	var generator_row := HBoxContainer.new()
+	right.add_child(generator_row)
+	var generator_label := Label.new()
+	generator_label.text = "Generator"
+	generator_label.custom_minimum_size.x = 215
+	generator_row.add_child(generator_label)
 	_generator.add_item("flat")
 	_generator.add_item("biome")
 	_generator.item_selected.connect(func(_index: int) -> void: _changed())
-	right.add_child(_generator)
-	_label(right, "World size (X, Y, Z in voxels)")
+	_generator.size_flags_horizontal = SIZE_EXPAND_FILL
+	generator_row.add_child(_generator)
 	var sizes := HBoxContainer.new()
 	right.add_child(sizes)
+	var size_label := Label.new()
+	size_label.text = "Size X / Y / Z (voxels)"
+	size_label.custom_minimum_size.x = 215
+	sizes.add_child(size_label)
 	for axis in range(3):
 		var dimension := SpinBox.new()
 		dimension.min_value = 1
@@ -68,12 +77,12 @@ func _ready() -> void:
 		dimension.value_changed.connect(func(_value: float) -> void: _changed())
 		sizes.add_child(dimension)
 		_dimensions.append(dimension)
-	for pair in [["biomes", "Biomes (comma-separated file references)"], ["city", "City configuration"], ["minor_dungeons", "Minor dungeons (comma-separated)"], ["grand_dungeon", "Grand Dungeon"]]:
+	for pair in [["biomes", "Biome files (comma-separated)"], ["city", "City configuration"], ["minor_dungeons", "Minor dungeon files"], ["grand_dungeon", "Grand Dungeon"]]:
 		var edit := LineEdit.new()
 		_field(right, pair[1], edit)
 		_references[pair[0]] = edit
-	_label(right, "Prefabs by biome (JSON object: biome file → prefab file list)")
-	_prefabs.custom_minimum_size.y = 88
+	_label(right, "Prefabs by biome (JSON mapping)")
+	_prefabs.custom_minimum_size.y = 72
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
 	_label(page, "Generation parameters are authored now; terrain and referenced asset editors follow.")
@@ -121,8 +130,14 @@ func _label(parent: Control, title: String) -> void:
 
 
 func _field(parent: Control, title: String, edit: LineEdit) -> void:
-	_label(parent, title)
-	parent.add_child(edit)
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 215
+	row.add_child(label)
+	edit.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(edit)
 	edit.text_changed.connect(func(_value: String) -> void: _changed())
 
 

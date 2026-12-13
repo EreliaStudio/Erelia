@@ -51,7 +51,7 @@ func _ready() -> void:
 	left.custom_minimum_size.x = 280
 	body.add_child(left)
 	_label(left, "FLOORS — ordered progression")
-	_floors.custom_minimum_size.y = 250
+	_floors.custom_minimum_size.y = 180
 	_floors.item_selected.connect(_select_floor)
 	left.add_child(_floors)
 	var order := HBoxContainer.new()
@@ -70,11 +70,14 @@ func _ready() -> void:
 	_label(right, "World generation file")
 	right.add_child(_world_ref)
 	_world_ref.item_selected.connect(func(_index: int) -> void: _floor_changed())
+	var flags_grid := GridContainer.new()
+	flags_grid.columns = 2
+	right.add_child(flags_grid)
 	for key in ServerConfig.FEATURES:
 		var flag := CheckBox.new()
 		flag.text = key.replace("_", " ").capitalize()
 		flag.toggled.connect(func(_value: bool) -> void: _floor_changed())
-		right.add_child(flag)
+		flags_grid.add_child(flag)
 		_flags[key] = flag
 	_button(right, "Apply floor", _apply_floor)
 	_label(page, "First floor starts unlocked. Grand Dungeon completion unlocks the next floor.")
@@ -125,8 +128,14 @@ func _label(parent: Control, title: String) -> void:
 
 
 func _field(parent: Control, title: String, edit: LineEdit) -> void:
-	_label(parent, title)
-	parent.add_child(edit)
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 290
+	row.add_child(label)
+	edit.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(edit)
 	edit.text_changed.connect(func(_value: String) -> void: _changed())
 
 
@@ -219,6 +228,7 @@ func _select_floor(index: int) -> void:
 		_status.text = "Apply the current floor before selecting another."
 		return
 	_selected_floor = index
+	_floors.select(index)
 	var entry: Dictionary = _server["floors"][index]
 	_floor_id.text = entry["id"]
 	_floor_id.editable = false
