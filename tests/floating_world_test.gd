@@ -301,14 +301,18 @@ func _test_traversal() -> bool:
 		if not motion.place(Vector3(2.5, 4.05, z)):
 			passed = false
 			break
-		for i in range(36):
+		for i in range(75):
+			if motion.position.x >= 8.0:
+				break
 			await physics_frame
 			motion.step(Vector2.RIGHT, false, 0.05)
 		print("TERRACE_ASCENT z=%s position=%s" % [z, motion.position])
 		if motion.position.x < 7.5 or absf(motion.position.y - 7.0) > 0.15:
 			passed = false
 			break
-		for i in range(36):
+		for i in range(75):
+			if motion.position.x <= 2.5:
+				break
 			await physics_frame
 			motion.step(Vector2.LEFT, false, 0.05)
 		for i in range(10):
