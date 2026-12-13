@@ -45,7 +45,7 @@ func generate(terrain: Terrain) -> void:
 		var h := float(sample["height"])
 		var b := float(sample["bottom"])
 		var corners := [Vector3(x, h, z), Vector3(right, h, z), Vector3(right, h, back), Vector3(x, h, back)]
-		var color := COLORS[absi(str(sample["dominant"]).hash()) % COLORS.size()]
+		var color: Color = COLORS[absi(str(sample["dominant"]).hash()) % COLORS.size()]
 		if point == spawn_tile:
 			color = Color("#ffd15c")
 		_quad(surface, corners, Vector3.UP, color, center, scale)
