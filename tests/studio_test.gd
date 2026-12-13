@@ -88,10 +88,33 @@ func _run() -> void:
 	if (await registry.complete_grand_dungeon("floor-five")).get("error") != "grand_dungeon_disabled":
 		_fail("feature flag")
 		return
+	var state_path := workspace.path_join("studio-test.sqlite3")
+	var renamed: Dictionary = result["worlds"][2]["definition"].duplicate(true)
+	renamed["name"] = "Greenhaven Renamed"
+	var world_path := workspace.path_join("worlds/greenhaven.json")
+	if WorldConfig.save_file(world_path, renamed) != "":
+		_fail("rename")
+		return
+	var restored := Registry.new()
+	if restored.initialize(path, state_path, "studio", "seed") != OK:
+		_fail("presentation rename must preserve save")
+		return
+	renamed["seed"] = "incompatible"
+	if WorldConfig.save_file(world_path, renamed) != "":
+		_fail("changed seed fixture")
+		return
+	var incompatible := Registry.new()
+	if incompatible.initialize(path, state_path, "studio", "seed") == OK:
+		_fail("reject changed unlocked generation")
+		return
+	renamed["seed"] = "fixed-terrain"
+	if WorldConfig.save_file(world_path, renamed) != "":
+		_fail("restore fixture")
+		return
 	if DisplayServer.get_name() != "headless":
 		studio._select_floor(2)
 		await _capture("studio-servers")
-		var tabs: TabContainer = studio.find_children("*", "TabContainer", true, false)[0]
+		var tabs := studio.find_child("Editors", true, false) as TabContainer
 		tabs.current_tab = 1
 		await _capture("studio-worlds")
 	print("STUDIO_TESTS_PASSED")

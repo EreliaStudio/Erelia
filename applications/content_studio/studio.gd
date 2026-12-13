@@ -11,6 +11,7 @@ var _server_dirty := false
 var _world_dirty := false
 var _rendering := false
 var _selected_floor := -1
+var _floor_dirty := false
 var _servers := OptionButton.new()
 var _server_name := LineEdit.new()
 var _server_seed := LineEdit.new()
@@ -59,6 +60,7 @@ func _ready() -> void:
 	_workspace.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	toolbar.add_child(_workspace)
 	var tabs := TabContainer.new()
+	tabs.name = "Editors"
 	tabs.size_flags_vertical = SIZE_EXPAND_FILL
 	layout.add_child(tabs)
 	_build_servers(tabs)
@@ -134,14 +136,16 @@ func _build_servers(tabs: TabContainer) -> void:
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
 	body.add_child(right)
 	_label(right, "FLOOR CONFIGURATION")
-	_field(right, "Stable floor ID", _floor_id, false)
+	_label(right, "Stable floor ID")
+	right.add_child(_floor_id)
+	_floor_id.text_changed.connect(func(_value: String) -> void: _floor_changed())
 	_label(right, "World generation file")
 	right.add_child(_world_ref)
-	_world_ref.item_selected.connect(func(_index: int) -> void: _changed(false))
+	_world_ref.item_selected.connect(func(_index: int) -> void: _floor_changed())
 	for key in ServerConfig.FEATURES:
 		var flag := CheckBox.new()
 		flag.text = key.replace("_", " ").capitalize()
-		flag.toggled.connect(func(_value: bool) -> void: _changed(false))
+		flag.toggled.connect(func(_value: bool) -> void: _floor_changed())
 		right.add_child(flag)
 		_flags[key] = flag
 	_button(right, "Apply floor", _apply_floor)
@@ -204,6 +208,12 @@ func _changed(world: bool) -> void:
 		_server_dirty = true
 
 
+func _floor_changed() -> void:
+	if not _rendering:
+		_floor_dirty = true
+		_server_dirty = true
+
+
 func _json_files(folder: String) -> Array[String]:
 	var result: Array[String] = []
 	for filename in DirAccess.get_files_at(_root.path_join(folder)):
@@ -222,7 +232,7 @@ func _choose_workspace(create: bool) -> void:
 func _workspace_selected(path: String) -> void:
 	if _creating:
 		for folder in ["servers", "worlds"]:
-			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) != OK:
+			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
 		var names := ["servers/official.json", "worlds/world-1.json", "worlds/world-2.json", "worlds/world-3.json"]
@@ -242,6 +252,7 @@ func _open_workspace(path: String) -> void:
 	_root = path
 	_workspace.text = path
 	_server_dirty = false
+	_floor_dirty = false
 	_world_dirty = false
 	_server = {}
 	_world = {}
@@ -299,12 +310,14 @@ func _load_server(filename: String) -> void:
 		return
 	_server_file = filename
 	_server = result["data"]
+	_floor_dirty = false
 	_rendering = true
 	_server_name.text = filename.get_basename()
 	_server_seed.text = _server["seed"]
 	_render_floors(0)
 	_rendering = false
 	_server_dirty = false
+	_floor_dirty = false
 	_status.text = "Server configuration loaded."
 
 
@@ -315,6 +328,7 @@ func _new_server() -> void:
 			_new_server())
 		return
 	_server_file = ""
+	_floor_dirty = false
 	_server = {"version": 1, "seed": "", "floors": []}
 	_server_name.text = "new-server"
 	_server_seed.clear()
@@ -335,6 +349,12 @@ func _render_floors(index: int) -> void:
 
 
 func _select_floor(index: int) -> void:
+	if _floor_dirty and index != _selected_floor:
+		_floors.deselect_all()
+		if _selected_floor >= 0:
+			_floors.select(_selected_floor)
+		_status.text = "Apply the current floor before selecting another."
+		return
 	_selected_floor = index
 	var entry: Dictionary = _server["floors"][index]
 	_floor_id.text = entry["id"]
@@ -348,6 +368,9 @@ func _select_floor(index: int) -> void:
 
 
 func _new_floor() -> void:
+	if _floor_dirty:
+		_status.text = "Apply the current floor first."
+		return
 	_selected_floor = -1
 	_floors.deselect_all()
 	_floor_id.editable = true
@@ -377,12 +400,16 @@ func _apply_floor() -> void:
 		_status.text = error
 		return
 	_server = candidate
+	_floor_dirty = false
 	_server_dirty = true
 	_render_floors(index)
 	_status.text = "Floor applied. Save server to write changes."
 
 
 func _move_floor(offset: int) -> void:
+	if _floor_dirty:
+		_status.text = "Apply the current floor before moving it."
+		return
 	var destination := _selected_floor + offset
 	if _selected_floor < 0 or destination < 0 or destination >= _floors.item_count:
 		return
@@ -393,6 +420,9 @@ func _move_floor(offset: int) -> void:
 
 
 func _remove_floor() -> void:
+	if _floor_dirty:
+		_status.text = "Apply the current floor before removing it."
+		return
 	if _selected_floor < 0:
 		return
 	var index := _selected_floor
@@ -403,6 +433,10 @@ func _remove_floor() -> void:
 
 
 func _save_server() -> void:
+	if _floor_dirty:
+		_apply_floor()
+		if _floor_dirty:
+			return
 	if not _writable() or not JsonFile.valid_id(_server_name.text):
 		_status.text = "Create an external workspace and enter a valid server filename."
 		return

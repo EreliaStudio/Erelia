@@ -5,6 +5,8 @@ const World = preload("res://applications/server/world/world.gd")
 const Player = preload("res://applications/server/world/player.gd")
 const Catalog = preload("res://shared/world_catalog.gd")
 const ServerConfig = preload("res://shared/server_config.gd")
+const JsonFile = preload("res://shared/content_json.gd")
+const WorldConfig = preload("res://shared/world_config.gd")
 const State = preload("res://applications/server/world/server_state.gd")
 
 var _worlds: Dictionary[String, World] = {}
@@ -16,18 +18,26 @@ var _unlock_pending := false
 
 
 func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
-	var loaded := Catalog.load_file(config_path) if config_path.get_file() == "worlds.json" else ServerConfig.load_file(config_path)
+	var source := JsonFile.read(config_path)
+	if source.has("error"):
+		return ERR_INVALID_DATA
+	var loaded := Catalog.load_file(config_path) if source["data"] is Array else ServerConfig.load_file(config_path)
 	if loaded.has("data") and not loaded["data"]["seed"].is_empty():
 		seed = loaded["data"]["seed"]
 	if loaded.has("error") or seed.is_empty():
 		push_error(str(loaded.get("error", "Missing server seed.")))
 		return ERR_INVALID_DATA
+	var fingerprints: Dictionary = {}
 	for item in loaded["worlds"]:
 		var id: String = item["id"]
 		var label: String = item["name"]
 		_order.append(id)
-		_worlds[id] = World.new(Definition.new(id, label, seed, item.get("definition", {}), item.get("features", {})))
-	return _state.initialize(state_path, server_id, seed, _order)
+		var config: Dictionary = item.get("definition", WorldConfig.create(id, label))
+		var flags: Dictionary = item.get("features", ServerConfig.floor(id, "worlds/" + id + ".json")["features"])
+		var definition := Definition.new(id, label, seed, config, flags)
+		_worlds[id] = World.new(definition)
+		fingerprints[id] = definition.fingerprint()
+	return _state.initialize(state_path, server_id, seed, _order, fingerprints)
 
 
 func join(account_id: String, label: String) -> Error:
