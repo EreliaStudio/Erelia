@@ -235,9 +235,22 @@ static func debug_mesh(triangles: PackedVector3Array) -> ArrayMesh:
 		var normal := (triangles[i + 2] - triangles[i]).cross(triangles[i + 1] - triangles[i]).normalized()
 		for j in range(3):
 			surface.set_normal(normal)
+			surface.set_uv(Vector2.ZERO if j == 0 else (Vector2.RIGHT if j == 1 else Vector2.DOWN))
 			surface.add_vertex(triangles[i + j])
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#58c7b5")
-	material.roughness = 1.0
+	var material := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode unshaded;
+void fragment() {
+	vec3 n = normalize(NORMAL);
+	float lighting = 0.42 + 0.58 * max(dot(n, normalize(vec3(0.35, 0.8, 0.55))), 0.0);
+	vec3 barycentric = vec3(UV.x, UV.y, 1.0 - UV.x - UV.y);
+	vec3 width = max(fwidth(barycentric), vec3(0.00001));
+	vec3 edge = smoothstep(vec3(0.0), width * 0.85, barycentric);
+	float interior = min(edge.x, min(edge.y, edge.z));
+	ALBEDO = mix(vec3(0.12, 0.26, 0.25), vec3(0.35, 0.78, 0.71) * lighting, interior);
+}
+"""
+	material.shader = shader
 	surface.set_material(material)
 	return surface.commit()

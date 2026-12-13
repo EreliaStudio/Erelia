@@ -72,6 +72,8 @@ func _ready() -> void:
 	environment.environment.ambient_light_energy = 0.7
 	_scene.add_child(environment)
 	var light := DirectionalLight3D.new()
+	light.layers = 3
+	light.light_cull_mask = 3
 	light.rotation_degrees = Vector3(-55, -35, 0)
 	light.light_energy = 1.15
 	_scene.add_child(light)

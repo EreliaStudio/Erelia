@@ -204,6 +204,8 @@ func _capture(positions: Array) -> bool:
 	world.environment.ambient_light_energy = 0.65
 	scene.add_child(world)
 	var sun := DirectionalLight3D.new()
+	sun.layers = 3
+	sun.light_cull_mask = 3
 	sun.rotation_degrees = Vector3(-55, -35, 0)
 	scene.add_child(sun)
 	var camera := Camera3D.new()
@@ -268,6 +270,11 @@ func _triangle_tests() -> bool:
 	var one := _put(Chunk.empty(), Vector3i.ZERO, "grass-block")
 	if not _check_mesh(renderer, "cube", one, 12):
 		return false
+	for orientation in range(8):
+		if not _check_mesh(renderer, "slope_%d" % orientation, _put(Chunk.empty(), Vector3i.ZERO, "grass-slope", orientation), 8):
+			return false
+		if not _check_mesh(renderer, "stair_%d" % orientation, _put(Chunk.empty(), Vector3i.ZERO, "wood-stair", orientation), 20):
+			return false
 	var pair := _put(one.duplicate(), Vector3i.RIGHT, "grass-block")
 	if not _check_mesh(renderer, "two_cubes", pair, 20):
 		return false
