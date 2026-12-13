@@ -102,6 +102,9 @@ func _import_png(path: String) -> void:
 		status.text = "PNG filename must be a stable lowercase ID."
 		return
 	var reference := "textures/images/" + id + ".png"
+	if DirAccess.make_dir_recursive_absolute(workspace.path_join("textures/images")) not in [OK, ERR_ALREADY_EXISTS]:
+		status.text = "Cannot create image directory."
+		return
 	var destination := workspace.path_join(reference)
 	if FileAccess.file_exists(destination):
 		if FileAccess.get_sha256(path) != FileAccess.get_sha256(destination):

@@ -178,7 +178,11 @@ func save() -> void:
 		status.text = error
 		return
 	var target: String = candidate["id"] + ".json"
-	var path := workspace.path_join(folder).path_join(target)
+	var directory := workspace.path_join(folder)
+	if DirAccess.make_dir_recursive_absolute(directory) not in [OK, ERR_ALREADY_EXISTS]:
+		status.text = "Cannot create asset directory."
+		return
+	var path := directory.path_join(target)
 	if target != filename and FileAccess.file_exists(path):
 		status.text = "Asset ID already exists."
 		return

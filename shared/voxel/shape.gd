@@ -51,9 +51,11 @@ static func validate(data: Variant) -> String:
 			if absf(normal.dot(points[i] - points[0])) > 0.00001:
 				return "Polygon is not planar."
 			var edge := points[(i + 1) % points.size()] - points[i]
-			var next := points[(i + 2) % points.size()] - points[(i + 1) % points.size()]
-			if edge.cross(next).dot(normal) <= 0.00000001:
-				return "Polygons must be strictly convex with consistent winding."
+			for j in range(points.size()):
+				if j == i or j == (i + 1) % points.size():
+					continue
+				if edge.cross(points[j] - points[i]).dot(normal) <= 0.00000001:
+					return "Polygons must be strictly convex with consistent winding."
 	return ""
 
 

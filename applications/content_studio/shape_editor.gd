@@ -35,6 +35,7 @@ func build_fields() -> void:
 	_slot.text_changed.connect(func(_value: String) -> void: _edit_polygon())
 	label(inspector, "Vertices: position [x,y,z], UV [u,v] (0–1)")
 	_vertices.custom_minimum_size.y = 112
+	_vertices.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_vertices.text_changed.connect(_edit_polygon)
 	inspector.add_child(_vertices)
 	button(inspector, "Apply polygon / slots", _apply)
@@ -102,7 +103,7 @@ func _select_polygon(index: int) -> void:
 	_selected = index
 	_polygons.select(index)
 	_slot.text = data["polygons"][index]["slot"]
-	_vertices.text = JSON.stringify(data["polygons"][index]["vertices"])
+	_vertices.text = JSON.stringify(data["polygons"][index]["vertices"], " ")
 	_polygon_dirty = false
 	_update_preview()
 
