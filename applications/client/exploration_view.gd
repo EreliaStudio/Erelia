@@ -28,6 +28,8 @@ var _colliders_only := false
 var _first_person := false
 var _camera_probe := SphereShape3D.new()
 var _mode := Label.new()
+var _triangle_status := Label.new()
+var _triangle_clock := 0.0
 
 var _viewport := SubViewport.new()
 var _view := SubViewportContainer.new()
@@ -84,6 +86,7 @@ func _ready() -> void:
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(controls)
 	add_child(_mode)
+	add_child(_triangle_status)
 	_update_mode()
 	_status.text = "Waiting for world"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -259,6 +262,10 @@ func _camera_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_triangle_clock += delta
+	if _triangle_clock >= 0.25:
+		_triangle_clock = 0.0
+		_update_triangle_status()
 	for name_key in _avatars:
 		var node: Node3D = _avatars[name_key]
 		var target: Vector3 = _targets[name_key]
@@ -334,3 +341,18 @@ func _rebuild(coordinate: Vector3i) -> void:
 		previous.queue_free()
 	_scene.add_child(node)
 	_chunks[coordinate] = node
+
+
+func triangle_counts() -> Vector2i:
+	var counts := Vector2i.ZERO
+	for node in _chunks.values():
+		counts.x += int(node.get_meta("visual_triangles", 0))
+		counts.y += int(node.get_meta("collision_triangles", 0))
+	return counts
+
+
+func _update_triangle_status() -> void:
+	var counts := triangle_counts()
+	var primitives := _viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)
+	_triangle_status.text = "Terrain mesh triangles | Visual: %d | Collision: %d | Frame primitives: %s" % [
+		counts.x, counts.y, str(primitives) if DisplayServer.get_name() != "headless" else "N/A"]

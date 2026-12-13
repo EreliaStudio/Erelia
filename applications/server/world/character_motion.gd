@@ -32,11 +32,6 @@ func close() -> void:
 		_body = RID()
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE:
-		close()
-
-
 func cast(at: Vector3, motion: Vector3, recovery: bool = false) -> PhysicsTestMotionResult3D:
 	var params := PhysicsTestMotionParameters3D.new()
 	params.from = Transform3D(Basis.IDENTITY, at)

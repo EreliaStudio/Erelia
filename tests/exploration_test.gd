@@ -101,6 +101,11 @@ func _run() -> void:
 	if view._exploration._avatars.has(isolated.identity):
 		_fail("cross-server visibility")
 		return
+	var counts := view._exploration.triangle_counts()
+	if counts.x <= 0 or counts.y <= 0:
+		_fail("loaded terrain triangle counts")
+		return
+	print("IN_GAME_TRIANGLES visual=%d collision=%d chunks=%d" % [counts.x, counts.y, view._exploration._chunks.size()])
 	if DisplayServer.get_name() != "headless":
 		if not await _capture("exploration-two-players"):
 			return
@@ -185,6 +190,8 @@ func _capture(name: String) -> bool:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	await process_frame
+	await RenderingServer.frame_post_draw
+	await create_timer(0.35).timeout
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	if image == null or image.save_png("res://build/evidence/" + name + ".png") != OK:

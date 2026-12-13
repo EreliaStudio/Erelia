@@ -66,7 +66,7 @@ func _occlusion() -> bool:
 func _run() -> void:
 	_catalog = Chunk.catalog("res://content")
 	var error := _geometry.configure("res://content", _catalog["references"])
-	if not error.is_empty() or not _occlusion():
+	if not error.is_empty() or not _occlusion() or not _triangle_tests():
 		_fail("occlusion / independent collision reference: " + error)
 		return
 	_store.geometry = _geometry
@@ -239,3 +239,59 @@ func _fail(reason: String) -> void:
 	_motion.close()
 	_store.shutdown()
 	quit(1)
+
+
+func _check_mesh(renderer: Renderer, label: String, bytes: PackedByteArray, expected: int, neighbors: Dictionary = {}) -> bool:
+	var node := renderer.build(Vector3i.ZERO, bytes, neighbors)
+	if node == null:
+		push_error("Cannot build " + label)
+		return false
+	var visual := Renderer.triangle_count(node)
+	var debug := Renderer.triangle_count(node, true)
+	var collider := node.get_node_or_null("Collider")
+	var physical := 0
+	if collider != null:
+		physical = int(collider.get_child(0).shape.get_faces().size() / 3)
+	print("TRIANGLE_COUNT %s expected=%d visual=%d collider=%d debug=%d" % [label, expected, visual, physical, debug])
+	node.free()
+	return visual == expected and physical == expected and debug == expected
+
+
+func _triangle_tests() -> bool:
+	var renderer := Renderer.new()
+	renderer.root = "res://content"
+	renderer.references = _catalog["references"]
+	if not renderer.configure().is_empty():
+		return false
+	if not _check_mesh(renderer, "empty", Chunk.empty(), 0):
+		return false
+	var one := _put(Chunk.empty(), Vector3i.ZERO, "grass-block")
+	if not _check_mesh(renderer, "cube", one, 12):
+		return false
+	var pair := _put(one.duplicate(), Vector3i.RIGHT, "grass-block")
+	if not _check_mesh(renderer, "two_cubes", pair, 20):
+		return false
+	for orientation in [0, 4]:
+		var slab := _put(one.duplicate(), Vector3i.RIGHT, "stone-slab", orientation)
+		if not _check_mesh(renderer, "cube_slab_%d" % orientation, slab, 22):
+			return false
+	var west := _put(Chunk.empty(), Vector3i(15, 0, 0), "grass-block")
+	if not _check_mesh(renderer, "boundary_without_neighbor", west, 12):
+		return false
+	if not _check_mesh(renderer, "boundary_with_neighbor", west, 10, {Vector3i.RIGHT: one}):
+		return false
+	if not _check_mesh(renderer, "boundary_after_unload", west, 12):
+		return false
+	var solid := Chunk.empty()
+	for y in range(16):
+		for z in range(16):
+			for x in range(16):
+				solid = _put(solid, Vector3i(x, y, z), "grass-block")
+	if not _check_mesh(renderer, "solid_chunk", solid, 3072):
+		return false
+	if not _check_mesh(renderer, "solid_chunk_neighbor", solid, 2560, {Vector3i.RIGHT: solid}):
+		return false
+	var surrounded: Dictionary = {}
+	for side in Geometry.DIRECTIONS:
+		surrounded[side] = solid
+	return _check_mesh(renderer, "fully_surrounded_chunk", solid, 0, surrounded)

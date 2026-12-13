@@ -59,6 +59,7 @@ func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary =
 		mesh.surface_set_material(mesh.get_surface_count() - 1, material)
 	if mesh.get_surface_count() > 0:
 		var visible_mesh := MeshInstance3D.new()
+		visible_mesh.name = "VisualMesh"
 		visible_mesh.mesh = mesh
 		node.add_child(visible_mesh)
 	var faces := geometry.faces(bytes, neighbors)
@@ -77,4 +78,14 @@ func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary =
 		debug.layers = 2
 		debug.mesh = Geometry.debug_mesh(shape.get_faces())
 		node.add_child(debug)
+	node.set_meta("visual_triangles", triangle_count(node))
+	node.set_meta("collision_triangles", triangle_count(node, true))
 	return node
+
+
+# Count the actual mesh surfaces, not the input voxel polygons.
+static func triangle_count(node: Node3D, collider: bool = false) -> int:
+	var instance := node.get_node_or_null("ColliderMesh" if collider else "VisualMesh") as MeshInstance3D
+	if instance == null:
+		return 0
+	return int(instance.mesh.get_faces().size() / 3)
