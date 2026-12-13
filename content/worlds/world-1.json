@@ -11,7 +11,7 @@
   ],
   "biomes": [],
   "prefabs": {},
-  "city": "",
+  "city": "cities/starter.json",
   "minor_dungeons": [],
   "grand_dungeon": ""
 }

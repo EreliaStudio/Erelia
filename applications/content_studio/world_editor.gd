@@ -1,8 +1,11 @@
 extends ScrollContainer
 
+const ServerConfig = preload("res://shared/server_config.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
-signal files_changed
 
+var _policy: Dictionary = {}
+var _city_interval := SpinBox.new()
+var _policy_dirty := false
 var _world: Dictionary = {}
 var _world_dirty := false
 var _rendering := false
@@ -35,6 +38,17 @@ func _ready() -> void:
 	page.size_flags_horizontal = SIZE_EXPAND_FILL
 	page.add_theme_constant_override("separation", 8)
 	add_child(page)
+	var progression := HBoxContainer.new()
+	page.add_child(progression)
+	_label(progression, "Worlds without a city between cities")
+	_city_interval.min_value = 0
+	_city_interval.max_value = 100
+	_city_interval.value_changed.connect(func(_value: float) -> void:
+		if not _rendering:
+			_policy_dirty = true)
+	progression.add_child(_city_interval)
+	_button(progression, "Save interval", _save_policy)
+	_label(page, "City on floor 1, then every N + 1 floors. Applies to new servers.")
 	var body := HBoxContainer.new()
 	page.add_child(body)
 	var left := VBoxContainer.new()
@@ -89,6 +103,14 @@ func _ready() -> void:
 
 func open_workspace(path: String) -> void:
 	_root = path
+	_policy = ServerConfig.defaults()
+	var loaded := ServerConfig.load_file(_root.path_join("servers/official.json"))
+	if not loaded.has("error"):
+		_policy = loaded["data"]
+	_rendering = true
+	_city_interval.value = _policy["worlds_between_cities"]
+	_rendering = false
+	_policy_dirty = false
 	_world_dirty = false
 	_world = {}
 	_world_file = ""
@@ -109,7 +131,7 @@ func _refresh_files() -> void:
 
 
 func is_dirty() -> bool:
-	return _world_dirty
+	return _world_dirty or _policy_dirty
 
 
 func _changed() -> void:
@@ -239,5 +261,21 @@ func _save_world() -> void:
 	_world_file = filename
 	_render_world()
 	_refresh_files()
-	files_changed.emit()
 	_status.text = "World saved."
+
+
+func _save_policy() -> void:
+	if not _writable():
+		_status.text = "Create an external workspace before saving."
+		return
+	var candidate := _policy.duplicate(true)
+	candidate["worlds_between_cities"] = int(_city_interval.value)
+	var folder := _root.path_join("servers")
+	if DirAccess.make_dir_recursive_absolute(folder) not in [OK, ERR_ALREADY_EXISTS]:
+		_status.text = "Cannot create policy directory."
+		return
+	var error := ServerConfig.save_file(folder.path_join("official.json"), candidate)
+	if error.is_empty():
+		_policy = candidate
+		_policy_dirty = false
+	_status.text = "City interval saved for new servers." if error.is_empty() else error

@@ -1,10 +1,8 @@
 extends Control
 
 const JsonFile = preload("res://shared/content_json.gd")
-const ServerEditor = preload("res://applications/content_studio/server_editor.gd")
 const WorldEditor = preload("res://applications/content_studio/world_editor.gd")
 
-var _server_editor := ServerEditor.new()
 var _world_editor := WorldEditor.new()
 var _status := Label.new()
 var _workspace := Label.new()
@@ -39,11 +37,8 @@ func _ready() -> void:
 	tabs.name = "Editors"
 	tabs.size_flags_vertical = SIZE_EXPAND_FILL
 	layout.add_child(tabs)
-	_server_editor.configure(_status, _ask)
 	_world_editor.configure(_status, _ask)
-	tabs.add_child(_server_editor)
 	tabs.add_child(_world_editor)
-	_world_editor.files_changed.connect(_server_editor._refresh_world_refs)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status)
 	add_child(_dialog)
@@ -88,7 +83,7 @@ func _workspace_selected(path: String) -> void:
 
 
 func _guard(action: Callable) -> void:
-	if _server_editor.is_dirty() or _world_editor.is_dirty():
+	if _world_editor.is_dirty():
 		_ask("Discard unsaved configuration changes?", action)
 	else:
 		action.call()
@@ -113,6 +108,5 @@ func _notification(what: int) -> void:
 
 func _open_workspace(path: String) -> void:
 	_workspace.text = path
-	_server_editor.open_workspace(path)
 	_world_editor.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."

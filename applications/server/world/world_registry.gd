@@ -21,9 +21,12 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 	var source := JsonFile.read(config_path)
 	if source.has("error"):
 		return ERR_INVALID_DATA
-	var loaded := Catalog.load_file(config_path) if source["data"] is Array else ServerConfig.load_file(config_path)
-	if loaded.has("data") and not loaded["data"]["seed"].is_empty():
-		seed = loaded["data"]["seed"]
+	var existing := _state.existing_plan(state_path)
+	if existing.has("error"):
+		push_error(existing["error"])
+		return ERR_INVALID_DATA
+	var loaded := Catalog.load_file(config_path) if source["data"] is Array else ServerConfig.compose(config_path, seed, existing)
+	seed = loaded.get("seed", seed)
 	if loaded.has("error") or seed.is_empty():
 		push_error(str(loaded.get("error", "Missing server seed.")))
 		return ERR_INVALID_DATA
@@ -33,11 +36,11 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 		var label: String = item["name"]
 		_order.append(id)
 		var config: Dictionary = item.get("definition", WorldConfig.create(id, label))
-		var flags: Dictionary = item.get("features", ServerConfig.floor(id, "worlds/" + id + ".json")["features"])
+		var flags: Dictionary = item.get("features", ServerConfig.flags(false, config))
 		var definition := Definition.new(id, label, seed, config, flags)
 		_worlds[id] = World.new(definition)
 		fingerprints[id] = definition.fingerprint()
-	return _state.initialize(state_path, server_id, seed, _order, fingerprints)
+	return _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
 
 
 func join(account_id: String, label: String) -> Error:

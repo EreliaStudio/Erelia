@@ -4,9 +4,11 @@ var _path: String
 var _unlocked: Array[String] = []
 var _starting_world: String
 var _fingerprints: Dictionary
+var _plan: Dictionary
 
 
-func initialize(path: String, server_id: String, seed: String, world_ids: Array[String], fingerprints: Dictionary) -> Error:
+func initialize(path: String, server_id: String, seed: String, world_ids: Array[String], fingerprints: Dictionary, plan: Dictionary = {}) -> Error:
+	_plan = plan.duplicate(true)
 	_fingerprints = fingerprints.duplicate()
 	_path = ProjectSettings.globalize_path(path)
 	_starting_world = world_ids[0]
@@ -19,6 +21,54 @@ func initialize(path: String, server_id: String, seed: String, world_ids: Array[
 	var result := _initialize_database(db, server_id, seed, world_ids)
 	db.close_db()
 	return result
+
+
+# Read persisted assignments before composing a new plan. No runtime writes
+# occur here; initialization below verifies and commits the plan transactionally.
+func existing_plan(path: String) -> Dictionary:
+	_path = ProjectSettings.globalize_path(path)
+	if not FileAccess.file_exists(_path):
+		return {}
+	var db := _open()
+	if db == null:
+		return {"error": "Cannot open existing server database."}
+	var result := _read_plan(db)
+	db.close_db()
+	return result
+
+
+func _read_plan(db: Object) -> Dictionary:
+	if not db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='floor_plan';"):
+		return {"error": "Cannot inspect floor plan."}
+	if not db.query_result.is_empty():
+		if not db.query("SELECT data FROM floor_plan WHERE singleton=1;"):
+			return {"error": "Cannot read floor plan."}
+		if not db.query_result.is_empty():
+			var plan: Variant = JSON.parse_string(db.query_result[0]["data"])
+			if not plan is Dictionary:
+				return {"error": "Invalid persisted floor plan."}
+			return {"plan": plan}
+	if not db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='unlocked_worlds';"):
+		return {"error": "Cannot inspect legacy progression."}
+	if db.query_result.is_empty():
+		return {}
+	if not db.query("SELECT world_id FROM unlocked_worlds ORDER BY ordinal;"):
+		return {"error": "Cannot read legacy progression."}
+	var unlocked: Array = []
+	for row in db.query_result:
+		unlocked.append(row["world_id"])
+	return {"unlocked": unlocked}
+
+
+func _validate_plan(db: Object) -> bool:
+	if not db.query("CREATE TABLE IF NOT EXISTS floor_plan (singleton INTEGER PRIMARY KEY CHECK(singleton=1), data TEXT NOT NULL);"):
+		return false
+	if not db.query("SELECT data FROM floor_plan WHERE singleton=1;"):
+		return false
+	if db.query_result.is_empty():
+		return _plan.is_empty() or db.query_with_bindings("INSERT INTO floor_plan VALUES (1,?);", [JSON.stringify(_plan, "", true, true)])
+	var saved: Variant = JSON.parse_string(db.query_result[0]["data"])
+	return not _plan.is_empty() and saved == _plan
 
 
 func _open() -> Object:
@@ -78,7 +128,7 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 			db.query("ROLLBACK;")
 			return ERR_INVALID_DATA
 		unlocked.append(world_ids[index])
-	if not _validate_floor_configs(db, unlocked, migrating):
+	if not _validate_plan(db) or not _validate_floor_configs(db, unlocked, migrating):
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
 	if not db.query("PRAGMA foreign_key_check;") or not db.query_result.is_empty():
