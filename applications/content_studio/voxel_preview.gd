@@ -3,8 +3,8 @@ extends SubViewportContainer
 var _viewport := SubViewport.new()
 var _model := MeshInstance3D.new()
 var _camera := Camera3D.new()
-var _yaw := 0.75
-var _pitch := 0.48
+var _yaw := -0.75
+var _pitch := 0.65
 var _distance := 2.8
 
 
@@ -31,6 +31,7 @@ func _ready() -> void:
 	_viewport.add_child(light)
 	_viewport.add_child(_camera)
 	_camera.current = true
+	_camera.fov = 48.0
 	_update_camera()
 
 

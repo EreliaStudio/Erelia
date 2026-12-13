@@ -23,7 +23,10 @@ func build_fields() -> void:
 	for title in ["X", "Y", "Width", "Height"]:
 		var row := HBoxContainer.new()
 		inspector.add_child(row)
-		label(row, title)
+		var caption := Label.new()
+		caption.text = title
+		caption.custom_minimum_size.x = 72
+		row.add_child(caption)
 		var field := SpinBox.new()
 		field.max_value = 4096
 		field.size_flags_horizontal = SIZE_EXPAND_FILL

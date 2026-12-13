@@ -6,7 +6,7 @@ const Builder = preload("res://shared/voxel/mesh_builder.gd")
 var _slots := LineEdit.new()
 var _polygons := ItemList.new()
 var _slot := LineEdit.new()
-var _vertices := TextEdit.new()
+var _vertices := preload("res://applications/content_studio/vertex_table.gd").new()
 var _preview := preload("res://applications/content_studio/voxel_preview.gd").new()
 var _orientation := OptionButton.new()
 var _selected := -1
@@ -23,7 +23,7 @@ func build_fields() -> void:
 	inspector.add_child(_slots)
 	_slots.text_changed.connect(func(_value: String) -> void: changed())
 	label(inspector, "Polygons")
-	_polygons.custom_minimum_size.y = 92
+	_polygons.custom_minimum_size.y = 68
 	_polygons.item_selected.connect(_select_polygon)
 	inspector.add_child(_polygons)
 	var actions := HBoxContainer.new()
@@ -33,10 +33,8 @@ func build_fields() -> void:
 	label(inspector, "Selected polygon slot")
 	inspector.add_child(_slot)
 	_slot.text_changed.connect(func(_value: String) -> void: _edit_polygon())
-	label(inspector, "Vertices: position [x,y,z], UV [u,v] (0–1)")
-	_vertices.custom_minimum_size.y = 112
-	_vertices.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
-	_vertices.text_changed.connect(_edit_polygon)
+	label(inspector, "Vertices — position and UV (0–1)")
+	_vertices.changed.connect(_edit_polygon)
 	inspector.add_child(_vertices)
 	button(inspector, "Apply polygon / slots", _apply)
 	for flip in range(2):
@@ -103,7 +101,7 @@ func _select_polygon(index: int) -> void:
 	_selected = index
 	_polygons.select(index)
 	_slot.text = data["polygons"][index]["slot"]
-	_vertices.text = JSON.stringify(data["polygons"][index]["vertices"], " ")
+	_vertices.set_vertices(data["polygons"][index]["vertices"])
 	_polygon_dirty = false
 	_update_preview()
 
@@ -126,7 +124,7 @@ func collect() -> Dictionary:
 		slots[slot] = 1
 	candidate["slots"] = slots
 	if _selected >= 0:
-		candidate["polygons"][_selected] = {"slot": _slot.text.strip_edges(), "vertices": JSON.parse_string(_vertices.text)}
+		candidate["polygons"][_selected] = {"slot": _slot.text.strip_edges(), "vertices": _vertices.vertices()}
 	return candidate
 
 

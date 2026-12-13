@@ -63,7 +63,7 @@ func _run() -> void:
 		_fail("shape slot authoring")
 		return
 	var before := FileAccess.get_file_as_string(workspace.path_join("shapes/custom-cube.json"))
-	shapes._vertices.text = "[]"
+	shapes._vertices.set_vertices([])
 	shapes.save()
 	if before != FileAccess.get_file_as_string(workspace.path_join("shapes/custom-cube.json")):
 		_fail("invalid geometry overwrote file")
@@ -131,12 +131,15 @@ func _run() -> void:
 	if DisplayServer.get_name() != "headless":
 		var tabs := studio.find_child("Editors", true, false) as TabContainer
 		tabs.current_tab = 1
+		studio._status.text = "Select a polygon to assign its slot or edit its vertices."
 		if not await _capture("studio-shapes"):
 			return
 		tabs.current_tab = 2
+		studio._status.text = "Select a rectangular region of the spritesheet."
 		if not await _capture("studio-textures"):
 			return
 		tabs.current_tab = 3
+		studio._status.text = "Assign one texture and opacity to every slot."
 		voxels.load_asset("grass-slope.json")
 		if not await _capture("studio-voxels"):
 			return
