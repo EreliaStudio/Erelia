@@ -5,3 +5,5 @@ build/
 *.sqlite3-*
 __pycache__/
 .env
+
+/addons/godot-sqlite/

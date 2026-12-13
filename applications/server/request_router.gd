@@ -17,4 +17,4 @@ func dispatch(account_id: String, message: Dictionary) -> Dictionary:
 	if not _handlers.has(method):
 		return Protocol.failure(id, "unknown_method", "Unknown request method.")
 	var handler: Callable = _handlers[method]
-	return handler.call(account_id, id, message["params"])
+	return await handler.call(account_id, id, message["params"])

@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as temp:
     env = os.environ.copy()
     env["ERELIA_ACCOUNT_URL"] = "http://127.0.0.1:8080"
     env["TEST_WORLD_TRIGGER"] = str(temp / "complete-world")
-    env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.json")
+    env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.sqlite3")
     env["ERELIA_WORLD_CONFIG"] = "res://content/worlds.json"
     server_envs = {}
     server_commands = {}
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as temp:
         for key, credentials, port in [("A", a, 8765), ("B", b, 8766)]:
             server_env = dict(env, ERELIA_SERVER_ID=credentials["server_id"],
                               ERELIA_SERVER_SECRET=credentials["server_secret"],
-                              ERELIA_WORLD_STATE=str(temp / f"worlds-{key}.json"),
+                              ERELIA_WORLD_STATE=str(temp / f"worlds-{key}.sqlite3"),
                               ERELIA_SERVER_SEED="frontier-fixture")
             command = list(server_command)
             if "--" not in command:

@@ -27,7 +27,7 @@ func start(port: int, address: String) -> Error:
 		config = "res://content/worlds.json"
 	var state_path := OS.get_environment("ERELIA_WORLD_STATE")
 	if state_path.is_empty():
-		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.json"
+		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"
 	var seed := OS.get_environment("ERELIA_SERVER_SEED")
 	if seed.is_empty():
 		seed = _server_id
@@ -71,6 +71,8 @@ func _poll_session(session: Session) -> void:
 				socket.close(1008, "Authentication timeout")
 				return
 			for index in range(mini(socket.get_available_packet_count(), 20)):
+				if session.request_pending:
+					break
 				var packet := socket.get_packet()
 				if not session.allow_request():
 					socket.close(1008, "Rate limit")
@@ -80,7 +82,7 @@ func _poll_session(session: Session) -> void:
 					continue
 				var message := Protocol.decode(packet) if socket.was_string_packet() else {}
 				if session.opened:
-					_send(session, _router.dispatch(session.account_id, message))
+					_dispatch(session, message)
 				else:
 					_handle_join(session, message)
 		WebSocketPeer.STATE_CONNECTING:
@@ -88,6 +90,14 @@ func _poll_session(session: Session) -> void:
 				_remove(session)
 		WebSocketPeer.STATE_CLOSED:
 			_remove(session)
+
+
+func _dispatch(session: Session, message: Dictionary) -> void:
+	session.request_pending = true
+	var response := await _router.dispatch(session.account_id, message)
+	session.request_pending = false
+	if _sessions.has(session):
+		_send(session, response)
 
 
 func _handle_join(session: Session, message: Dictionary) -> void:
@@ -114,7 +124,16 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 			return
 	session.account_id = result["account_id"]
 	session.name = result["name"]
-	if _worlds.join(session.account_id, session.name) != OK:
+	session.authenticating = true
+	session.request_pending = true
+	var result_code := await _worlds.join(session.account_id, session.name)
+	session.authenticating = false
+	session.request_pending = false
+	if not _sessions.has(session) or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		if result_code == OK:
+			_worlds.leave(session.account_id)
+		return
+	if result_code != OK:
 		_send(session, Protocol.failure(id, "storage_unavailable", "Cannot restore player state."))
 		return
 	session.opened = true
@@ -158,7 +177,7 @@ func _travel(account_id: String, id: String, params: Dictionary) -> Dictionary:
 		return Protocol.failure(id, "invalid_arguments", "Expected one destination World ID.")
 	var previous := _worlds.player(account_id).world_id
 	var destination: String = params["world_id"]
-	var failure := _worlds.travel(account_id, destination)
+	var failure := await _worlds.travel(account_id, destination)
 	if not failure.is_empty():
 		return Protocol.failure(id, failure, failure.replace("_", " ").capitalize())
 	for session in _sessions:
@@ -170,7 +189,7 @@ func _travel(account_id: String, id: String, params: Dictionary) -> Dictionary:
 
 
 func complete_grand_dungeon(world_id: String) -> Dictionary:
-	var result := _worlds.complete_grand_dungeon(world_id)
+	var result := await _worlds.complete_grand_dungeon(world_id)
 	if result.has("unlocked"):
 		_broadcast(_catalog_notification())
 	return result

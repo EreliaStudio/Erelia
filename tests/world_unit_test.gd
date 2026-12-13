@@ -4,6 +4,10 @@ const Registry = preload("res://applications/server/world/world_registry.gd")
 
 
 func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
 	var path := OS.get_environment("TEST_WORLD_UNIT_STATE")
 	var registry := Registry.new()
 	if registry.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK:
@@ -15,21 +19,21 @@ func _initialize() -> void:
 	if registry.seed_for("world-1") == registry.seed_for("world-2"):
 		_fail("different World IDs")
 		return
-	if registry.join("account", "Player") != OK or registry.player("account").world_id != "world-1":
+	if await registry.join("account", "Player") != OK or registry.player("account").world_id != "world-1":
 		_fail("initial membership")
 		return
-	if registry.travel("account", "world-2") != "world_locked" or registry.complete_grand_dungeon("world-2").get("error") != "world_locked":
+	if await registry.travel("account", "world-2") != "world_locked" or (await registry.complete_grand_dungeon("world-2")).get("error") != "world_locked":
 		_fail("locked World")
 		return
-	if registry.complete_grand_dungeon("world-1").get("unlocked") != "world-2" or not registry.complete_grand_dungeon("world-1").is_empty():
+	if (await registry.complete_grand_dungeon("world-1")).get("unlocked") != "world-2" or not (await registry.complete_grand_dungeon("world-1")).is_empty():
 		_fail("unlock idempotence")
 		return
-	if registry.travel("account", "world-2") != "" or registry.presence("world-1").size() != 0 or registry.presence("world-2") != ["Player"]:
+	if await registry.travel("account", "world-2") != "" or registry.presence("world-1").size() != 0 or registry.presence("world-2") != ["Player"]:
 		_fail("transfer membership")
 		return
 	registry.leave("account")
 	var restored := Registry.new()
-	if restored.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK or restored.join("account", "Player") != OK or restored.player("account").world_id != "world-2":
+	if restored.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK or await restored.join("account", "Player") != OK or restored.player("account").world_id != "world-2":
 		_fail("restore state")
 		return
 	var incompatible := Registry.new()

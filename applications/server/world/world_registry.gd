@@ -9,6 +9,8 @@ var _worlds: Dictionary[String, World] = {}
 var _order: Array[String] = []
 var _players: Dictionary[String, Player] = {}
 var _state := State.new()
+var _pending: Dictionary[String, bool] = {}
+var _unlock_pending := false
 
 
 func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
@@ -30,12 +32,14 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 
 
 func join(account_id: String, label: String) -> Error:
-	if _players.has(account_id):
+	if _players.has(account_id) or _pending.has(account_id):
 		return ERR_ALREADY_EXISTS
-	var destination := _state.last_world(account_id)
-	var result := _state.save_location(account_id, destination)
-	if result != OK:
-		return result
+	_pending[account_id] = true
+	var result := await _state.restore_player(account_id)
+	_pending.erase(account_id)
+	if result["error"] != OK:
+		return result["error"]
+	var destination: String = result["world_id"]
 	var player := Player.new(account_id, label, destination)
 	_players[account_id] = player
 	_worlds[destination].members[account_id] = player
@@ -82,8 +86,15 @@ func travel(account_id: String, destination: String) -> String:
 		return "world_locked"
 	if absi(_order.find(destination) - _order.find(member.world_id)) != 1:
 		return "invalid_transition"
-	if _state.save_location(account_id, destination) != OK:
+	if _pending.has(account_id):
+		return "travel_pending"
+	_pending[account_id] = true
+	var result := await _state.save_location(account_id, destination)
+	_pending.erase(account_id)
+	if result != OK:
 		return "storage_unavailable"
+	if player(account_id) != member:
+		return "disconnected"
 	_worlds[member.world_id].members.erase(account_id)
 	member.world_id = destination
 	_worlds[destination].members[account_id] = member
@@ -103,6 +114,11 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 	var next := _order[index + 1]
 	if _state.is_unlocked(next):
 		return {}
-	if _state.unlock(next) != OK:
+	if _unlock_pending:
+		return {"error": "unlock_pending"}
+	_unlock_pending = true
+	var result := await _state.unlock(next)
+	_unlock_pending = false
+	if result != OK:
 		return {"error": "storage_unavailable"}
 	return {"unlocked": next}

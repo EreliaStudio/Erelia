@@ -30,6 +30,8 @@ jobs:
           unzip -q "$templates"
           mkdir -p "$HOME/.local/share/godot/export_templates/$v.stable"
           mv templates/* "$HOME/.local/share/godot/export_templates/$v.stable/"
+      - name: Install pinned SQLite extension
+        run: python3 tools/install_sqlite.py
       - name: Import and check source
         run: |
           set -o pipefail

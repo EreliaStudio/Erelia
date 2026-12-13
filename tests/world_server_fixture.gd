@@ -27,7 +27,7 @@ func _tick() -> void:
 		return
 	var world_id := FileAccess.get_file_as_string(_trigger).strip_edges()
 	DirAccess.remove_absolute(_trigger)
-	var result := _server.complete_grand_dungeon(world_id)
+	var result := await _server.complete_grand_dungeon(world_id)
 	if result.has("error"):
 		push_error("Fixture completion failed: " + str(result["error"]))
 		quit(1)
