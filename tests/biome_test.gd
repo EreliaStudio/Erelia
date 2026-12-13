@@ -133,14 +133,19 @@ func _run() -> void:
 			var available := Rect2(Vector2.ZERO, Vector2(root.size))
 			var viewport_rect := editor._view.get_global_rect()
 			print("BIOME_LAYOUT root=", available, " editor=", editor.get_global_rect(), " view=", viewport_rect)
-			if not available.encloses(viewport_rect):
+			if not available.encloses(viewport_rect) or viewport_rect.size.x <= 300 or viewport_rect.size.y < 250:
 				_fail("preview clipped")
 				return
 		editor.load_asset("forest.json")
+		editor._show_section(2)
+		if not await _capture("biome-forest-prefabs"):
+			return
+		editor._show_section(0)
 		editor._seed.text = "54321"
 		editor.regenerate()
 		if not await _capture("biome-forest-seed-54321"):
 			return
+		editor._show_section(1)
 		editor._cut.button_pressed = true
 		editor._cut_height.value = 8
 		if not await _capture("biome-forest-strata"):

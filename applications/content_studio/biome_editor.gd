@@ -6,6 +6,8 @@ const Fields = preload("res://applications/content_studio/biome_fields.gd")
 const Preview = preload("res://applications/content_studio/biome_preview.gd")
 
 var _fields := Fields.new()
+var _section_buttons := ButtonGroup.new()
+var _scroll := ScrollContainer.new()
 var _view := Preview.new()
 var _seed := LineEdit.new()
 var _region := OptionButton.new()
@@ -37,12 +39,22 @@ func _ready() -> void:
 	label(left, "Stable biome ID")
 	left.add_child(asset_id)
 	asset_id.text_changed.connect(func(_value: String) -> void: changed())
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	left.add_child(scroll)
+	var sections := HBoxContainer.new()
+	left.add_child(sections)
+	for index in range(3):
+		var tab := Button.new()
+		tab.text = ["Relief", "Strata", "Prefabs"][index]
+		tab.toggle_mode = true
+		tab.button_group = _section_buttons
+		tab.size_flags_horizontal = SIZE_EXPAND_FILL
+		tab.button_pressed = index == 0
+		tab.pressed.connect(_show_section.bind(index))
+		sections.add_child(tab)
+	_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left.add_child(_scroll)
 	_fields.size_flags_horizontal = SIZE_EXPAND_FILL
-	scroll.add_child(_fields)
+	_scroll.add_child(_fields)
 	_fields.changed.connect(func() -> void:
 		changed()
 		_mark_preview())
@@ -53,7 +65,7 @@ func _ready() -> void:
 	label(right, "TERRAIN PREVIEW")
 	var seed_row := HBoxContainer.new()
 	right.add_child(seed_row)
-	label(seed_row, "Seed")
+	_caption(seed_row, "Seed")
 	_seed.text = "12345"
 	_seed.max_length = 128
 	_seed.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -66,13 +78,13 @@ func _ready() -> void:
 	button(seed_row, "Generate", regenerate)
 	var options := HBoxContainer.new()
 	right.add_child(options)
-	label(options, "Size")
+	_caption(options, "Size")
 	for value in [16, 32, 48, 64]:
 		_region.add_item("%d × %d" % [value, value], value)
 	_region.select(2)
 	_region.item_selected.connect(func(_index: int) -> void: _mark_preview())
 	options.add_child(_region)
-	label(options, "Height")
+	_caption(options, "Height")
 	for value in [32, 64, 128, 256]:
 		_depth.add_item(str(value), value)
 	_depth.select(1)
@@ -92,9 +104,20 @@ func _ready() -> void:
 			_display(false))
 	section.add_child(_cut_height)
 	right.add_child(_view)
-	label(right, "MMB: orbit • Shift+MMB: pan • Wheel: zoom")
+	_caption(right, "MMB: orbit • Shift+MMB: pan • Wheel: zoom")
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_summary)
+
+
+func _caption(parent: Control, title: String) -> void:
+	var item := Label.new()
+	item.text = title
+	parent.add_child(item)
+
+
+func _show_section(index: int) -> void:
+	_fields.show_section(index)
+	_scroll.scroll_vertical = 0
 
 
 func default_data() -> Dictionary:
@@ -107,6 +130,7 @@ func validate(candidate: Dictionary) -> String:
 
 func render_fields() -> void:
 	_fields.edit(workspace, data)
+	_scroll.scroll_vertical = 0
 	_result.clear()
 	_mark_preview()
 	if is_visible_in_tree():

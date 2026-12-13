@@ -4,6 +4,8 @@ signal changed
 var _root := ""
 var _data: Dictionary = {}
 var _body := VBoxContainer.new()
+var _sections: Array[VBoxContainer] = []
+var _selected_section := 0
 
 
 func _ready() -> void:
@@ -14,6 +16,12 @@ func edit(root: String, data: Dictionary) -> void:
 	_root = root
 	_data = data
 	_rebuild()
+
+
+func show_section(index: int) -> void:
+	_selected_section = index
+	for i in range(_sections.size()):
+		_sections[i].visible = i == index
 
 
 func _label(parent: Control, title: String) -> void:
@@ -137,16 +145,21 @@ func _rebuild() -> void:
 	for child in _body.get_children():
 		_body.remove_child(child)
 		child.queue_free()
-	var height := _section(_body, "RELIEF • Perlin FBM")
+	_sections.clear()
+	for index in range(3):
+		var column := VBoxContainer.new()
+		_body.add_child(column)
+		_sections.append(column)
+	var height := _section(_sections[0], "RELIEF • Perlin FBM")
 	_number(height, "Min height", _data["height"], "minimum", 1, 65536, 1)
 	_number(height, "Max height", _data["height"], "maximum", 1, 65536, 1)
 	_number(height, "Frequency", _data["height"], "frequency", 0.00001, 1, 0.00001)
 	_number(height, "Octaves", _data["height"], "octaves", 1, 8, 1)
-	_label(_body, "STRATA • top to bottom")
+	_label(_sections[1], "STRATA • top to bottom")
 	var strata: Array = _data["strata"]
 	for index in range(strata.size()):
 		var layer: Dictionary = strata[index]
-		var section := _section(_body, "Stratum %d" % (index + 1))
+		var section := _section(_sections[1], "Stratum %d" % (index + 1))
 		var order := _row(section, "")
 		_button(order, "Up", _move.bind(strata, index, -1))
 		_button(order, "Down", _move.bind(strata, index, 1))
@@ -157,7 +170,7 @@ func _rebuild() -> void:
 		_number(section, "Frequency", layer, "frequency", 0.00001, 1, 0.00001)
 		_option(section, "Distribution", layer, "distribution", ["weighted", "perlin"])
 		_weighted(section, layer["materials"], "voxel", "voxels")
-	_button(_body, "+ Stratum", func() -> void:
+	_button(_sections[1], "+ Stratum", func() -> void:
 		var refs := _references("voxels")
 		if refs.is_empty():
 			return
@@ -166,11 +179,11 @@ func _rebuild() -> void:
 			index -= 1
 		strata.insert(index, {"thickness": "fixed", "minimum": 1, "maximum": 1, "frequency": 0.08, "distribution": "weighted", "materials": [{"voxel": refs[0], "weight": 1}]})
 		_refresh())
-	_label(_body, "PREFAB DISTRIBUTION")
+	_label(_sections[2], "PREFAB DISTRIBUTION")
 	var rules: Array = _data["prefabs"]
 	for index in range(rules.size()):
 		var rule: Dictionary = rules[index]
-		var section := _section(_body, "Rule %d" % (index + 1))
+		var section := _section(_sections[2], "Rule %d" % (index + 1))
 		var order := _row(section, "")
 		_button(order, "Up", _move.bind(rules, index, -1))
 		_button(order, "Down", _move.bind(rules, index, 1))
@@ -192,9 +205,10 @@ func _rebuild() -> void:
 					rule["rotations"].erase(turn)
 				changed.emit())
 		_weighted(section, rule["choices"], "prefab", "prefabs")
-	_button(_body, "+ Prefab rule", func() -> void:
+	_button(_sections[2], "+ Prefab rule", func() -> void:
 		var refs := _references("prefabs")
 		if refs.is_empty():
 			return
 		rules.append({"choices": [{"prefab": refs[0], "weight": 1}], "spacing": 8, "jitter": 2, "probability": 0.7, "rotations": [0, 1, 2, 3]})
 		_refresh())
+	show_section(_selected_section)
