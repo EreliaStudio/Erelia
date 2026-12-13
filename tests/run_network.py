@@ -73,6 +73,11 @@ with tempfile.TemporaryDirectory() as temp:
     logs = []
     env = os.environ.copy()
     env["ERELIA_ACCOUNT_URL"] = "http://127.0.0.1:8080"
+    env["TEST_WORLD_TRIGGER"] = str(temp / "complete-world")
+    env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.json")
+    env["ERELIA_WORLD_CONFIG"] = "res://content/worlds.json"
+    server_envs = {}
+    server_commands = {}
 
     def start(command, name, marker, environment=None):
         path = temp / (name + ".log")
@@ -132,11 +137,15 @@ with tempfile.TemporaryDirectory() as temp:
         print("ACCOUNT_API_TESTS_PASSED")
         for key, credentials, port in [("A", a, 8765), ("B", b, 8766)]:
             server_env = dict(env, ERELIA_SERVER_ID=credentials["server_id"],
-                              ERELIA_SERVER_SECRET=credentials["server_secret"])
+                              ERELIA_SERVER_SECRET=credentials["server_secret"],
+                              ERELIA_WORLD_STATE=str(temp / f"worlds-{key}.json"),
+                              ERELIA_SERVER_SEED="frontier-fixture")
             command = list(server_command)
             if "--" not in command:
                 command.append("--")
             command.append(f"--port={port}")
+            server_envs[key] = server_env
+            server_commands[key] = command
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
@@ -145,6 +154,7 @@ with tempfile.TemporaryDirectory() as temp:
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env, graphical=True)
         else:
             check_script("tests/protocol_test.gd", "PROTOCOL_TESTS_PASSED", env)
+            check_script("tests/world_unit_test.gd", "WORLD_UNIT_TESTS_PASSED", env)
             check_script("tests/auth_boundary_test.gd", "AUTH_BOUNDARY_TESTS_PASSED", env)
             check_script("tests/multiplayer_test.gd", "MULTIPLAYER_TESTS_PASSED", env)
             client = start([godot, "--headless", "--script", "tests/server_shutdown_test.gd"],
@@ -152,6 +162,19 @@ with tempfile.TemporaryDirectory() as temp:
             stop(server_a)
             if client.wait(timeout=15) or "SHUTDOWN_TEST_PASSED" not in logs[-1].read_text():
                 raise RuntimeError("Server shutdown not detected")
+        stop(server_a)
+        # Only the source-only fixture can trigger dungeon completion. The
+        # packaged server is tested independently after restoring its state.
+        fixture = start([godot, "--headless", "--script", "tests/world_server_fixture.gd"],
+                        "world-fixture", "SERVER_READY", server_envs["A"])
+        if visual:
+            check_script("tests/world_visual_test.gd", "WORLD_VISUAL_TESTS_PASSED", env, graphical=True)
+        else:
+            check_script("tests/world_network_test.gd", "WORLD_NETWORK_TESTS_PASSED", env)
+            stop(fixture)
+            start(server_commands["A"], "world-restart", "SERVER_READY", server_envs["A"])
+            check_script("tests/world_network_test.gd", "WORLD_RESTART_TESTS_PASSED",
+                         dict(env, TEST_WORLD_RESTART="1"))
     finally:
         for process in reversed(processes):
             stop(process)

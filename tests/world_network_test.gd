@@ -1,0 +1,101 @@
+extends SceneTree
+
+const Probe = preload("res://tests/world_probe.gd")
+const Fixture = preload("res://tests/world_fixture_control.gd")
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _wait(condition: Callable, reason: String) -> bool:
+	var deadline := Time.get_ticks_msec() + 8000
+	while not condition.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if not condition.call():
+		push_error("World integration: " + reason)
+		quit(1)
+		return false
+	return true
+
+
+func _request(probe: Probe, method: String, params: Dictionary, code: String = "") -> bool:
+	var id := probe.request(method, params)
+	return await _wait(func() -> bool: return probe.answered(id, code), method + " " + code)
+
+
+func _run() -> void:
+	var a := Probe.new(root)
+	var b := Probe.new(root)
+	var other := Probe.new(root)
+	if not await a.join(root, 0, "A") or not await b.join(root, 1, "A") or not await other.join(root, 0, "B"):
+		quit(1)
+		return
+	if OS.get_environment("TEST_WORLD_RESTART") == "1":
+		if not await _wait(func() -> bool: return a.world_id == "world-3" and a.unlocked(2) and b.world_id == "world-1" and b.unlocked(2) and other.world_id == "world-1" and not other.unlocked(1), "restart restores progression and membership"):
+			return
+		if not await _request(a, "world.travel", {"world_id": "world-2"}):
+			return
+		if not await _wait(func() -> bool: return a.world_id == "world-2", "return after restart"):
+			return
+		print("WORLD_RESTART_TESTS_PASSED")
+		quit()
+		return
+	if not await _wait(func() -> bool: return a.world_id == "world-1" and b.world_id == "world-1" and other.world_id == "world-1" and a.members.size() == 2 and b.members.size() == 2 and other.members.size() == 1 and a.catalog.size() == 3 and not a.unlocked(1), "starting World"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "world-2"}, "world_locked"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "unknown"}, "unknown_world"):
+		return
+	if not await _request(a, "world.unlock", {"world_id": "world-2"}, "unknown_method"):
+		return
+	if Fixture.complete("world-1") != OK:
+		quit(1)
+		return
+	if not await _wait(func() -> bool: return a.unlocked(1) and b.unlocked(1) and not a.unlocked(2) and not other.unlocked(1), "shared unlock and isolated server"):
+		return
+	var late := Probe.new(root)
+	if not await late.join(root, 2, "A"):
+		quit(1)
+		return
+	if not await _wait(func() -> bool: return late.world_id == "world-1" and late.unlocked(1) and a.members.size() == 3, "new player inherits unlock"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "world-2"}):
+		return
+	if not await _wait(func() -> bool: return a.world_id == "world-2" and a.members == [a.identity] and b.members.size() == 2 and not a.identity in b.members, "split presence"):
+		return
+	if not await _request(a, "chat.send", {"text": "Global across Worlds"}):
+		return
+	if not await _wait(func() -> bool: return b.saw_chat("Global across Worlds") and late.saw_chat("Global across Worlds"), "global chat retained"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "world-3"}, "world_locked"):
+		return
+	if Fixture.complete("world-2") != OK:
+		quit(1)
+		return
+	if not await _wait(func() -> bool: return a.unlocked(2) and b.unlocked(2) and not other.unlocked(1), "second unlock"):
+		return
+	if not await _request(b, "world.travel", {"world_id": "world-3"}, "invalid_transition"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "world-1"}):
+		return
+	if not await _wait(func() -> bool: return a.world_id == "world-1" and a.members.size() == 3, "return portal"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "world-2"}) or not await _request(a, "world.travel", {"world_id": "world-3"}):
+		return
+	if not await _wait(func() -> bool: return a.world_id == "world-3" and a.members == [a.identity], "frontier reached"):
+		return
+	if not a.presence_is_local() or not b.presence_is_local() or not late.presence_is_local() or other.saw_chat("Global across Worlds"):
+		push_error("World event leaked")
+		quit(1)
+		return
+	a.client.disconnect_from_server()
+	if not await _wait(func() -> bool: return a.status == "Disconnected", "disconnect"):
+		return
+	if not await a.join(root, 0, "A"):
+		quit(1)
+		return
+	if not await _wait(func() -> bool: return a.world_id == "world-3" and a.members == [a.identity], "reconnect last World"):
+		return
+	print("WORLD_NETWORK_TESTS_PASSED")
+	quit()

@@ -2,6 +2,7 @@ extends Control
 
 const Connection = preload("res://applications/client/connection.gd")
 const Protocol = preload("res://shared/protocol.gd")
+const WorldPanel = preload("res://applications/client/world_panel.gd")
 
 var _connection := Connection.new()
 signal left(reason: String)
@@ -19,6 +20,7 @@ var _input := LineEdit.new()
 var _send := Button.new()
 var _pending: Dictionary = {}
 var _identity := ""
+var _world_panel := WorldPanel.new()
 
 
 func _ready() -> void:
@@ -35,7 +37,7 @@ func _ready() -> void:
 	layout.add_theme_constant_override("separation", 10)
 	margin.add_child(layout)
 	var title := Label.new()
-	title.text = "ERELIA  |  0.0.2"
+	title.text = "ERELIA  |  0.0.3"
 	title.add_theme_font_size_override("font_size", 22)
 	layout.add_child(title)
 	var bar := HBoxContainer.new()
@@ -48,8 +50,17 @@ func _ready() -> void:
 	_connect.pressed.connect(_toggle_connection)
 	bar.add_child(_connect)
 	layout.add_child(_status)
-	_add_log(layout, "CHAT", _chat, 3.0)
-	_add_log(layout, "CONSOLE", _console, 1.0)
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 20)
+	layout.add_child(body)
+	body.add_child(_world_panel)
+	_world_panel.travel_requested.connect(_travel)
+	var logs := VBoxContainer.new()
+	logs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(logs)
+	_add_log(logs, "GLOBAL CHAT", _chat, 3.0)
+	_add_log(logs, "CONSOLE", _console, 1.0)
 	var entry := HBoxContainer.new()
 	layout.add_child(entry)
 	_input.placeholder_text = "Enter a message or /command"
@@ -139,6 +150,11 @@ func _submit() -> void:
 	_input.clear()
 
 
+func _travel(world_id: String) -> void:
+	if not _identity.is_empty():
+		_connection.send_request("world.travel", {"world_id": world_id})
+
+
 func _on_message(message: Dictionary) -> void:
 	if message.get("type") == "notification":
 		var data: Dictionary = message["data"]
@@ -150,6 +166,8 @@ func _on_message(message: Dictionary) -> void:
 				_append(_console, "Assigned identity: " + _identity)
 			"players.changed":
 				_status.text = "Connected as %s | %d online" % [_identity, data["players"].size()]
+			"world.catalog", "world.changed", "world.presence":
+				_world_panel.apply_event(message["event"], data)
 			"chat.message":
 				_append(_chat, "[%s] %s" % [data["sender"], data["text"]])
 	elif message.get("type") == "response":

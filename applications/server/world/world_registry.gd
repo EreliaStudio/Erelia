@@ -1,0 +1,108 @@
+extends RefCounted
+
+const Definition = preload("res://applications/server/world/world_definition.gd")
+const World = preload("res://applications/server/world/world.gd")
+const Player = preload("res://applications/server/world/player.gd")
+const State = preload("res://applications/server/world/server_state.gd")
+
+var _worlds: Dictionary[String, World] = {}
+var _order: Array[String] = []
+var _players: Dictionary[String, Player] = {}
+var _state := State.new()
+
+
+func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(config_path))
+	if not data is Array or data.is_empty() or data.size() > 12 or seed.is_empty():
+		return ERR_INVALID_DATA
+	var pattern := RegEx.new()
+	pattern.compile("^[a-z0-9][a-z0-9_-]{0,23}$")
+	for item in data:
+		if not item is Dictionary or not item.get("id") is String or not item.get("name") is String:
+			return ERR_INVALID_DATA
+		var id: String = item["id"]
+		var label: String = item["name"]
+		if pattern.search(id) == null or _worlds.has(id) or label.strip_edges().is_empty() or label.to_utf8_buffer().size() > 64:
+			return ERR_INVALID_DATA
+		_order.append(id)
+		_worlds[id] = World.new(Definition.new(id, label, seed))
+	return _state.initialize(state_path, server_id, seed, _order)
+
+
+func join(account_id: String, label: String) -> Error:
+	if _players.has(account_id):
+		return ERR_ALREADY_EXISTS
+	var destination := _state.last_world(account_id)
+	var result := _state.save_location(account_id, destination)
+	if result != OK:
+		return result
+	var player := Player.new(account_id, label, destination)
+	_players[account_id] = player
+	_worlds[destination].members[account_id] = player
+	return OK
+
+
+func leave(account_id: String) -> String:
+	var player := _players.get(account_id) as Player
+	if player == null:
+		return ""
+	var previous := player.world_id
+	_worlds[previous].members.erase(account_id)
+	_players.erase(account_id)
+	return previous
+
+
+func player(account_id: String) -> Player:
+	return _players.get(account_id) as Player
+
+
+func catalog() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for id in _order:
+		result.append({"id": id, "name": _worlds[id].definition.label,
+			"unlocked": _state.is_unlocked(id)})
+	return result
+
+
+func presence(world_id: String) -> Array[String]:
+	return _worlds[world_id].player_names()
+
+
+func seed_for(world_id: String) -> String:
+	return _worlds[world_id].definition.seed
+
+
+func travel(account_id: String, destination: String) -> String:
+	var member := player(account_id)
+	if member == null:
+		return "unknown_player"
+	if not _worlds.has(destination):
+		return "unknown_world"
+	if not _state.is_unlocked(destination):
+		return "world_locked"
+	if absi(_order.find(destination) - _order.find(member.world_id)) != 1:
+		return "invalid_transition"
+	if _state.save_location(account_id, destination) != OK:
+		return "storage_unavailable"
+	_worlds[member.world_id].members.erase(account_id)
+	member.world_id = destination
+	_worlds[destination].members[account_id] = member
+	return ""
+
+
+# Called by authoritative dungeon completion only, never by a network handler.
+# Empty error and no unlocked ID means a repeated completion or the final World.
+func complete_grand_dungeon(world_id: String) -> Dictionary:
+	var index := _order.find(world_id)
+	if index < 0:
+		return {"error": "unknown_world"}
+	if not _state.is_unlocked(world_id):
+		return {"error": "world_locked"}
+	if index + 1 == _order.size():
+		return {}
+	var next := _order[index + 1]
+	if _state.is_unlocked(next):
+		return {}
+	if _state.unlock(next) != OK:
+		return {"error": "storage_unavailable"}
+	return {"unlocked": next}
