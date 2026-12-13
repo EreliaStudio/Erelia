@@ -1,0 +1,164 @@
+extends SceneTree
+
+const ChatView = preload("res://applications/client/chat_view.gd")
+const Probe = preload("res://tests/world_probe.gd")
+const Accounts = preload("res://tests/account_fixtures.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const ContentRoot = preload("res://shared/content_root.gd")
+
+var _chunks: Dictionary = {}
+var _remote: Dictionary = {}
+var _unloaded: Dictionary = {}
+var _catalog: Dictionary
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _record(message: Dictionary) -> void:
+	if message.get("type") != "notification":
+		return
+	var data: Dictionary = message["data"]
+	match message.get("event"):
+		"exploration.reset":
+			_chunks.clear()
+			_unloaded.clear()
+		"exploration.chunk":
+			var decoded := Chunk.decode(data["cells"], _catalog["references"].size())
+			if decoded.size() != Chunk.BYTE_COUNT:
+				_fail("chunk payload")
+				return
+			_chunks[Chunk.point(data["coordinate"])] = decoded
+		"exploration.unload":
+			var coordinate := Chunk.point(data["coordinate"])
+			_chunks.erase(coordinate)
+			_unloaded[coordinate] = true
+		"exploration.players":
+			_remote = data
+
+
+func _run() -> void:
+	_catalog = Chunk.catalog(ContentRoot.installed())
+	if _catalog.has("error"):
+		_fail("content catalog")
+		return
+	if DisplayServer.get_name() != "headless":
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		root.size = Vector2i(1280, 800)
+	var ticket := await Accounts.ticket(root, 0, "A")
+	var view := ChatView.new()
+	view.configure("ws://127.0.0.1:8765", ticket)
+	root.add_child(view)
+	var peer := Probe.new(root)
+	peer.client.received.connect(_record)
+	if not await peer.join(root, 1, "A"):
+		_fail("second authenticated client")
+		return
+	if not await _wait(func() -> bool: return not peer.identity.is_empty() and not view._identity.is_empty(), "welcome"):
+		return
+	var bad := peer.request("exploration.enter", {"revision": "0".repeat(64)})
+	if not await _wait(func() -> bool: return peer.answered(bad, "content_mismatch"), "reject incompatible assets"):
+		return
+	var start := peer.request("exploration.enter", {"revision": _catalog["revision"]})
+	if not await _wait(func() -> bool: return peer.answered(start, ""), "start exploration"):
+		return
+	if not await _wait(func() -> bool: return _remote.get("ready", false) and view._exploration._ready_to_move and _chunks.size() >= 20 and view._exploration._chunks.size() >= 20 and view._exploration._avatars.has(peer.identity), "terrain and two visible players", 30000):
+		return
+	var common := 0
+	var nonempty := false
+	for coordinate in _chunks:
+		if view._exploration._chunks.has(coordinate):
+			common += 1
+			if view._exploration._chunk_bytes[coordinate] != _chunks[coordinate]:
+				_fail("different chunk bytes for overlapping observers")
+				return
+			for i in range(0, Chunk.BYTE_COUNT, 2):
+				if _chunks[coordinate].decode_u16(i) != 0:
+					nonempty = true
+					break
+	if common < 10 or not nonempty:
+		_fail("common streamed terrain")
+		return
+	var initial := _vec(_remote["position"])
+	var invalid := peer.request("exploration.input", {"x": 2, "z": 0, "jump": false})
+	if not await _wait(func() -> bool: return peer.answered(invalid, "invalid_arguments"), "reject oversized input"):
+		return
+	var spoof := peer.request("exploration.input", {"x": 0, "z": 0, "jump": false, "position": [999, 999, 999]})
+	if not await _wait(func() -> bool: return peer.answered(spoof, "invalid_arguments"), "reject position injection"):
+		return
+	var isolated := Probe.new(root)
+	if not await isolated.join(root, 2, "B"):
+		_fail("isolated server join")
+		return
+	if not await _wait(func() -> bool: return not isolated.identity.is_empty(), "isolated welcome"):
+		return
+	var other_start := isolated.request("exploration.enter", {"revision": _catalog["revision"]})
+	if not await _wait(func() -> bool: return isolated.answered(other_start, ""), "isolated exploration"):
+		return
+	if not await _wait(func() -> bool: return view._exploration._avatars.has(peer.identity), "visible peer"):
+		return
+	if view._exploration._avatars.has(isolated.identity):
+		_fail("cross-server visibility")
+		return
+	if DisplayServer.get_name() != "headless":
+		if not await _capture("exploration-two-players"):
+			return
+	# Drive the actual request path. Keep the second player near enough to
+	# remain visible while proving authoritative displacement and jump.
+	var moved := false
+	for direction in [Vector2(-1, 0), Vector2(0, -1), Vector2(1, 0), Vector2(0, 1)]:
+		for i in range(12):
+			peer.request("exploration.input", {"x": direction.x, "z": direction.y, "jump": i == 0})
+			await create_timer(0.11).timeout
+		var current := _vec(_remote["position"])
+		if Vector2(current.x - initial.x, current.z - initial.z).length() > 0.75:
+			moved = true
+			break
+	if not moved:
+		_fail("server-authoritative movement")
+		return
+	peer.request("exploration.input", {"x": 0, "z": 0, "jump": false})
+	if not await _wait(func() -> bool:
+		return view._exploration._targets.has(peer.identity) and view._exploration._targets[peer.identity].distance_to(_vec(_remote["position"])) < 0.3,
+		"replicated movement"):
+		return
+	if DisplayServer.get_name() != "headless":
+		if not await _capture("exploration-movement"):
+			return
+	peer.client.disconnect_from_server()
+	if not await _wait(func() -> bool: return not view._exploration._avatars.has(peer.identity), "remote despawn"):
+		return
+	print("EXPLORATION_TEST_PASSED")
+	quit()
+
+
+func _vec(value: Array) -> Vector3:
+	return Vector3(value[0], value[1], value[2])
+
+
+func _wait(condition: Callable, label: String, timeout: int = 10000) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout
+	while not condition.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if not condition.call():
+		_fail(label)
+		return false
+	return true
+
+
+func _capture(name: String) -> bool:
+	await process_frame
+	await RenderingServer.frame_post_draw
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if image == null or image.save_png("res://build/evidence/" + name + ".png") != OK:
+		_fail("capture " + name)
+		return false
+	return true
+
+
+func _fail(label: String) -> void:
+	push_error("Exploration test: " + label)
+	quit(1)

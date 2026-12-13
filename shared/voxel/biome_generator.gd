@@ -104,7 +104,61 @@ static func _context(data: Dictionary, stream: String) -> Dictionary:
 		"thickness": thickness, "material": material, "patches": patches}
 
 
-static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: int, gz: int, h: int) -> void:
+static func prepare(root: String, biome: Dictionary) -> Dictionary:
+	var graph := Biome.resolve(root, biome)
+	if graph.has("error"):
+		return graph
+	return prepare_graph(root, graph)
+
+
+static func prepare_graph(root: String, graph: Dictionary) -> Dictionary:
+	var cache: Dictionary = {}
+	var radius := 0
+	for definition in graph["definitions"].values():
+		for rule in definition["prefabs"]:
+			for choice in rule["choices"]:
+				var reference: String = choice["prefab"]
+				if cache.has(reference):
+					continue
+				var loaded := Prefab.load_file(root, reference)
+				if loaded.has("error"):
+					return loaded
+				var data: Dictionary = loaded["data"]
+				cache[reference] = data
+				var anchor := Prefab.coordinate(data["anchor"])
+				for cell in data["cells"]:
+					var offset := Prefab.coordinate(cell["position"]) - anchor
+					radius = maxi(radius, maxi(absi(offset.x), absi(offset.z)))
+	return {"graph": graph, "prefabs": cache, "radius": radius}
+
+
+static func contexts_for(prepared: Dictionary, seed: String) -> Dictionary:
+	var graph: Dictionary = prepared["graph"]
+	var contexts: Dictionary = {}
+	var order: Array = graph["order"]
+	for id in order:
+		var stream: String = seed if id == order[0] else seed + ":biome:" + str(id)
+		contexts[id] = _context(graph["definitions"][id], stream)
+	return contexts
+
+
+static func sample_column(graph: Dictionary, contexts: Dictionary, gx: int, gz: int, ceiling: int) -> Dictionary:
+	var weights := _influences(graph, contexts, gx, gz)
+	var elevation := 0.0
+	var maximum := -1.0
+	var selected: String = graph["order"][0]
+	for id in weights:
+		var context: Dictionary = contexts[id]
+		var height: Dictionary = context["data"]["height"]
+		var weight: float = weights[id]
+		elevation += weight * lerpf(height["minimum"], height["maximum"], _normalized(context["height"], gx, gz))
+		if weight > maximum:
+			maximum = weight
+			selected = id
+	return {"height": clampi(roundi(elevation), 1, ceiling), "dominant": selected, "weights": weights}
+
+
+static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: int, gz: int, h: int, bottom: int, top: int) -> void:
 	var y := h - 1
 	var stream: String = context["stream"]
 	var strata: Array = context["data"]["strata"]
@@ -119,106 +173,131 @@ static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: 
 		if layer["distribution"] == "perlin":
 			sample = _normalized(context["material"][index], gx, gz)
 		var reference := _choice(layer["materials"], sample, "voxel")
-		for depth in range(mini(thickness, y + 1)):
-			cells[Vector3i(x, y - depth, z)] = {"voxel": reference, "orientation": 0}
+		for height in range(maxi(bottom, y - thickness + 1), mini(top, y + 1)):
+			cells[Vector3i(x, height - bottom, z)] = {"voxel": reference, "orientation": 0}
 		y -= thickness
-		if y < 0:
+		if y < bottom:
 			break
 
 
-# Finite region sampler. Global column coordinates preserve terrain seams.
-# Cross-region prefab arbitration remains a separate future concern.
 static func generate(root: String, biome: Dictionary, seed: String, size: Vector3i, origin: Vector2i = Vector2i.ZERO) -> Dictionary:
-	var graph := Biome.resolve(root, biome)
-	if graph.has("error"):
-		return graph
+	var prepared := prepare(root, biome)
+	if prepared.has("error"):
+		return prepared
+	return generate_region(prepared, seed, size, Vector3i(origin.x, 0, origin.y),
+		AABB(Vector3(origin.x, 0, origin.y), Vector3(size)))
+
+
+# Coordinates are global for sampling and arbitration, local in the returned cells.
+# A region can be a whole preview or an individual 16-cubed chunk.
+static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB) -> Dictionary:
 	if size.x <= 0 or size.y <= 0 or size.z <= 0:
 		return {"error": "Region dimensions must be positive."}
-	var contexts: Dictionary = {}
-	for id in graph["order"]:
-		var stream: String = seed if id == biome["id"] else seed + ":biome:" + str(id)
-		contexts[id] = _context(graph["definitions"][id], stream)
+	var graph: Dictionary = prepared["graph"]
+	var contexts := contexts_for(prepared, seed)
 	var cells: Dictionary = {}
 	var heights: Dictionary = {}
 	var dominant: Dictionary = {}
 	var influences: Dictionary = {}
+	var ceiling := int(bounds.end.y)
 	for x in range(size.x):
 		for z in range(size.z):
 			var gx := origin.x + x
-			var gz := origin.y + z
-			var weights := _influences(graph, contexts, gx, gz)
-			var elevation := 0.0
-			var maximum := -1.0
-			var selected: String = biome["id"]
-			for id in weights:
-				var context: Dictionary = contexts[id]
-				var height: Dictionary = context["data"]["height"]
-				var weight: float = weights[id]
-				elevation += weight * lerpf(height["minimum"], height["maximum"], _normalized(context["height"], gx, gz))
-				if weight > maximum:
-					maximum = weight
-					selected = id
-			var h := clampi(roundi(elevation), 1, size.y)
+			var gz := origin.z + z
 			var column := Vector2i(x, z)
-			heights[column] = h
-			dominant[column] = selected
-			influences[column] = weights
-			_column(cells, contexts[selected], x, z, gx, gz, h)
-	var placements: Array[Dictionary] = []
-	var reserved: Dictionary = {}
-	var cache: Dictionary = {}
+			var sample := sample_column(graph, contexts, gx, gz, ceiling)
+			heights[column] = sample["height"]
+			dominant[column] = sample["dominant"]
+			influences[column] = sample["weights"]
+			_column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y)
+	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells)
+	return {"cells": cells, "heights": heights, "placements": placements, "size": size,
+		"origin": Vector2i(origin.x, origin.z), "dominant": dominant, "influences": influences}
+
+
+# A candidate wins only if it has highest priority at EVERY occupied/carving
+# cell. This local arbitration intentionally allows holes instead of recursively
+# depending on arbitrarily distant candidates. A 3-radius halo includes every
+# possible competitor of every candidate touching the requested region.
+static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, cells: Dictionary) -> Array[Dictionary]:
+	var halo: int = prepared["radius"] * 3
+	var first := Vector2i(maxi(int(bounds.position.x), origin.x - halo), maxi(int(bounds.position.z), origin.z - halo))
+	var last := Vector2i(mini(int(bounds.end.x) - 1, origin.x + size.x - 1 + halo), mini(int(bounds.end.z) - 1, origin.z + size.z - 1 + halo))
+	var candidates: Array[Dictionary] = []
+	var winners: Dictionary = {}
+	var graph: Dictionary = prepared["graph"]
+	var samples: Dictionary = {}
 	for id in graph["order"]:
-		var error := _place_prefabs(root, contexts[id], size, origin, cells, heights, influences, reserved, cache, placements)
-		if not error.is_empty():
-			return {"error": error}
-	return {"cells": cells, "heights": heights, "placements": placements, "size": size, "origin": origin,
-		"dominant": dominant, "influences": influences}
+		var context: Dictionary = contexts[id]
+		var biome: Dictionary = context["data"]
+		for index in range(biome["prefabs"].size()):
+			var rule: Dictionary = biome["prefabs"][index]
+			var spacing := int(rule["spacing"])
+			var jitter := int(rule["jitter"])
+			var stream: String = context["stream"] + ":prefab:" + str(index)
+			for grid_x in range(floori(float(first.x - jitter) / spacing), floori(float(last.x + jitter) / spacing) + 1):
+				for grid_z in range(floori(float(first.y - jitter) / spacing), floori(float(last.y + jitter) / spacing) + 1):
+					var chance := _sample(stream + ":chance", grid_x, grid_z)
+					if chance >= float(rule["probability"]):
+						continue
+					var x := grid_x * spacing + floori(_sample(stream + ":x", grid_x, grid_z) * (2 * jitter + 1)) - jitter
+					var z := grid_z * spacing + floori(_sample(stream + ":z", grid_x, grid_z) * (2 * jitter + 1)) - jitter
+					if x < first.x or x > last.x or z < first.y or z > last.y:
+						continue
+					var column := Vector2i(x, z)
+					if not samples.has(column):
+						samples[column] = sample_column(graph, contexts, x, z, int(bounds.end.y))
+					var sample: Dictionary = samples[column]
+					var influence: float = sample["weights"].get(id, 0.0)
+					if chance >= float(rule["probability"]) * influence:
+						continue
+					var reference := _choice(rule["choices"], _sample(stream + ":choice", grid_x, grid_z), "prefab")
+					var rotations: Array = rule["rotations"]
+					var turn := int(rotations[floori(_sample(stream + ":rotation", grid_x, grid_z) * rotations.size())])
+					var anchor := Vector3i(x, sample["height"], z)
+					var placed := Prefab.placement(prepared["prefabs"][reference], anchor, turn)
+					if placed.is_empty():
+						continue
+					var valid := true
+					for cell in placed:
+						var point := Prefab.coordinate(cell["position"])
+						if not _inside(point, Vector3i(bounds.position), Vector3i(bounds.size)):
+							valid = false
+							break
+					if not valid:
+						continue
+					var identity := "%s:%d:%d" % [stream, grid_x, grid_z]
+					var priority := (seed + ":priority:" + identity).sha256_text() + identity
+					candidates.append({"priority": priority, "cells": placed, "prefab": reference, "anchor": anchor, "rotation": turn, "biome": id})
+					for cell in placed:
+						var point := Prefab.coordinate(cell["position"])
+						if not winners.has(point) or priority < winners[point]:
+							winners[point] = priority
+	var placements: Array[Dictionary] = []
+	for candidate in candidates:
+		var accepted := true
+		for cell in candidate["cells"]:
+			if winners[Prefab.coordinate(cell["position"])] != candidate["priority"]:
+				accepted = false
+				break
+		if not accepted:
+			continue
+		var touched := false
+		for cell in candidate["cells"]:
+			var point := Prefab.coordinate(cell["position"])
+			if not _inside(point, origin, size):
+				continue
+			touched = true
+			point -= origin
+			if cell["voxel"] == Prefab.AIR:
+				cells.erase(point)
+			else:
+				cells[point] = {"voxel": cell["voxel"], "orientation": int(cell["orientation"])}
+		if touched:
+			placements.append({"prefab": candidate["prefab"], "anchor": candidate["anchor"] - origin,
+				"rotation": candidate["rotation"], "biome": candidate["biome"]})
+	return placements
 
 
-static func _place_prefabs(root: String, context: Dictionary, size: Vector3i, origin: Vector2i, cells: Dictionary, heights: Dictionary, influences: Dictionary, reserved: Dictionary, cache: Dictionary, placements: Array[Dictionary]) -> String:
-	var biome: Dictionary = context["data"]
-	var seed: String = context["stream"]
-	for index in range(biome["prefabs"].size()):
-		var rule: Dictionary = biome["prefabs"][index]
-		var spacing := int(rule["spacing"])
-		var jitter := int(rule["jitter"])
-		var stream := seed + ":prefab:" + str(index)
-		for grid_x in range(floori(float(origin.x - jitter) / spacing), floori(float(origin.x + size.x - 1 + jitter) / spacing) + 1):
-			for grid_z in range(floori(float(origin.y - jitter) / spacing), floori(float(origin.y + size.z - 1 + jitter) / spacing) + 1):
-				var x := grid_x * spacing + floori(_sample(stream + ":x", grid_x, grid_z) * (2 * jitter + 1)) - jitter - origin.x
-				var z := grid_z * spacing + floori(_sample(stream + ":z", grid_x, grid_z) * (2 * jitter + 1)) - jitter - origin.y
-				var column := Vector2i(x, z)
-				if not heights.has(column):
-					continue
-				var influence: float = influences[column].get(biome["id"], 0.0)
-				if _sample(stream + ":chance", grid_x, grid_z) >= float(rule["probability"]) * influence:
-					continue
-				var reference := _choice(rule["choices"], _sample(stream + ":choice", grid_x, grid_z), "prefab")
-				if not cache.has(reference):
-					var loaded := Prefab.load_file(root, reference)
-					if loaded.has("error"):
-						return str(loaded["error"])
-					cache[reference] = loaded["data"]
-				var rotations: Array = rule["rotations"]
-				var turn := int(rotations[floori(_sample(stream + ":rotation", grid_x, grid_z) * rotations.size())])
-				var anchor := Vector3i(x, heights[column], z)
-				var placed := Prefab.placement(cache[reference], anchor, turn)
-				if placed.is_empty():
-					continue
-				var valid := true
-				for cell in placed:
-					var point := Prefab.coordinate(cell["position"])
-					if not Prefab.in_bounds(point, size) or reserved.has(point):
-						valid = false
-						break
-				if not valid:
-					continue
-				for cell in placed:
-					var point := Prefab.coordinate(cell["position"])
-					reserved[point] = true
-					if cell["voxel"] == Prefab.AIR:
-						cells.erase(point)
-					else:
-						cells[point] = {"voxel": cell["voxel"], "orientation": int(cell["orientation"])}
-				placements.append({"prefab": reference, "anchor": anchor, "rotation": turn, "biome": biome["id"]})
-	return ""
+static func _inside(point: Vector3i, origin: Vector3i, size: Vector3i) -> bool:
+	return Prefab.in_bounds(point - origin, size)

@@ -4,6 +4,8 @@ Python 3.11+ standard library, SQLite, no runtime dependencies. This is a local 
 
 ## Local setup
 
+See the repository [Windows HOWTO guides](../../docs/how-to/README.md) for step-by-step commands and troubleshooting. The commands below also work from the standalone archive.
+
 Run these commands from the repository root (or use account_server.py from the account service artifact):
 
     python applications/account_server/account_server.py --db accounts.sqlite3 add-server --name "Official 01" --endpoint ws://127.0.0.1:8765 --visibility official

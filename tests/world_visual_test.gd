@@ -10,7 +10,7 @@ func _initialize() -> void:
 
 
 func _wait(condition: Callable, reason: String) -> bool:
-	var deadline := Time.get_ticks_msec() + 10000
+	var deadline := Time.get_ticks_msec() + 30000
 	while not condition.call() and Time.get_ticks_msec() < deadline:
 		await process_frame
 	if not condition.call():
@@ -41,10 +41,15 @@ func _run() -> void:
 		view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		layout.add_child(view)
+		view._tabs.current_tab = 1
 		views.append(view)
 	var a := views[0]
 	var b := views[1]
 	if not await _wait(func() -> bool: return a._world_panel._current == "world-1" and b._world_panel._current == "world-1" and a._world_panel._members.item_count == 2 and b._world_panel._members.item_count == 2, "initial clients"):
+		return
+	if not await _wait(func() -> bool:
+		return a._exploration._ready_to_move and b._exploration._ready_to_move and a._exploration._avatars.has(b._identity) and b._exploration._avatars.has(a._identity),
+		"two local exploration observers"):
 		return
 	if not await _capture("worlds-locked"):
 		quit(1)
@@ -58,6 +63,17 @@ func _run() -> void:
 	a._world_panel._request_travel()
 	if not await _wait(func() -> bool: return a._world_panel._current == "world-2" and a._world_panel._members.item_count == 1 and b._world_panel._members.item_count == 1, "split"):
 		return
+	if not await _wait(func() -> bool:
+		return a._exploration._world_id == "world-2" and a._exploration._ready_to_move and a._exploration._chunks.size() >= 10 and b._exploration._ready_to_move and not b._exploration._avatars.has(a._identity) and not a._exploration._avatars.has(b._identity),
+		"cross-world chunks and visibility"):
+		return
+	a._tabs.current_tab = 0
+	b._tabs.current_tab = 0
+	if not await _capture("exploration-worlds-separated"):
+		quit(1)
+		return
+	a._tabs.current_tab = 1
+	b._tabs.current_tab = 1
 	a._input.text = "Hello from World 2!"
 	a._submit()
 	if not await _wait(func() -> bool: return b._chat.get_parsed_text().contains("Hello from World 2!"), "global chat"):

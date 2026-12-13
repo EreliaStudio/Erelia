@@ -158,11 +158,13 @@ with tempfile.TemporaryDirectory() as temp:
         if visual:
             (root / "build/evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env, graphical=True)
+            check_script("tests/exploration_test.gd", "EXPLORATION_TEST_PASSED", env, graphical=True)
         else:
             check_script("tests/protocol_test.gd", "PROTOCOL_TESTS_PASSED", env)
             check_script("tests/world_unit_test.gd", "WORLD_UNIT_TESTS_PASSED", env)
             check_script("tests/auth_boundary_test.gd", "AUTH_BOUNDARY_TESTS_PASSED", env)
             check_script("tests/multiplayer_test.gd", "MULTIPLAYER_TESTS_PASSED", env)
+            check_script("tests/exploration_test.gd", "EXPLORATION_TEST_PASSED", env)
             client = start([godot, "--headless", "--script", "tests/server_shutdown_test.gd"],
                            "shutdown", "SHUTDOWN_CLIENT_READY")
             stop(server_a)
@@ -203,6 +205,22 @@ with tempfile.TemporaryDirectory() as temp:
                 assert not state.execute("PRAGMA foreign_key_check").fetchall()
                 assert state.execute("SELECT COUNT(*) FROM players WHERE account_id LIKE 'offline-%' AND world_id='world-1'").fetchone()[0] == 10000
             print("SQLITE_STORAGE_TESTS_PASSED")
+            # A separate fresh flat world provides a guaranteed unobstructed
+            # path across chunk boundaries, in addition to the biome test.
+            flat = provision("Streaming fixture", 8768, "private")
+            env["TEST_SERVER_C"] = flat["server_id"]
+            flat_path = temp / "flat-worlds.json"
+            flat_path.write_text(json.dumps([{"id": "world-1", "name": "Flat streaming fixture"}]))
+            flat_env = dict(env, ERELIA_SERVER_ID=flat["server_id"],
+                            ERELIA_SERVER_SECRET=flat["server_secret"],
+                            ERELIA_WORLD_STATE=str(temp / "flat-state.sqlite3"),
+                            ERELIA_SERVER_CONFIG=str(flat_path), ERELIA_SERVER_SEED="flat-stream")
+            command = list(server_command)
+            if "--" not in command:
+                command.append("--")
+            command.append("--port=8768")
+            start(command, "flat-stream", "SERVER_READY", flat_env)
+            check_script("tests/chunk_stream_test.gd", "CHUNK_STREAM_TEST_PASSED", env)
     finally:
         for process in reversed(processes):
             stop(process)

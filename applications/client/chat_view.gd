@@ -2,6 +2,7 @@ extends Control
 
 const Connection = preload("res://applications/client/connection.gd")
 const Protocol = preload("res://shared/protocol.gd")
+const Exploration = preload("res://applications/client/exploration_view.gd")
 const WorldPanel = preload("res://applications/client/world_panel.gd")
 
 var _connection := Connection.new()
@@ -21,6 +22,9 @@ var _send := Button.new()
 var _pending: Dictionary = {}
 var _identity := ""
 var _world_panel := WorldPanel.new()
+var _exploration := Exploration.new()
+var _tabs := TabContainer.new()
+var _exploration_id := ""
 
 
 func _ready() -> void:
@@ -37,7 +41,7 @@ func _ready() -> void:
 	layout.add_theme_constant_override("separation", 10)
 	margin.add_child(layout)
 	var title := Label.new()
-	title.text = "ERELIA  |  0.0.8"
+	title.text = "ERELIA  |  0.0.9"
 	title.add_theme_font_size_override("font_size", 22)
 	layout.add_child(title)
 	var bar := HBoxContainer.new()
@@ -50,10 +54,16 @@ func _ready() -> void:
 	_connect.pressed.connect(_toggle_connection)
 	bar.add_child(_connect)
 	layout.add_child(_status)
+	_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(_tabs)
+	_exploration.name = "Explore"
+	_tabs.add_child(_exploration)
+	_exploration.configure(_connection)
 	var body := HBoxContainer.new()
+	body.name = "Worlds and Chat"
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 20)
-	layout.add_child(body)
+	_tabs.add_child(body)
 	body.add_child(_world_panel)
 	_world_panel.travel_requested.connect(_travel)
 	var logs := VBoxContainer.new()
@@ -164,10 +174,15 @@ func _on_message(message: Dictionary) -> void:
 				_input.editable = true
 				_send.disabled = false
 				_append(_console, "Assigned identity: " + _identity)
+				_exploration_id = _exploration.enter(_identity)
 			"players.changed":
 				_status.text = "Connected as %s | %d online" % [_identity, data["players"].size()]
 			"world.catalog", "world.changed", "world.presence":
 				_world_panel.apply_event(message["event"], data)
+				if message["event"] == "world.changed":
+					_exploration.change_world(data["world_id"])
+			"exploration.reset", "exploration.chunk", "exploration.unload", "exploration.players", "exploration.error":
+				_exploration.apply_event(message["event"], data)
 			"chat.message":
 				_append(_chat, "[%s] %s" % [data["sender"], data["text"]])
 	elif message.get("type") == "response":
@@ -176,6 +191,8 @@ func _on_message(message: Dictionary) -> void:
 			if not message["ok"]:
 				_leave(str(message["error"]["message"]))
 			return
+		if id == _exploration_id and not message["ok"]:
+			_exploration.show_error(str(message["error"]["message"]))
 		if not message["ok"]:
 			_append(_console, "Error: " + str(message["error"]["message"]))
 		elif _pending.has(id):

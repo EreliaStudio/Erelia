@@ -3,13 +3,15 @@
   "id": "world-3",
   "name": "World 3",
   "seed": "",
-  "generator": "flat",
+  "generator": "biome",
   "size": [
     256,
     128,
     256
   ],
-  "biomes": [],
+  "biomes": [
+    "biomes/meadow-region.json"
+  ],
   "prefabs": {},
   "minor_dungeons": [],
   "grand_dungeon": ""

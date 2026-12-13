@@ -16,6 +16,7 @@ func connect_to_server(url: String) -> Error:
 	if _active:
 		return ERR_ALREADY_IN_USE
 	socket = WebSocketPeer.new()
+	socket.inbound_buffer_size = 262144
 	var result := socket.connect_to_url(url)
 	if result == OK:
 		_active = true
@@ -51,7 +52,7 @@ func _process(_delta: float) -> void:
 				status_changed.emit("Connected")
 			while socket.get_available_packet_count() > 0:
 				var packet := socket.get_packet()
-				var message := Protocol.decode(packet)
+				var message := Protocol.decode(packet, Protocol.MAX_SERVER_PACKET_BYTES)
 				if socket.was_string_packet() and _valid_message(message):
 					received.emit(message)
 		WebSocketPeer.STATE_CONNECTING:

@@ -119,6 +119,33 @@ func _run() -> void:
 		if applied["cells"].get(anchor + Vector3i(0, -1, 0), {}).get("voxel") != "voxels/wood-block.json" or applied["cells"].has(anchor + Vector3i(0, -1, -1)):
 			_fail("anchor and explicit air applied")
 			return
+
+	# The same finite world must be byte-for-byte identical when sampled in
+	# independent 16-cubed chunks, even where an anchored prefab crosses
+	# horizontal AND vertical chunk boundaries.
+	flat["height"]["minimum"] = 16
+	flat["height"]["maximum"] = 16
+	var prepared := Generator.prepare(workspace, flat)
+	if prepared.has("error"):
+		_fail("prepare seam fixture")
+		return
+	var world_size := Vector3i(32, 32, 32)
+	var bounds := AABB(Vector3.ZERO, Vector3(world_size))
+	var complete := Generator.generate_region(prepared, "seams", world_size, Vector3i.ZERO, bounds)
+	var count := 0
+	for x in range(2):
+		for y in range(2):
+			for z in range(2):
+				var origin := Vector3i(x, y, z) * 16
+				var part := Generator.generate_region(prepared, "seams", Vector3i(16, 16, 16), origin, bounds)
+				count += part["cells"].size()
+				for cell in part["cells"]:
+					if complete["cells"].get(cell + origin) != part["cells"][cell]:
+						_fail("prefab or terrain chunk seam")
+						return
+	if count != complete["cells"].size() or complete["cells"].has(Vector3i(16, 15, 15)) or complete["cells"].get(Vector3i(16, 16, 16), {}).get("voxel") != "voxels/wood-block.json":
+		_fail("cross-boundary carving and anchored placement")
+		return
 	flat["prefabs"][0]["probability"] = 0
 	if not Generator.generate(workspace, flat, "test", Vector3i(12, 16, 12))["placements"].is_empty():
 		_fail("zero probability")

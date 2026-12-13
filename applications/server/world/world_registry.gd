@@ -72,6 +72,10 @@ func player(account_id: String) -> Player:
 	return _players.get(account_id) as Player
 
 
+func world(id: String) -> World:
+	return _worlds.get(id) as World
+
+
 func catalog() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for id in _order:
