@@ -66,11 +66,14 @@ func contains(coordinate: Vector3i) -> bool:
 func spawn() -> Vector3:
 	var x := int(dimensions.x / 2)
 	var z := int(dimensions.z / 2)
-	var height := mini(8, dimensions.y)
-	if not flat:
-		var contexts := Generator.contexts_for(prepared, seed)
-		height = Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)["height"]
-	return Vector3(x + 0.5, height, z + 0.5)
+	return Vector3(x + 0.5, surface_at(x, z), z + 0.5)
+
+
+func surface_at(x: int, z: int) -> int:
+	if flat:
+		return mini(8, dimensions.y)
+	var contexts := Generator.contexts_for(prepared, seed)
+	return int(Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)["height"])
 
 
 # Worker-only generation; published bytes are immutable.

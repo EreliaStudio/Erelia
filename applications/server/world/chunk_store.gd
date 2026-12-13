@@ -6,9 +6,15 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 var terrain := Terrain.new()
 var chunks: Dictionary = {}
 var pending: Dictionary = {}
+var _retry_at: Dictionary = {}
+
+
+func can_request(coordinate: Vector3i) -> bool:
+	return not chunks.has(coordinate) and not pending.has(coordinate) and Time.get_ticks_msec() >= int(_retry_at.get(coordinate, 0))
 
 
 func request(coordinate: Vector3i) -> void:
+	_retry_at.erase(coordinate)
 	var result: Array = [PackedByteArray(), ""]
 	var task := WorkerThreadPool.add_task(func() -> void:
 		var bytes := terrain.generate(coordinate)
@@ -27,6 +33,12 @@ func collect(wanted: Dictionary) -> void:
 		pending.erase(coordinate)
 		if wanted.has(coordinate) and entry["result"][0].size() == Chunk.BYTE_COUNT:
 			chunks[coordinate] = {"bytes": entry["result"][0], "wire": entry["result"][1]}
+		elif wanted.has(coordinate):
+			_retry_at[coordinate] = Time.get_ticks_msec() + 1000
+			push_warning("Chunk generation failed: " + str(coordinate))
+	for coordinate in _retry_at.keys():
+		if not wanted.has(coordinate):
+			_retry_at.erase(coordinate)
 	for coordinate in chunks.keys():
 		if not wanted.has(coordinate):
 			chunks.erase(coordinate)
@@ -37,6 +49,7 @@ func shutdown() -> void:
 		WorkerThreadPool.wait_for_task_completion(entry["task"])
 	pending.clear()
 	chunks.clear()
+	_retry_at.clear()
 
 
 func known(point: Vector3i) -> bool:

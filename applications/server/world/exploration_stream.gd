@@ -56,6 +56,7 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	# superimpose every capsule at exactly the same position.
 	spawn.x = clampf(spawn.x + 2.0 * (occupied % 4), 0.5, store.terrain.dimensions.x - 0.5)
 	spawn.z = clampf(spawn.z + 2.0 * int(occupied / 4), 0.5, store.terrain.dimensions.z - 0.5)
+	spawn.y = store.terrain.surface_at(floori(spawn.x), floori(spawn.z))
 	observer.reset(id, spawn)
 	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
 		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(Observer.RADIUS)})
@@ -122,7 +123,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 		store.collect(wanted)
 		in_flight += store.pending.size()
 		for coordinate in wanted:
-			if not store.chunks.has(coordinate) and not store.pending.has(coordinate):
+			if store.can_request(coordinate):
 				candidates.append({"world": id, "coordinate": coordinate, "priority": wanted[coordinate]})
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["priority"] < b["priority"])
 	for candidate in candidates:
