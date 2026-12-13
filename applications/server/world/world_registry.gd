@@ -4,6 +4,7 @@ const Definition = preload("res://applications/server/world/world_definition.gd"
 const World = preload("res://applications/server/world/world.gd")
 const Player = preload("res://applications/server/world/player.gd")
 const Catalog = preload("res://shared/world_catalog.gd")
+const ServerConfig = preload("res://shared/server_config.gd")
 const State = preload("res://applications/server/world/server_state.gd")
 
 var _worlds: Dictionary[String, World] = {}
@@ -15,7 +16,9 @@ var _unlock_pending := false
 
 
 func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
-	var loaded := Catalog.load_file(config_path)
+	var loaded := Catalog.load_file(config_path) if config_path.get_file() == "worlds.json" else ServerConfig.load_file(config_path)
+	if loaded.has("data") and not loaded["data"]["seed"].is_empty():
+		seed = loaded["data"]["seed"]
 	if loaded.has("error") or seed.is_empty():
 		push_error(str(loaded.get("error", "Missing server seed.")))
 		return ERR_INVALID_DATA
@@ -23,7 +26,7 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 		var id: String = item["id"]
 		var label: String = item["name"]
 		_order.append(id)
-		_worlds[id] = World.new(Definition.new(id, label, seed))
+		_worlds[id] = World.new(Definition.new(id, label, seed, item.get("definition", {}), item.get("features", {})))
 	return _state.initialize(state_path, server_id, seed, _order)
 
 
@@ -105,6 +108,8 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 		return {"error": "unknown_world"}
 	if not _state.is_unlocked(world_id):
 		return {"error": "world_locked"}
+	if not _worlds[world_id].definition.features.get("grand_dungeon", true):
+		return {"error": "grand_dungeon_disabled"}
 	if index + 1 == _order.size():
 		return {}
 	var next := _order[index + 1]

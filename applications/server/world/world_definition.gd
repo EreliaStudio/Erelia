@@ -3,9 +3,14 @@ extends RefCounted
 var id: String
 var label: String
 var seed: String
+var generation: Dictionary
+var features: Dictionary
 
 
-func _init(world_id: String, world_label: String, server_seed: String) -> void:
+func _init(world_id: String, world_label: String, server_seed: String, config: Dictionary = {}, flags: Dictionary = {}) -> void:
 	id = world_id
 	label = world_label
-	seed = JSON.stringify([server_seed, world_id]).sha256_text()
+	generation = config.duplicate(true)
+	features = flags.duplicate(true)
+	var fixed: String = generation.get("seed", "")
+	seed = JSON.stringify([server_seed, world_id]).sha256_text() if fixed.is_empty() else JSON.stringify(["fixed", fixed]).sha256_text()

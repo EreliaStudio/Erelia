@@ -1,7 +1,10 @@
 extends SceneTree
 
 const Studio = preload("res://applications/content_studio/studio.gd")
-const Catalog = preload("res://shared/world_catalog.gd")
+const ServerConfig = preload("res://shared/server_config.gd")
+const WorldConfig = preload("res://shared/world_config.gd")
+const Registry = preload("res://applications/server/world/world_registry.gd")
+
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -10,64 +13,97 @@ func _initialize() -> void:
 func _run() -> void:
 	var studio := Studio.new()
 	root.add_child(studio)
-	if studio._document.worlds.size() != 3:
-		_fail("default catalog")
+	var workspace := OS.get_environment("TEST_STUDIO_ROOT")
+	studio._creating = true
+	studio._workspace_selected(workspace)
+	if studio._server.get("floors", []).size() != 3 or studio._world_files.item_count != 3:
+		_fail("create workspace")
 		return
-	studio._name.text = "Greenhaven"
-	studio._apply()
 	studio._new_world()
-	studio._id.text = "world-2"
-	studio._name.text = "Duplicate"
-	studio._apply()
-	if studio._document.worlds.size() != 3 or not studio._status.text.contains("Duplicate ID"):
-		_fail("duplicate ID")
+	studio._world_id.text = "greenhaven"
+	studio._world_name.text = "Greenhaven"
+	studio._world_seed.text = "fixed-terrain"
+	studio._generator.select(1)
+	studio._references["biomes"].text = "biomes/forest.json"
+	studio._references["city"].text = "cities/greenhaven.json"
+	studio._prefabs.text = '{"biomes/forest.json":["prefabs/oak.json"]}'
+	studio._save_world()
+	if studio._world_file != "greenhaven.json" or studio._world_dirty:
+		_fail("save independent World")
 		return
-	studio._id.text = "crystal-reach"
-	studio._name.text = "Crystal Reach"
-	studio._apply()
-	if studio._document.worlds.size() != 4:
-		_fail("create")
+	studio._new_floor()
+	studio._floor_id.text = "floor-four"
+	for index in range(studio._world_ref.item_count):
+		if studio._world_ref.get_item_text(index) == "worlds/greenhaven.json":
+			studio._world_ref.select(index)
+	studio._flags["city"].set_pressed_no_signal(true)
+	studio._apply_floor()
+	if studio._server["floors"].size() != 4:
+		_fail("add floor")
 		return
-	studio._move(-1)
-	if studio._document.worlds[2]["id"] != "crystal-reach":
-		_fail("reorder")
+	studio._move_floor(-1)
+	if studio._server["floors"][2]["id"] != "floor-four":
+		_fail("move floor")
 		return
-	studio._select(3)
-	studio._remove()
-	studio._on_confirmed()
-	studio._confirm.hide()
-	if studio._document.worlds.size() != 3:
-		_fail("remove")
+	studio._new_floor()
+	studio._floor_id.text = "floor-five"
+	for index in range(studio._world_ref.item_count):
+		if studio._world_ref.get_item_text(index) == "worlds/greenhaven.json":
+			studio._world_ref.select(index)
+	studio._flags["city"].set_pressed_no_signal(false)
+	studio._flags["grand_dungeon"].set_pressed_no_signal(false)
+	studio._apply_floor()
+	studio._save_server()
+	var path := workspace.path_join("servers/official.json")
+	var result := ServerConfig.load_file(path)
+	if result.has("error") or result["worlds"].size() != 5 or studio._server_dirty:
+		_fail("save Server")
 		return
-	var path := OS.get_environment("TEST_STUDIO_CATALOG")
-	studio._save_to(path)
-	if studio._document.dirty or not FileAccess.file_exists(path):
-		_fail("save")
-		return
-	var loaded := Catalog.load_file(path)
-	if loaded.has("error") or loaded["worlds"] != studio._document.worlds:
-		_fail("round trip")
+	if result["worlds"][2]["definition"]["id"] != "greenhaven" or result["worlds"][4]["definition"]["id"] != "greenhaven":
+		_fail("reuse world definition")
 		return
 	var original := FileAccess.get_file_as_string(path)
-	if Catalog.save_file(path, [{"id": "bad id", "name": "Bad"}]).is_empty() or FileAccess.get_file_as_string(path) != original:
-		_fail("invalid save must preserve file")
+	var broken: Dictionary = result["data"].duplicate(true)
+	broken["floors"][0]["world"] = "worlds/missing.json"
+	if ServerConfig.save_file(path, broken).is_empty() or FileAccess.get_file_as_string(path) != original:
+		_fail("reject dangling world without replacing saved file")
 		return
-	if studio._document.open_file(path + ".missing").is_empty() or studio._document.worlds != loaded["worlds"]:
-		_fail("invalid open must preserve document")
+	broken = result["data"].duplicate(true)
+	broken["floors"][0]["id"] = broken["floors"][1]["id"]
+	if ServerConfig.save_file(path, broken).is_empty():
+		_fail("duplicate floor")
 		return
-	if studio._document.open_file(path) != "" or studio._document.worlds[0]["name"] != "Greenhaven":
-		_fail("reopen")
+	var registry := Registry.new()
+	if registry.initialize(path, workspace.path_join("studio-test.sqlite3"), "studio", "seed") != OK:
+		_fail("runtime load")
 		return
-	studio._render(2)
-	if DisplayServer.get_name() != "headless":
-		await process_frame
-		await RenderingServer.frame_post_draw
-		var image := root.get_texture().get_image()
-		if image == null or image.save_png("res://build/evidence/content-studio.png") != OK:
-			_fail("capture")
+	if registry.seed_for("floor-four") != registry.seed_for("floor-five"):
+		_fail("fixed seed reuse")
+		return
+	for id in ["world-1", "world-2", "floor-four", "world-3"]:
+		var unlocked := await registry.complete_grand_dungeon(id)
+		if not unlocked.has("unlocked"):
+			_fail("unlock floor chain")
 			return
+	if (await registry.complete_grand_dungeon("floor-five")).get("error") != "grand_dungeon_disabled":
+		_fail("feature flag")
+		return
+	if DisplayServer.get_name() != "headless":
+		studio._select_floor(2)
+		await _capture("studio-servers")
+		var tabs: TabContainer = studio.find_children("*", "TabContainer", true, false)[0]
+		tabs.current_tab = 1
+		await _capture("studio-worlds")
 	print("STUDIO_TESTS_PASSED")
 	quit()
+
+
+func _capture(name: String) -> void:
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	if image == null or image.save_png("res://build/evidence/" + name + ".png") != OK:
+		_fail("capture " + name)
 
 
 func _fail(reason: String) -> void:

@@ -9,8 +9,8 @@ root = pathlib.Path(__file__).resolve().parents[1]
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
 with tempfile.TemporaryDirectory() as temp:
-    path = pathlib.Path(temp) / "worlds.json"
-    env = dict(os.environ, TEST_STUDIO_CATALOG=str(path))
+    path = pathlib.Path(temp) / "servers" / "official.json"
+    env = dict(os.environ, TEST_STUDIO_ROOT=temp)
     command = [godot] + ([] if visual else ["--headless"]) + ["--script", "tests/studio_test.gd"]
     if visual:
         (root / "build/evidence").mkdir(parents=True, exist_ok=True)
@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
         raise RuntimeError("Studio validation failed")
     if not visual:
         # Start the production server with the real Studio output, not a second schema.
-        env.update(ERELIA_WORLD_CONFIG=str(path), ERELIA_WORLD_STATE=str(path.parent / "state.sqlite3"),
+        env.update(ERELIA_SERVER_CONFIG=str(path), ERELIA_WORLD_STATE=str(path.parent / "state.sqlite3"),
                    ERELIA_SERVER_ID="studio-test", ERELIA_SERVER_SECRET="unused-local-fixture")
         result = subprocess.run([godot, "--headless", "--quit-after", "60", "--", "--server", "--port=8777"],
                                 cwd=root, env=env, stdout=subprocess.PIPE,

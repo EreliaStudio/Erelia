@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as temp:
     env["TEST_WORLD_TRIGGER"] = str(temp / "complete-world")
     env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.sqlite3")
     env["TEST_STORAGE_LOCKED"] = str(temp / "storage-locked")
-    env["ERELIA_WORLD_CONFIG"] = "res://content/worlds.json"
+    env["ERELIA_SERVER_CONFIG"] = "res://content/servers/official.json"
     server_envs = {}
     server_commands = {}
 

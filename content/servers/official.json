@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "seed": "",
+  "floors": [
+    {
+      "id": "world-1",
+      "world": "worlds/world-1.json",
+      "features": {
+        "city": false,
+        "minor_dungeons": false,
+        "grand_dungeon": true,
+        "enemy_camps": false,
+        "outposts": false
+      }
+    },
+    {
+      "id": "world-2",
+      "world": "worlds/world-2.json",
+      "features": {
+        "city": false,
+        "minor_dungeons": false,
+        "grand_dungeon": true,
+        "enemy_camps": false,
+        "outposts": false
+      }
+    },
+    {
+      "id": "world-3",
+      "world": "worlds/world-3.json",
+      "features": {
+        "city": false,
+        "minor_dungeons": false,
+        "grand_dungeon": true,
+        "enemy_camps": false,
+        "outposts": false
+      }
+    }
+  ]
+}
