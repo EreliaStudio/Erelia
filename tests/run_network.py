@@ -75,6 +75,7 @@ with tempfile.TemporaryDirectory() as temp:
     env["ERELIA_ACCOUNT_URL"] = "http://127.0.0.1:8080"
     env["TEST_WORLD_TRIGGER"] = str(temp / "complete-world")
     env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.sqlite3")
+    env["TEST_STORAGE_LOCKED"] = str(temp / "storage-locked")
     env["ERELIA_WORLD_CONFIG"] = "res://content/worlds.json"
     server_envs = {}
     server_commands = {}
@@ -175,6 +176,27 @@ with tempfile.TemporaryDirectory() as temp:
             start(server_commands["A"], "world-restart", "SERVER_READY", server_envs["A"])
             check_script("tests/world_network_test.gd", "WORLD_RESTART_TESTS_PASSED",
                          dict(env, TEST_WORLD_RESTART="1"))
+            # Populate offline accounts without increasing the live roster.
+            state_path = server_envs["A"]["ERELIA_WORLD_STATE"]
+            with sqlite3.connect(state_path) as state:
+                state.executemany("INSERT INTO players VALUES (?, ?)",
+                                  [(f"offline-{index}", "world-1") for index in range(10000)])
+            storage_client = start([godot, "--headless", "--script", "tests/world_storage_test.gd"],
+                                   "storage-lock", "STORAGE_CLIENTS_READY")
+            trigger = pathlib.Path(env["TEST_STORAGE_LOCKED"])
+            with sqlite3.connect(state_path, timeout=5) as lock:
+                lock.execute("BEGIN IMMEDIATE")
+                trigger.touch()
+                wait_for(storage_client, logs[-1], "STORAGE_LOCK_TEST_PASSED")
+                lock.rollback()
+            trigger.unlink()
+            if storage_client.wait(timeout=20) or "STORAGE_RECOVERY_TEST_PASSED" not in logs[-1].read_text():
+                raise RuntimeError("Storage recovery failed")
+            with sqlite3.connect(state_path) as state:
+                assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                assert not state.execute("PRAGMA foreign_key_check").fetchall()
+                assert state.execute("SELECT COUNT(*) FROM players WHERE account_id LIKE 'offline-%' AND world_id='world-1'").fetchone()[0] == 10000
+            print("SQLITE_STORAGE_TESTS_PASSED")
     finally:
         for process in reversed(processes):
             stop(process)

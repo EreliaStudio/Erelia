@@ -44,6 +44,20 @@ func _run() -> void:
 	if isolated.initialize("res://content/worlds.json", path + ".other", "other", "other-seed") != OK or isolated.seed_for("world-1") == registry.seed_for("world-1") or isolated.catalog()[1]["unlocked"]:
 		_fail("isolated server and seed")
 		return
+	var migration_path := path.get_base_dir().path_join("legacy.sqlite3")
+	var legacy := FileAccess.open(migration_path.get_basename() + ".json", FileAccess.WRITE)
+	if legacy == null:
+		_fail("legacy fixture")
+		return
+	legacy.store_string(JSON.stringify({"version": 1, "server_id": "legacy", "seed": "frontier-fixture", "unlocked": ["world-1", "world-2"], "players": {"old": "world-2"}}))
+	legacy.close()
+	var migrated := Registry.new()
+	if migrated.initialize("res://content/worlds.json", migration_path, "legacy", "frontier-fixture") != OK:
+		_fail("legacy import")
+		return
+	if await migrated.join("old", "Old") != OK or migrated.player("old").world_id != "world-2" or not migrated.catalog()[1]["unlocked"]:
+		_fail("migration data")
+		return
 	print("WORLD_UNIT_TESTS_PASSED")
 	quit()
 
