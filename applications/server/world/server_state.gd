@@ -52,7 +52,7 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
 	var metadata: Array = db.query_result
-	var migrating := metadata.is_empty() or metadata[0]["version"] == 1
+	var migrating: bool = metadata.is_empty() or metadata[0]["version"] == 1
 	if metadata.is_empty():
 		if not db.query_with_bindings("INSERT INTO metadata VALUES (1,1,?,?);", [server_id, seed]) or not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,0);", [_starting_world]):
 			db.query("ROLLBACK;")
