@@ -5,6 +5,7 @@ const Session = preload("res://applications/server/session.gd")
 const Router = preload("res://applications/server/request_router.gd")
 const Commands = preload("res://applications/server/commands.gd")
 const Accounts = preload("res://shared/account_api.gd")
+const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
 const MAX_CONNECTIONS := 64
 const HANDSHAKE_TIMEOUT_MS := 15000
 
@@ -14,15 +15,30 @@ var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _router := Router.new()
 var _commands: Commands
+var _worlds := WorldRegistry.new()
 
 
 func start(port: int, address: String) -> Error:
 	if _server_id.is_empty() or _server_secret.is_empty() or address != "127.0.0.1":
 		push_error("Server credentials and a loopback listener are required. Use a WSS reverse proxy for remote access.")
 		return ERR_INVALID_PARAMETER
+	var config := OS.get_environment("ERELIA_WORLD_CONFIG")
+	if config.is_empty():
+		config = "res://content/worlds.json"
+	var state_path := OS.get_environment("ERELIA_WORLD_STATE")
+	if state_path.is_empty():
+		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"
+	var seed := OS.get_environment("ERELIA_SERVER_SEED")
+	if seed.is_empty():
+		seed = _server_id
+	var world_error := _worlds.initialize(config, state_path, _server_id, seed)
+	if world_error != OK:
+		push_error("Cannot initialize world state: " + error_string(world_error))
+		return world_error
 	_commands = Commands.new(_player_names)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
+	_router.register("world.travel", _travel)
 	var result := _listener.listen(port, address)
 	if result != OK:
 		push_error("Listen failed: %s" % error_string(result))
@@ -55,6 +71,8 @@ func _poll_session(session: Session) -> void:
 				socket.close(1008, "Authentication timeout")
 				return
 			for index in range(mini(socket.get_available_packet_count(), 20)):
+				if session.request_pending:
+					break
 				var packet := socket.get_packet()
 				if not session.allow_request():
 					socket.close(1008, "Rate limit")
@@ -64,7 +82,7 @@ func _poll_session(session: Session) -> void:
 					continue
 				var message := Protocol.decode(packet) if socket.was_string_packet() else {}
 				if session.opened:
-					_send(session, _router.dispatch(session.name, message))
+					_dispatch(session, message)
 				else:
 					_handle_join(session, message)
 		WebSocketPeer.STATE_CONNECTING:
@@ -72,6 +90,14 @@ func _poll_session(session: Session) -> void:
 				_remove(session)
 		WebSocketPeer.STATE_CLOSED:
 			_remove(session)
+
+
+func _dispatch(session: Session, message: Dictionary) -> void:
+	session.request_pending = true
+	var response := await _router.dispatch(session.account_id, message)
+	session.request_pending = false
+	if _sessions.has(session):
+		_send(session, response)
 
 
 func _handle_join(session: Session, message: Dictionary) -> void:
@@ -98,15 +124,33 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 			return
 	session.account_id = result["account_id"]
 	session.name = result["name"]
+	session.authenticating = true
+	session.request_pending = true
+	var result_code := await _worlds.join(session.account_id, session.name)
+	session.authenticating = false
+	session.request_pending = false
+	if not _sessions.has(session) or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		if result_code == OK:
+			_worlds.leave(session.account_id)
+		return
+	if result_code != OK:
+		_send(session, Protocol.failure(id, "storage_unavailable", "Cannot restore player state."))
+		return
 	session.opened = true
 	_send(session, Protocol.response(id, {}))
 	_send(session, Protocol.make_notification("session.welcome", {"name": session.name}))
+	_send(session, _catalog_notification())
+	_send_current_world(session)
+	_broadcast_presence(_worlds.player(session.account_id).world_id)
 	_broadcast(Protocol.make_notification("players.changed", {"players": Array(_player_names())}))
 
 
 func _remove(session: Session) -> void:
 	_sessions.erase(session)
 	if session.opened:
+		var previous := _worlds.leave(session.account_id)
+		if not previous.is_empty():
+			_broadcast_presence(previous)
 		_broadcast(Protocol.make_notification("players.changed", {"players": Array(_player_names())}))
 
 
@@ -118,14 +162,54 @@ func _player_names() -> PackedStringArray:
 	return names
 
 
-func _chat(identity: String, id: String, params: Dictionary) -> Dictionary:
+func _chat(account_id: String, id: String, params: Dictionary) -> Dictionary:
 	if params.size() != 1 or not Protocol.valid_text(params.get("text")):
 		return Protocol.failure(id, "invalid_arguments", "Expected a non-empty chat message (512 characters maximum).")
 	var text: String = params["text"]
 	if text.begins_with("/"):
 		return Protocol.failure(id, "invalid_arguments", "Use command.execute for commands.")
-	_broadcast(Protocol.make_notification("chat.message", {"sender": identity, "text": text}))
+	_broadcast(Protocol.make_notification("chat.message", {"sender": _worlds.player(account_id).display_name, "text": text}))
 	return Protocol.response(id, {})
+
+
+func _travel(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	if params.size() != 1 or not params.get("world_id") is String:
+		return Protocol.failure(id, "invalid_arguments", "Expected one destination World ID.")
+	var previous := _worlds.player(account_id).world_id
+	var destination: String = params["world_id"]
+	var failure := await _worlds.travel(account_id, destination)
+	if not failure.is_empty():
+		return Protocol.failure(id, failure, failure.replace("_", " ").capitalize())
+	for session in _sessions:
+		if session.opened and session.account_id == account_id:
+			_send_current_world(session)
+	_broadcast_presence(previous)
+	_broadcast_presence(destination)
+	return Protocol.response(id, {})
+
+
+func complete_grand_dungeon(world_id: String) -> Dictionary:
+	var result := await _worlds.complete_grand_dungeon(world_id)
+	if result.has("unlocked"):
+		_broadcast(_catalog_notification())
+	return result
+
+
+func _catalog_notification() -> Dictionary:
+	return Protocol.make_notification("world.catalog", {"worlds": _worlds.catalog()})
+
+
+func _send_current_world(session: Session) -> void:
+	var world_id := _worlds.player(session.account_id).world_id
+	_send(session, Protocol.make_notification("world.changed", {"world_id": world_id}))
+
+
+func _broadcast_presence(world_id: String) -> void:
+	var message := Protocol.make_notification("world.presence", {
+		"world_id": world_id, "players": _worlds.presence(world_id)})
+	for session in _sessions:
+		if session.opened and _worlds.player(session.account_id).world_id == world_id:
+			_send(session, message)
 
 
 func _send(session: Session, message: Dictionary) -> void:

@@ -1,0 +1,67 @@
+extends SceneTree
+
+const Registry = preload("res://applications/server/world/world_registry.gd")
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var path := OS.get_environment("TEST_WORLD_UNIT_STATE")
+	var registry := Registry.new()
+	if registry.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK:
+		_fail("initialize")
+		return
+	if registry.seed_for("world-1") != "420262a761e915e2aa76ce2020d9108476b0a89d54e78b83cbee9d542fd93c27":
+		_fail("stable seed")
+		return
+	if registry.seed_for("world-1") == registry.seed_for("world-2"):
+		_fail("different World IDs")
+		return
+	if await registry.join("account", "Player") != OK or registry.player("account").world_id != "world-1":
+		_fail("initial membership")
+		return
+	if await registry.travel("account", "world-2") != "world_locked" or (await registry.complete_grand_dungeon("world-2")).get("error") != "world_locked":
+		_fail("locked World")
+		return
+	if (await registry.complete_grand_dungeon("world-1")).get("unlocked") != "world-2" or not (await registry.complete_grand_dungeon("world-1")).is_empty():
+		_fail("unlock idempotence")
+		return
+	if await registry.travel("account", "world-2") != "" or registry.presence("world-1").size() != 0 or registry.presence("world-2") != ["Player"]:
+		_fail("transfer membership")
+		return
+	registry.leave("account")
+	var restored := Registry.new()
+	if restored.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK or await restored.join("account", "Player") != OK or restored.player("account").world_id != "world-2":
+		_fail("restore state")
+		return
+	var incompatible := Registry.new()
+	if incompatible.initialize("res://content/worlds.json", path, "unit", "other-seed") == OK:
+		_fail("reject changed seed")
+		return
+	var isolated := Registry.new()
+	if isolated.initialize("res://content/worlds.json", path + ".other", "other", "other-seed") != OK or isolated.seed_for("world-1") == registry.seed_for("world-1") or isolated.catalog()[1]["unlocked"]:
+		_fail("isolated server and seed")
+		return
+	var migration_path := path.get_base_dir().path_join("legacy.sqlite3")
+	var legacy := FileAccess.open(migration_path.get_basename() + ".json", FileAccess.WRITE)
+	if legacy == null:
+		_fail("legacy fixture")
+		return
+	legacy.store_string(JSON.stringify({"version": 1, "server_id": "legacy", "seed": "frontier-fixture", "unlocked": ["world-1", "world-2"], "players": {"old": "world-2"}}))
+	legacy.close()
+	var migrated := Registry.new()
+	if migrated.initialize("res://content/worlds.json", migration_path, "legacy", "frontier-fixture") != OK:
+		_fail("legacy import")
+		return
+	if await migrated.join("old", "Old") != OK or migrated.player("old").world_id != "world-2" or not migrated.catalog()[1]["unlocked"]:
+		_fail("migration data")
+		return
+	print("WORLD_UNIT_TESTS_PASSED")
+	quit()
+
+
+func _fail(reason: String) -> void:
+	push_error("World unit test: " + reason)
+	quit(1)

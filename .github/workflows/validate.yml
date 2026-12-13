@@ -30,10 +30,14 @@ jobs:
           unzip -q "$templates"
           mkdir -p "$HOME/.local/share/godot/export_templates/$v.stable"
           mv templates/* "$HOME/.local/share/godot/export_templates/$v.stable/"
+      - name: Install pinned SQLite extension
+        run: python3 tools/install_sqlite.py
       - name: Import and check source
         run: |
           set -o pipefail
-          "$GODOT" --headless --import 2>&1 | tee import.log
+          # Godot #111048: immediate cold import exit can race extension documentation.
+          # Let the editor finish scanning and generating help before a normal exit.
+          "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"

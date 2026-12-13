@@ -1,0 +1,19 @@
+extends RefCounted
+
+const Definition = preload("res://applications/server/world/world_definition.gd")
+const Player = preload("res://applications/server/world/player.gd")
+
+var definition: Definition
+var members: Dictionary[String, Player] = {}
+
+
+func _init(value: Definition) -> void:
+	definition = value
+
+
+func player_names() -> Array[String]:
+	var names: Array[String] = []
+	for player in members.values():
+		names.append(player.display_name)
+	names.sort()
+	return names

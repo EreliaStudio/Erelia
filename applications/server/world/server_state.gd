@@ -1,0 +1,168 @@
+extends RefCounted
+
+var _path: String
+var _unlocked: Array[String] = []
+var _starting_world: String
+
+
+func initialize(path: String, server_id: String, seed: String, world_ids: Array[String]) -> Error:
+	_path = ProjectSettings.globalize_path(path)
+	_starting_world = world_ids[0]
+	var error := DirAccess.make_dir_recursive_absolute(_path.get_base_dir())
+	if error != OK and error != ERR_ALREADY_EXISTS:
+		return error
+	var db := _open()
+	if db == null:
+		return ERR_CANT_OPEN
+	var result := _initialize_database(db, server_id, seed, world_ids)
+	db.close_db()
+	return result
+
+
+func _open() -> Object:
+	if not ClassDB.class_exists("SQLite"):
+		push_error("Missing Godot SQLite extension. Run tools/install_sqlite.py.")
+		return null
+	var db: Object = ClassDB.instantiate("SQLite")
+	db.path = _path
+	db.default_extension = ""
+	db.foreign_keys = true
+	db.verbosity_level = 0
+	if not db.open_db():
+		return null
+	if not db.query("PRAGMA busy_timeout=1000;") or not db.query("PRAGMA synchronous=EXTRA;"):
+		db.close_db()
+		return null
+	return db
+
+
+func _initialize_database(db: Object, server_id: String, seed: String, world_ids: Array[String]) -> Error:
+	# SQLite 3.49.1 is affected by the WAL-reset bug. Use rollback journaling
+	# until the bundled engine has a verified fix.
+	if not db.query("PRAGMA journal_mode=DELETE;") or db.query_result.size() != 1 or db.query_result[0]["journal_mode"] != "delete":
+		return ERR_CANT_CREATE
+	if not db.query("BEGIN IMMEDIATE;"):
+		return ERR_CANT_CREATE
+	if not db.query("CREATE TABLE IF NOT EXISTS metadata (singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL, server_id TEXT NOT NULL, seed TEXT NOT NULL);") or not db.query("CREATE TABLE IF NOT EXISTS unlocked_worlds (world_id TEXT PRIMARY KEY NOT NULL, ordinal INTEGER NOT NULL UNIQUE CHECK(ordinal>=0));") or not db.query("CREATE TABLE IF NOT EXISTS players (account_id TEXT PRIMARY KEY NOT NULL, world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id));"):
+		db.query("ROLLBACK;")
+		return ERR_CANT_CREATE
+	if not db.query("SELECT version, server_id, seed FROM metadata WHERE singleton=1;"):
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	var metadata: Array = db.query_result
+	if metadata.is_empty():
+		if not db.query_with_bindings("INSERT INTO metadata VALUES (1,1,?,?);", [server_id, seed]) or not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,0);", [_starting_world]):
+			db.query("ROLLBACK;")
+			return ERR_CANT_CREATE
+		# Earlier review builds used JSON. Never silently discard a legacy save.
+		var legacy := _path.get_basename() + ".json"
+		if FileAccess.file_exists(legacy) and not _import_legacy(db, legacy, server_id, seed, world_ids):
+			db.query("ROLLBACK;")
+			return ERR_INVALID_DATA
+	elif metadata[0]["version"] != 1 or metadata[0]["server_id"] != server_id or metadata[0]["seed"] != seed:
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	if not db.query("SELECT world_id, ordinal FROM unlocked_worlds ORDER BY ordinal;"):
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	var rows: Array = db.query_result
+	if rows.is_empty() or rows.size() > world_ids.size():
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	var unlocked: Array[String] = []
+	for index in range(rows.size()):
+		if rows[index]["world_id"] != world_ids[index] or rows[index]["ordinal"] != index:
+			db.query("ROLLBACK;")
+			return ERR_INVALID_DATA
+		unlocked.append(world_ids[index])
+	if not db.query("PRAGMA foreign_key_check;") or not db.query_result.is_empty():
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	if not db.query("COMMIT;"):
+		db.query("ROLLBACK;")
+		return ERR_CANT_CREATE
+	_unlocked = unlocked
+	return OK
+
+
+func _import_legacy(db: Object, path: String, server_id: String, seed: String, world_ids: Array[String]) -> bool:
+	var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not value is Dictionary or value.get("version") != 1 or value.get("server_id") != server_id or value.get("seed") != seed:
+		return false
+	var unlocked: Variant = value.get("unlocked")
+	var players: Variant = value.get("players")
+	if not unlocked is Array or unlocked.is_empty() or unlocked.size() > world_ids.size() or not players is Dictionary:
+		return false
+	for index in range(unlocked.size()):
+		if unlocked[index] != world_ids[index]:
+			return false
+		if index > 0 and not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_ids[index], index]):
+			return false
+	for account in players:
+		if not account is String or not players[account] is String or not players[account] in unlocked:
+			return false
+		if not db.query_with_bindings("INSERT INTO players VALUES (?,?);", [account, players[account]]):
+			return false
+	return true
+
+
+func is_unlocked(world_id: String) -> bool:
+	return world_id in _unlocked
+
+
+func restore_player(account_id: String) -> Dictionary:
+	return await _run(_restore.bind(account_id))
+
+
+func save_location(account_id: String, world_id: String) -> Error:
+	var result := await _run(_save.bind(account_id, world_id))
+	return result["error"]
+
+
+func unlock(world_id: String) -> Error:
+	if is_unlocked(world_id):
+		return OK
+	var result := await _run(_unlock.bind(world_id, _unlocked.size()))
+	if result["error"] == OK:
+		_unlocked.append(world_id)
+	return result["error"]
+
+
+# One result slot per task; only read after the worker has completed.
+func _run(operation: Callable) -> Dictionary:
+	var slot: Array[Dictionary] = [{}]
+	var task := WorkerThreadPool.add_task(_execute.bind(operation, slot))
+	var tree := Engine.get_main_loop() as SceneTree
+	while not WorkerThreadPool.is_task_completed(task):
+		await tree.process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	return slot[0]
+
+
+func _execute(operation: Callable, slot: Array[Dictionary]) -> void:
+	var db := _open()
+	if db == null:
+		slot[0] = {"error": ERR_CANT_OPEN}
+		return
+	slot[0] = operation.call(db)
+	db.close_db()
+
+
+func _restore(db: Object, account_id: String) -> Dictionary:
+	if not db.query_with_bindings("SELECT world_id FROM players WHERE account_id=?;", [account_id]):
+		return {"error": ERR_INVALID_DATA}
+	if db.query_result.size() == 1:
+		return {"error": OK, "world_id": db.query_result[0]["world_id"]}
+	if not db.query_with_bindings("INSERT INTO players VALUES (?,?);", [account_id, _starting_world]):
+		return {"error": ERR_CANT_CREATE}
+	return {"error": OK, "world_id": _starting_world}
+
+
+func _save(db: Object, account_id: String, world_id: String) -> Dictionary:
+	var success: bool = db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id])
+	return {"error": OK if success else ERR_CANT_CREATE}
+
+
+func _unlock(db: Object, world_id: String, ordinal: int) -> Dictionary:
+	var success: bool = db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal])
+	return {"error": OK if success else ERR_CANT_CREATE}
