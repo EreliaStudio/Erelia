@@ -16,7 +16,7 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._prefab_editor
-	if editor.files.item_count != 3 or editor._palette.item_count != 9:
+	if editor.files.item_count != 3 or editor._palette.item_count != 12:
 		_fail("sample workspace")
 		return
 	for id in ["cottage", "tree", "rock"]:

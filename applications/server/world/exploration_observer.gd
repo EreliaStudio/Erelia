@@ -78,6 +78,8 @@ func _spawn(store: Store) -> void:
 				if gx < 0 or gz < 0 or gx >= store.terrain.dimensions.x or gz >= store.terrain.dimensions.z:
 					continue
 				var height := store.terrain.surface_at(gx, gz)
+				if height <= 0:
+					continue
 				for y in range(9):
 					var candidate := Vector3(gx + 0.5, height + y + 0.04, gz + 0.5)
 					if store.region_known(candidate) and motion.place(candidate):

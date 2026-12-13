@@ -76,6 +76,8 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	spawn.x = clampf(spawn.x + 2.0 * (occupied % 4), 0.5, store.terrain.dimensions.x - 0.5)
 	spawn.z = clampf(spawn.z + 2.0 * int(occupied / 4), 0.5, store.terrain.dimensions.z - 0.5)
 	spawn.y = store.terrain.surface_at(floori(spawn.x), floori(spawn.z))
+	if spawn.y <= 0 or (store.terrain.floating and not store.terrain.layout.spawn_reserved(floori(spawn.x), floori(spawn.z))):
+		spawn = store.terrain.spawn()
 	observer.reset(id, spawn, store, saved)
 	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
 		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)})

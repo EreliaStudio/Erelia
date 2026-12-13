@@ -16,9 +16,13 @@ with tempfile.TemporaryDirectory() as temp:
     if visual:
         (root / "build/evidence").mkdir(parents=True, exist_ok=True)
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
-    result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, timeout=60)
-    print(result.stdout)
+    try:
+        result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=60)
+    except subprocess.TimeoutExpired as error:
+        print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
+        raise
+    print(result.stdout, flush=True)
     if result.returncode or "STUDIO_TESTS_PASSED" not in result.stdout or "SCRIPT ERROR" in result.stdout:
         raise RuntimeError("Studio validation failed")
     if not visual:
