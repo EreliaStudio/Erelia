@@ -41,6 +41,7 @@ func _run() -> void:
 		view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		layout.add_child(view)
+		view._tabs.current_tab = 1
 		views.append(view)
 	var a := views[0]
 	var b := views[1]

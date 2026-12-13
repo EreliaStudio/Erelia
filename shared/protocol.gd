@@ -2,6 +2,7 @@ extends RefCounted
 
 const VERSION := 1
 const MAX_PACKET_BYTES := 4096
+const MAX_SERVER_PACKET_BYTES := 16384
 const MAX_TEXT_LENGTH := 512
 const MAX_ID_LENGTH := 64
 
@@ -23,8 +24,8 @@ static func make_notification(event: String, data: Dictionary) -> Dictionary:
 	return {"v": VERSION, "type": "notification", "event": event, "data": data}
 
 
-static func decode(packet: PackedByteArray) -> Dictionary:
-	if packet.size() > MAX_PACKET_BYTES:
+static func decode(packet: PackedByteArray, limit: int = MAX_PACKET_BYTES) -> Dictionary:
+	if packet.size() > limit:
 		return {}
 	var json := JSON.new()
 	if json.parse(packet.get_string_from_utf8()) != OK or not json.data is Dictionary:

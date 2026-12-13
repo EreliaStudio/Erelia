@@ -158,11 +158,13 @@ with tempfile.TemporaryDirectory() as temp:
         if visual:
             (root / "build/evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env, graphical=True)
+            check_script("tests/exploration_test.gd", "EXPLORATION_TEST_PASSED", env, graphical=True)
         else:
             check_script("tests/protocol_test.gd", "PROTOCOL_TESTS_PASSED", env)
             check_script("tests/world_unit_test.gd", "WORLD_UNIT_TESTS_PASSED", env)
             check_script("tests/auth_boundary_test.gd", "AUTH_BOUNDARY_TESTS_PASSED", env)
             check_script("tests/multiplayer_test.gd", "MULTIPLAYER_TESTS_PASSED", env)
+            check_script("tests/exploration_test.gd", "EXPLORATION_TEST_PASSED", env)
             client = start([godot, "--headless", "--script", "tests/server_shutdown_test.gd"],
                            "shutdown", "SHUTDOWN_CLIENT_READY")
             stop(server_a)

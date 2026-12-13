@@ -6,6 +6,7 @@ const Router = preload("res://applications/server/request_router.gd")
 const Commands = preload("res://applications/server/commands.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
+const Exploration = preload("res://applications/server/world/exploration_stream.gd")
 const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
 const MAX_CONNECTIONS := 64
 const HANDSHAKE_TIMEOUT_MS := 15000
@@ -17,6 +18,7 @@ var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _router := Router.new()
 var _commands: Commands
 var _worlds := WorldRegistry.new()
+var _exploration := Exploration.new()
 
 
 func start(port: int, address: String) -> Error:
@@ -38,10 +40,16 @@ func start(port: int, address: String) -> Error:
 	if world_error != OK:
 		push_error("Cannot initialize world state: " + error_string(world_error))
 		return world_error
+	var content_root := ContentRoot.installed()
+	if config.get_base_dir().get_file() == "servers":
+		content_root = config.get_base_dir().get_base_dir()
+	_exploration.configure(content_root)
 	_commands = Commands.new(_player_names)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
 	_router.register("world.travel", _travel)
+	_router.register("exploration.enter", _enter_exploration)
+	_router.register("exploration.input", _exploration_input)
 	var result := _listener.listen(port, address)
 	if result != OK:
 		push_error("Listen failed: %s" % error_string(result))
@@ -50,7 +58,7 @@ func start(port: int, address: String) -> Error:
 	return result
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	while _listener.is_connection_available():
 		var stream := _listener.take_connection()
 		if _sessions.size() >= MAX_CONNECTIONS:
@@ -63,6 +71,36 @@ func _process(_delta: float) -> void:
 			_sessions.append(Session.new(socket))
 	for session in _sessions.duplicate():
 		_poll_session(session)
+	_exploration.update(delta, _sessions, _worlds, _send)
+
+
+func _exit_tree() -> void:
+	_exploration.shutdown()
+
+
+func _session_for(account_id: String) -> Session:
+	for session in _sessions:
+		if session.opened and session.account_id == account_id:
+			return session
+	return null
+
+
+func _enter_exploration(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	if params.size() != 1 or not params.get("revision") is String or params["revision"].length() != 64:
+		return Protocol.failure(id, "invalid_arguments", "Expected shared content revision.")
+	var session := _session_for(account_id)
+	if session == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send)
+	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _exploration_input(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var error := _exploration.input(session, params)
+	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
 func _poll_session(session: Session) -> void:
