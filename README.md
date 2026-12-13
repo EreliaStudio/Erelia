@@ -1,6 +1,6 @@
 # Erelia v0.0.9 — World streaming and exploration
 
-For Windows local play, extract the combined `EreliaLocalServers-Windows-x64` artifact and double-click `Start Erelia Servers.cmd`. It provisions and persists local credentials and starts both services. Python 3.11+ is required. Keep its `data/` directory across upgrades. The client password minimum is eight characters; the existing scrypt hashing and rate limits remain unchanged. This local service is not public-hosting ready.
+For local Windows operation, see the [HOWTO guides](docs/how-to/README.md) for copyable startup, restart and diagnostic commands.
 
 See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
 

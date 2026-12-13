@@ -7,5 +7,3 @@ __pycache__/
 .env
 
 /addons/godot-sqlite/
-
-server-credentials.json

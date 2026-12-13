@@ -72,7 +72,7 @@ func _show_login(message: String = "") -> void:
 	_new_page("ERELIA")
 	_status.text = message if not message.is_empty() else "Connect to your Erelia account"
 	_email = _field("Email", "player@example.com")
-	_password = _field("Password", "At least 8 characters", true)
+	_password = _field("Password", "At least 15 characters", true)
 	_password.max_length = 128
 	var buttons := HBoxContainer.new()
 	_page.add_child(buttons)
@@ -84,9 +84,6 @@ func _show_login(message: String = "") -> void:
 
 func _authenticate(register: bool) -> void:
 	if _busy:
-		return
-	if _password.text.length() < 8:
-		_status.text = "Password must contain at least 8 characters."
 		return
 	_busy = true
 	_status.text = "Connecting to account service..."

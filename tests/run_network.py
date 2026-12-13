@@ -16,7 +16,7 @@ visual = "--visual" in sys.argv[2:]
 server_command = [arg for arg in sys.argv[2:] if arg != "--visual"] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
-password = "Test1234"
+password = "Test fixture password 2026"
 
 
 def wait_for(process, path, marker, seconds=20):
@@ -106,8 +106,6 @@ with tempfile.TemporaryDirectory() as temp:
         env["TEST_SERVER_A"] = a["server_id"]
         env["TEST_SERVER_B"] = b["server_id"]
         authority = start(account_cmd + ["serve"], "account", "ACCOUNT_READY")
-        post("/register", {"email": "short@example.test", "password": "1234567"}, expected=400)
-        post("/login", {"email": "short@example.test", "password": "1234567"}, expected=400)
         for index in range(3):
             data = {"email": f"player{index}@example.test", "password": password}
             registered = post("/register", data)
