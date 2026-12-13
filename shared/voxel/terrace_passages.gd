@@ -42,8 +42,9 @@ func _inside(point: Vector2i, origin: Vector2i) -> bool:
 	return local.x >= 0 and local.y >= 0 and local.x < TILE and local.y < TILE
 
 
-# The lower landing is untouched; the three rising cells are cut INTO the
-# upper plateau. Their original bottoms must extend below the new floor.
+# The lower landing is untouched. The first rising cell sits on the lower
+# plateau; the next two occupy the original cliff. The final landing is
+# untouched on the upper plateau. All rising cells require solid support.
 func _candidate(start: Vector2i, orientation: int, origin: Vector2i, stair: bool) -> Dictionary:
 	var direction: Vector2i = DIRECTIONS[orientation]
 	var lateral := Vector2i(-direction.y, direction.x)
@@ -59,7 +60,7 @@ func _candidate(start: Vector2i, orientation: int, origin: Vector2i, stair: bool
 			if not _inside(point, origin) or _reserved.call(point.x, point.y):
 				return {}
 			var column: Dictionary = _base.call(point.x, point.y)
-			if int(column["height"]) != (low if distance == 0 else high):
+			if int(column["height"]) != (low if distance <= 1 else high):
 				return {}
 			if distance > 0 and distance <= RISE:
 				if int(column["bottom"]) > low + distance - 2:
@@ -85,8 +86,9 @@ func _plan(tile: Vector2i) -> Dictionary:
 				continue
 			for orientation in range(4):
 				var direction: Vector2i = DIRECTIONS[orientation]
-				var next := start + direction
-				if int(_base.call(next.x, next.y)["height"]) != int(lower["height"]) + RISE:
+				var first := start + direction
+				var next := first + direction
+				if int(_base.call(first.x, first.y)["height"]) != int(lower["height"]) or int(_base.call(next.x, next.y)["height"]) != int(lower["height"]) + RISE:
 					continue
 				var candidate := _candidate(start, orientation, origin, stair)
 				if candidate.is_empty():

@@ -223,7 +223,7 @@ func _test_passages() -> bool:
 		var base := func(x: int, z: int) -> Dictionary:
 			var offset := Vector2i(x, z) - start
 			var distance := offset.x * direction.x + offset.y * direction.y
-			return {"height": 30 if distance <= 0 else 33, "bottom": 20}
+			return {"height": 30 if distance <= 1 else 33, "bottom": 20}
 		var reserve := func(_x: int, _z: int) -> bool: return false
 		var planner := Passages.new()
 		planner.configure(base, reserve, "passage-test")
@@ -239,8 +239,13 @@ func _test_passages() -> bool:
 					if distance in [0, 4]:
 						if cell.has("transition"):
 							return false
-					elif cell["height"] != 30 + distance or cell["orientation"] != orientation or cell["transition"] != ("stair" if stair else "slope"):
-						return false
+					else:
+						if cell["height"] != 30 + distance or cell["orientation"] != orientation or cell["transition"] != ("stair" if stair else "slope"):
+							return false
+						var point := start + direction * distance + lateral * width
+						var original: Dictionary = base.call(point.x, point.y)
+						if original["height"] != (30 if distance == 1 else 33):
+							return false
 		var blocked := func(x: int, z: int) -> bool: return Vector2i(x, z) == start + direction
 		planner.configure(base, blocked, "passage-test")
 		if not planner._candidate(start, orientation, origin, false).is_empty():
@@ -264,8 +269,8 @@ func _test_traversal() -> bool:
 	var reserve := func(_x: int, _z: int) -> bool: return false
 	var planner := Passages.new()
 	planner.configure(base, reserve, "native-course")
-	var changes := planner._candidate(Vector2i(3, 2), 0, Vector2i.ZERO, false)
-	changes.merge(planner._candidate(Vector2i(3, 8), 0, Vector2i.ZERO, true))
+	var changes := planner._candidate(Vector2i(2, 2), 0, Vector2i.ZERO, false)
+	changes.merge(planner._candidate(Vector2i(2, 8), 0, Vector2i.ZERO, true))
 	if changes.size() != 20:
 		return false
 	var cells: Dictionary = {}
