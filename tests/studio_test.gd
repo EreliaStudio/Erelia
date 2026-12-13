@@ -25,15 +25,34 @@ func _run() -> void:
 	if tabs.get_tab_count() != 6 or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
 		return
+	editor._load_world("world-2.json")
+	if editor._generator.selected != 2 or int(editor._island_fields["count"].value) != 3:
+		_fail("floating island authoring fields")
+		return
+	editor._preview_world()
+	if editor._overview._preview._model.mesh == null:
+		_fail("world overview geometry")
+		return
+	if DisplayServer.get_name() != "headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var preview_image := editor._preview_dialog.get_texture().get_image()
+		if preview_image == null or preview_image.save_png("res://build/evidence/studio-world-overview.png") != OK:
+			_fail("world overview capture")
+			return
+	editor._preview_dialog.hide()
 	editor._new_world()
 	editor._world_id.text = "greenhaven"
 	editor._world_name.text = "Greenhaven"
 	editor._world_seed.text = "fixed-terrain"
-	editor._generator.select(1)
+	editor._generator.select(2)
+	editor._island_fields["count"].value = 2
 	editor._references["biomes"].text = "biomes/forest.json"
 	editor._prefabs.text = '{"biomes/forest.json":["prefabs/oak.json"]}'
 	editor._save_world()
-	if editor._world_file != "greenhaven.json" or editor._world_dirty:
+	if editor._world_file != "greenhaven.json" or editor._world_dirty or editor._world.get("islands", {}).get("count") != 2:
 		_fail("save independent World")
 		return
 	editor._city_interval.value = 2

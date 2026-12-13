@@ -1,0 +1,199 @@
+extends SceneTree
+
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Config = preload("res://shared/world_config.gd")
+const Generator = preload("res://shared/voxel/biome_generator.gd")
+const Renderer = preload("res://applications/client/chunk_renderer.gd")
+const Geometry = preload("res://shared/voxel/collision_geometry.gd")
+
+var _catalog: Dictionary
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _configuration() -> Dictionary:
+	var config := Config.create("island-fixture", "Island fixture")
+	config["generator"] = "floating"
+	config["size"] = [64, 64, 64]
+	config["biomes"] = ["biomes/forest-region.json"]
+	config["islands"] = {"count": 1, "altitude": 28, "depth": 14, "relief": 8, "roughness": 0.18}
+	return config
+
+
+func _run() -> void:
+	_catalog = Chunk.catalog("res://content")
+	var config := _configuration()
+	var terrain := Terrain.new()
+	var error := terrain.configure("res://content", config, "island-test", _catalog)
+	if not error.is_empty():
+		_fail(error)
+		return
+	var sampler := terrain.column_sampler()
+	var spawn := terrain.spawn()
+	if sampler.call(0, 0)["height"] != 0 or int(spawn.y) != 28:
+		_fail("empty world corner and safe spawn")
+		return
+	var center: Dictionary = sampler.call(floori(spawn.x), floori(spawn.z))
+	if center["bottom"] <= 0 or center["height"] - center["bottom"] < 6:
+		_fail("floating underside")
+		return
+	var land := 0
+	var void := 0
+	var minimum := 65536
+	var maximum := 0
+	for z in range(64):
+		for x in range(64):
+			var sample: Dictionary = sampler.call(x, z)
+			if sample["height"] == 0:
+				void += 1
+			else:
+				land += 1
+				if sample["bottom"] <= 0 or sample["bottom"] >= sample["height"]:
+					_fail("column volume bounds")
+					return
+				minimum = mini(minimum, sample["height"])
+				maximum = maxi(maximum, sample["height"])
+	if land < 500 or void < 500 or maximum <= minimum:
+		_fail("land, void and global relief")
+		return
+	var bounds := AABB(Vector3.ZERO, Vector3(terrain.dimensions))
+	var full := Generator.generate_region(terrain.prepared, terrain.seed, terrain.dimensions, Vector3i.ZERO, bounds,
+		terrain.column_sampler(), terrain.layout.spawn_reserved, terrain.transitions)
+	var chunks: Dictionary = {}
+	var transitions := 0
+	var prefab_cells := 0
+	var volume := 0
+	for y in range(3, -1, -1):
+		for z in range(3, -1, -1):
+			for x in range(3, -1, -1):
+				var coordinate := Vector3i(x, y, z)
+				var bytes := terrain.generate(coordinate)
+				if bytes.size() != Chunk.BYTE_COUNT:
+					_fail("chunk payload")
+					return
+				chunks[coordinate] = bytes
+				for ly in range(16):
+					for lz in range(16):
+						for lx in range(16):
+							var local := Vector3i(lx, ly, lz)
+							var global := coordinate * 16 + local
+							var code := Chunk.cell(bytes, local)
+							var cell: Dictionary = full["cells"].get(global, {})
+							var expected := 0 if cell.is_empty() else int(_catalog["codes"][cell["voxel"]]) + int(cell["orientation"])
+							if code != expected:
+								_fail("whole-world / independent chunk mismatch at " + str(global))
+								return
+							if code == 0:
+								continue
+							volume += 1
+							if global.y == 0:
+								_fail("solid base in the void")
+								return
+							if str(cell["voxel"]).ends_with("-slope.json") or str(cell["voxel"]).ends_with("-slab.json"):
+								transitions += 1
+							if str(cell["voxel"]).contains("wood") or str(cell["voxel"]).contains("leaves"):
+								prefab_cells += 1
+	if transitions == 0 or prefab_cells == 0 or volume != full["cells"].size():
+		_fail("transition, prefab or volume coverage")
+		return
+	for coordinate in [Vector3i(0, 1, 0), Vector3i(2, 1, 2), Vector3i(3, 2, 3)]:
+		if terrain.generate(coordinate) != chunks[coordinate]:
+			_fail("repeat generation differs")
+			return
+	var other := Terrain.new()
+	if not other.configure("res://content", config, "other-island-seed", _catalog).is_empty() or other.generate(Vector3i(2, 1, 2)) == chunks[Vector3i(2, 1, 2)]:
+		_fail("seed variation")
+		return
+	var multi := config.duplicate(true)
+	multi["islands"]["count"] = 3
+	var group := Terrain.new()
+	if not group.configure("res://content", multi, "island-test", _catalog).is_empty() or group.layout.centers.size() != 3:
+		_fail("multiple islands")
+		return
+	var multiple := group.column_sampler()
+	for island_center in group.layout.centers:
+		if multiple.call(floori(island_center.x), floori(island_center.y))["height"] <= 0:
+			_fail("missing island")
+			return
+	if multiple.call(32, 32)["height"] != 0:
+		_fail("void between islands")
+		return
+	var invalid := config.duplicate(true)
+	invalid["islands"]["depth"] = 100
+	if Config.validate(invalid).is_empty():
+		_fail("invalid volume configuration accepted")
+		return
+	print("FLOATING_WORLD_STATS land=%d void=%d height=%d..%d voxels=%d transitions=%d prefab_cells=%d" % [land, void, minimum, maximum, volume, transitions, prefab_cells])
+	if DisplayServer.get_name() != "headless":
+		if not await _capture(chunks):
+			return
+	print("FLOATING_WORLD_TEST_PASSED")
+	quit()
+
+
+func _capture(chunks: Dictionary) -> bool:
+	root.size = Vector2i(1280, 800)
+	var scene := Node3D.new()
+	root.add_child(scene)
+	var renderer := Renderer.new()
+	renderer.root = "res://content"
+	renderer.references = _catalog["references"]
+	if not renderer.configure().is_empty():
+		_fail("renderer")
+		return false
+	var visual_triangles := 0
+	var collision_triangles := 0
+	for coordinate in chunks:
+		var neighbors: Dictionary = {}
+		for side in Geometry.DIRECTIONS:
+			if chunks.has(coordinate + side):
+				neighbors[side] = chunks[coordinate + side]
+		var node := renderer.build(coordinate, chunks[coordinate], neighbors)
+		if node == null:
+			_fail("island chunk mesh")
+			return false
+		scene.add_child(node)
+		visual_triangles += Renderer.triangle_count(node)
+		collision_triangles += Renderer.triangle_count(node, true)
+	var environment := WorldEnvironment.new()
+	environment.environment = Environment.new()
+	environment.environment.background_mode = Environment.BG_COLOR
+	environment.environment.background_color = Color("#99bad6")
+	environment.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color = Color.WHITE
+	environment.environment.ambient_light_energy = 0.65
+	scene.add_child(environment)
+	var sun := DirectionalLight3D.new()
+	sun.layers = 3
+	sun.light_cull_mask = 3
+	sun.rotation_degrees = Vector3(-55, -35, 0)
+	scene.add_child(sun)
+	var camera := Camera3D.new()
+	scene.add_child(camera)
+	camera.position = Vector3(92, 48, 104)
+	camera.look_at(Vector3(32, 22, 32))
+	camera.current = true
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 82.0
+	var label := Label.new()
+	root.add_child(label)
+	label.position = Vector2(16, 16)
+	label.text = "Generated island | %d visual / %d collision triangles" % [visual_triangles, collision_triangles]
+	for layer in [1, 2]:
+		camera.cull_mask = layer
+		for i in range(2):
+			await process_frame
+			await RenderingServer.frame_post_draw
+		var image := root.get_texture().get_image()
+		if image == null or image.save_png("res://build/evidence/floating-island-" + ("normal" if layer == 1 else "colliders") + ".png") != OK:
+			_fail("island capture")
+			return false
+	return true
+
+
+func _fail(reason: String) -> void:
+	push_error("Floating world: " + reason)
+	quit(1)

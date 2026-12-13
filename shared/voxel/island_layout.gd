@@ -54,6 +54,8 @@ func sample(graph: Dictionary, contexts: Dictionary, noise: Dictionary, x: int, 
 	var underside: FastNoiseLite = noise["underside"]
 	var height := clampf(float(settings["altitude"]) + relief.get_noise_2d(x, z) * float(settings["relief"]) + (local - 12.0) * 0.6,
 		4.0, dimensions.y - 12.0)
+	var spawn_distance := Vector2(x + 0.5, z + 0.5).distance_to(centers[0])
+	height = lerpf(float(settings["altitude"]), height, smoothstep(4.0, 8.0, spawn_distance))
 	var thickness := maxi(2, roundi(float(settings["depth"]) * pow(strength, 0.65) * (0.85 + 0.15 * underside.get_noise_2d(x, z))))
 	biome["height"] = ceili(height)
 	biome["fractional"] = height
@@ -65,7 +67,7 @@ func spawn_column() -> Vector2i:
 	return Vector2i(centers[0])
 
 
-# Leave a stable, broad area near the first center for future city/portal
-# placement. This does not flatten the terrain or place a city yet.
+# Reserve the initial spawn clearing; only its inner four meters are flat.
+# City and portal placement are separate future generation stages.
 func spawn_reserved(x: int, z: int) -> bool:
 	return Vector2(x, z).distance_to(centers[0]) < 8.0

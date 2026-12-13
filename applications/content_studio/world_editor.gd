@@ -2,6 +2,9 @@ extends ScrollContainer
 
 const ServerConfig = preload("res://shared/server_config.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const Overview = preload("res://applications/content_studio/world_overview.gd")
 
 var _policy: Dictionary = {}
 var _city_interval := SpinBox.new()
@@ -15,6 +18,11 @@ var _world_name := LineEdit.new()
 var _world_seed := LineEdit.new()
 var _generator := OptionButton.new()
 var _dimensions: Array[SpinBox] = []
+var _islands := VBoxContainer.new()
+var _island_fields: Dictionary = {}
+var _preview_seed := LineEdit.new()
+var _preview_dialog := PopupPanel.new()
+var _overview := Overview.new()
 var _references: Dictionary = {}
 var _prefabs := TextEdit.new()
 var _world_file := ""
@@ -74,7 +82,10 @@ func _ready() -> void:
 	generator_row.add_child(generator_label)
 	_generator.add_item("flat")
 	_generator.add_item("biome")
-	_generator.item_selected.connect(func(_index: int) -> void: _changed())
+	_generator.add_item("floating")
+	_generator.item_selected.connect(func(_index: int) -> void:
+		_islands.visible = _generator.selected == 2
+		_changed())
 	_generator.size_flags_horizontal = SIZE_EXPAND_FILL
 	generator_row.add_child(_generator)
 	var sizes := HBoxContainer.new()
@@ -91,6 +102,21 @@ func _ready() -> void:
 		dimension.value_changed.connect(func(_value: float) -> void: _changed())
 		sizes.add_child(dimension)
 		_dimensions.append(dimension)
+	right.add_child(_islands)
+	for key in ["count", "altitude", "depth", "relief", "roughness"]:
+		var row := HBoxContainer.new()
+		_islands.add_child(row)
+		_label(row, "Island " + key.capitalize())
+		var field := SpinBox.new()
+		field.size_flags_horizontal = SIZE_EXPAND_FILL
+		field.min_value = 0 if key in ["relief", "roughness"] else 1
+		field.max_value = {"count": 9, "altitude": 65536, "depth": 65536, "relief": 128, "roughness": 0.35}[key]
+		field.step = 0.01 if key == "roughness" else 1.0
+		field.value = WorldConfig.island_defaults()[key]
+		field.value_changed.connect(func(_value: float) -> void: _changed())
+		row.add_child(field)
+		_island_fields[key] = field
+	_islands.hide()
 	for pair in [["biomes", "Biome files (comma-separated)"], ["minor_dungeons", "Minor dungeon files"], ["grand_dungeon", "Grand Dungeon"]]:
 		var edit := LineEdit.new()
 		_field(right, pair[1], edit)
@@ -99,6 +125,13 @@ func _ready() -> void:
 	_prefabs.custom_minimum_size.y = 72
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
+	_label(right, "Preview server seed")
+	_preview_seed.text = "preview-seed"
+	right.add_child(_preview_seed)
+	_button(right, "Preview whole world", _preview_world)
+	add_child(_preview_dialog)
+	_preview_dialog.add_child(_overview)
+	_overview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_label(page, "City placement is independent of terrain. Generation and asset editors follow.")
 
 func open_workspace(path: String) -> void:
@@ -213,7 +246,11 @@ func _render_world() -> void:
 	_world_id.editable = _world_file.is_empty()
 	_world_name.text = _world["name"]
 	_world_seed.text = _world["seed"]
-	_generator.select(0 if _world["generator"] == "flat" else 1)
+	_generator.select(["flat", "biome", "floating"].find(_world["generator"]))
+	_islands.visible = _generator.selected == 2
+	var island_settings: Dictionary = _world.get("islands", WorldConfig.island_defaults())
+	for key in _island_fields:
+		_island_fields[key].value = island_settings[key]
 	for i in range(3):
 		_dimensions[i].value = _world["size"][i]
 	for key in _references:
@@ -231,10 +268,7 @@ func _split(text: String) -> Array[String]:
 	return result
 
 
-func _save_world() -> void:
-	if not _writable():
-		_status.text = "Create an external workspace before saving."
-		return
+func _collect_world() -> Dictionary:
 	var data := WorldConfig.create(_world_id.text, _world_name.text)
 	data["seed"] = _world_seed.text
 	data["generator"] = _generator.get_item_text(_generator.selected)
@@ -243,6 +277,19 @@ func _save_world() -> void:
 	data["minor_dungeons"] = _split(_references["minor_dungeons"].text)
 	data["grand_dungeon"] = _references["grand_dungeon"].text.strip_edges()
 	data["prefabs"] = JSON.parse_string(_prefabs.text)
+	if data["generator"] == "floating":
+		var settings: Dictionary = {}
+		for key in _island_fields:
+			settings[key] = _island_fields[key].value if key == "roughness" else int(_island_fields[key].value)
+		data["islands"] = settings
+	return data
+
+
+func _save_world() -> void:
+	if not _writable():
+		_status.text = "Create an external workspace before saving."
+		return
+	var data := _collect_world()
 	var error := WorldConfig.validate(data)
 	if not error.is_empty():
 		_status.text = error
@@ -278,3 +325,24 @@ func _save_policy() -> void:
 		_policy = candidate
 		_policy_dirty = false
 	_status.text = "City interval saved for new servers." if error.is_empty() else error
+
+
+func _preview_world() -> void:
+	var data := _collect_world()
+	var error := WorldConfig.validate(data)
+	if not error.is_empty():
+		_status.text = error
+		return
+	var catalog := Chunk.catalog(_root)
+	if catalog.has("error"):
+		_status.text = str(catalog["error"])
+		return
+	var seed := JSON.stringify([_preview_seed.text, data["id"]]).sha256_text() if data["seed"].is_empty() else JSON.stringify(["fixed", data["seed"]]).sha256_text()
+	var terrain := Terrain.new()
+	error = terrain.configure(_root, data, seed, catalog)
+	if not error.is_empty():
+		_status.text = error
+		return
+	_overview.generate(terrain)
+	_preview_dialog.popup_centered(Vector2i(850, 580))
+	_status.text = "World overview generated from the same column sampler as the server."

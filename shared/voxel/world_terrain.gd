@@ -129,8 +129,12 @@ func column_sampler() -> Callable:
 	var contexts := Generator.contexts_for(prepared, seed)
 	if floating:
 		var noise := layout.context()
+		var cache: Dictionary = {}
 		return func(x: int, z: int) -> Dictionary:
-			return layout.sample(prepared["graph"], contexts, noise, x, z)
+			var point := Vector2i(x, z)
+			if not cache.has(point):
+				cache[point] = layout.sample(prepared["graph"], contexts, noise, x, z)
+			return cache[point]
 	return func(x: int, z: int) -> Dictionary:
 		var sample := Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)
 		sample["bottom"] = 0
