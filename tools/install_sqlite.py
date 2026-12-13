@@ -1,7 +1,6 @@
 """Install the pinned Godot 4.5 SQLite extension from its upstream release."""
 import hashlib
 import io
-import json
 import pathlib
 import urllib.request
 import zipfile
@@ -9,6 +8,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 VERSION = "v4.6"
 REPO = "2shady4u/godot-sqlite"
+SHA256 = "1372a8fafd2aa1acd2aa62d50f5280ff8862404a65100dd32898306d99dfe9a0"
 
 
 def download(url):
@@ -17,13 +17,11 @@ def download(url):
         return response.read()
 
 
-release = json.loads(download(f"https://api.github.com/repos/{REPO}/releases/tags/{VERSION}"))
-asset = next(a for a in release["assets"] if a["name"] == "demo.zip")
-archive = download(asset["browser_download_url"])
-actual = "sha256:" + hashlib.sha256(archive).hexdigest()
-if asset.get("digest") and actual != asset["digest"]:
+archive = download(f"https://github.com/{REPO}/releases/download/{VERSION}/demo.zip")
+actual = hashlib.sha256(archive).hexdigest()
+if actual != SHA256:
     raise RuntimeError("SQLite archive digest mismatch")
-print(f"Godot SQLite {VERSION} {actual}")
+print(f"Godot SQLite {VERSION} sha256:{actual}")
 destination = ROOT / "addons/godot-sqlite"
 with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
     for name in bundle.namelist():
