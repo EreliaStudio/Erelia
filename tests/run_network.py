@@ -1,16 +1,25 @@
-"""Run real-server acceptance checks with bounded subprocess lifetimes."""
+"""Exercise the actual account HTTP service, game servers and Godot client."""
+import hashlib
+import json
+import os
 import pathlib
+import sqlite3
 import subprocess
 import sys
-import time
 import tempfile
+import time
+import urllib.error
+import urllib.request
 
 godot = sys.argv[1]
-server_command = sys.argv[2:] or [godot, "--headless", "--", "--server"]
+visual = "--visual" in sys.argv[2:]
+server_command = [arg for arg in sys.argv[2:] if arg != "--visual"] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
+account_script = root / "applications/account_server/account_server.py"
+password = "Test fixture password 2026"
 
 
-def wait_for(process, path, marker, seconds=15):
+def wait_for(process, path, marker, seconds=20):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         content = path.read_text(errors="replace")
@@ -22,11 +31,12 @@ def wait_for(process, path, marker, seconds=15):
     raise RuntimeError(f"Missing {marker}: {path.read_text(errors='replace')}")
 
 
-def check_script(script, marker):
-    result = subprocess.run(
-        [godot, "--headless", "--script", script], cwd=root,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
-    )
+def check_script(script, marker, env, graphical=False):
+    command = [godot] + ([] if graphical else ["--headless"]) + ["--script", script]
+    if graphical:
+        command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
+    result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, timeout=90)
     print(result.stdout)
     if result.returncode or marker not in result.stdout or "SCRIPT ERROR" in result.stdout:
         raise RuntimeError(f"Failed {script}")
@@ -42,30 +52,111 @@ def stop(process):
             process.wait(timeout=5)
 
 
-check_script("tests/protocol_test.gd", "PROTOCOL_TESTS_PASSED")
+def post(path, data, bearer="", expected=200):
+    req = urllib.request.Request("http://127.0.0.1:8080" + path, json.dumps(data).encode(),
+                                 {"Content-Type": "application/json", "Authorization": "Bearer " + bearer})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as result:
+            status, body = result.status, json.load(result)
+    except urllib.error.HTTPError as error:
+        status, body = error.code, json.load(error)
+    if status != expected:
+        raise RuntimeError(f"{path}: expected {expected}, got {status}")
+    return body
+
+
 with tempfile.TemporaryDirectory() as temp:
-    server_log = pathlib.Path(temp) / "server.log"
-    client_log = pathlib.Path(temp) / "client.log"
-    with server_log.open("w") as log:
-        server = subprocess.Popen(server_command, cwd=root, stdout=log, stderr=subprocess.STDOUT)
-        try:
-            wait_for(server, server_log, "SERVER_READY")
-            check_script("tests/multiplayer_test.gd", "MULTIPLAYER_TESTS_PASSED")
-            with client_log.open("w") as client_output:
-                client = subprocess.Popen(
-                    [godot, "--headless", "--script", "tests/server_shutdown_test.gd"],
-                    cwd=root, stdout=client_output, stderr=subprocess.STDOUT,
-                )
-                try:
-                    wait_for(client, client_log, "SHUTDOWN_CLIENT_READY")
-                    stop(server)
-                    if client.wait(timeout=15) or "SHUTDOWN_TEST_PASSED" not in client_log.read_text():
-                        raise RuntimeError(client_log.read_text())
-                    print(client_log.read_text())
-                finally:
-                    stop(client)
-        finally:
-            stop(server)
-            print(server_log.read_text())
-    if "SCRIPT ERROR" in server_log.read_text():
-        raise RuntimeError("Server script error")
+    temp = pathlib.Path(temp)
+    db = temp / "accounts.sqlite3"
+    account_cmd = [sys.executable, str(account_script), "--db", str(db)]
+    processes = []
+    logs = []
+    env = os.environ.copy()
+    env["ERELIA_ACCOUNT_URL"] = "http://127.0.0.1:8080"
+
+    def start(command, name, marker, environment=None):
+        path = temp / (name + ".log")
+        with path.open("w") as log:
+            process = subprocess.Popen(command, cwd=root, env=environment or env,
+                                       stdout=log, stderr=subprocess.STDOUT)
+        processes.append(process)
+        logs.append(path)
+        wait_for(process, path, marker)
+        return process
+
+    def provision(name, port, visibility):
+        return json.loads(subprocess.check_output(account_cmd + ["add-server", "--name", name,
+            "--endpoint", f"ws://127.0.0.1:{port}", "--visibility", visibility], text=True))
+
+    try:
+        a = provision("Official 01", 8765, "official")
+        b = provision("Friends' World", 8766, "private")
+        provision("Offline World", 8767, "private")
+        env["TEST_SERVER_A"] = a["server_id"]
+        env["TEST_SERVER_B"] = b["server_id"]
+        authority = start(account_cmd + ["serve"], "account", "ACCOUNT_READY")
+        for index in range(3):
+            data = {"email": f"player{index}@example.test", "password": password}
+            registered = post("/register", data)
+            env[f"TEST_SESSION_{index}"] = registered["session"]
+        session = env["TEST_SESSION_0"]
+        data = {"email": "player0@example.test", "password": password}
+        post("/register", data, expected=409)
+        post("/login", dict(data, password="Wrong password 2026"), expected=401)
+        original = post("/login", data)
+        stop(authority)
+        authority = start(account_cmd + ["serve"], "account-restart", "ACCOUNT_READY")
+        assert post("/login", data)["name"] == original["name"]
+        assert [s["id"] for s in post("/servers", {}, session)["servers"]] == [a["server_id"]]
+        assert post("/resolve", {"endpoint": "ws://127.0.0.1:8766"}, session)["id"] == b["server_id"]
+        post("/servers", {}, "invalid", 401)
+        ticket = post("/ticket", {"server_id": a["server_id"]}, session)["ticket"]
+        redeem = {"server_id": a["server_id"], "ticket": ticket}
+        post("/redeem", redeem, b["server_secret"], 403)
+        post("/redeem", dict(redeem, server_id=b["server_id"]), b["server_secret"], 403)
+        identity = post("/redeem", redeem, a["server_secret"])
+        assert set(identity) == {"account_id", "name"}
+        post("/redeem", redeem, a["server_secret"], 403)
+        expired = post("/ticket", {"server_id": a["server_id"]}, session)["ticket"]
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE tickets SET expires=0 WHERE token=?", (hashlib.sha256(expired.encode()).hexdigest(),))
+        post("/redeem", dict(redeem, ticket=expired), a["server_secret"], 403)
+        revoked = original["session"]
+        unused = post("/ticket", {"server_id": a["server_id"]}, revoked)["ticket"]
+        post("/logout", {}, revoked)
+        post("/ticket", {"server_id": a["server_id"]}, revoked, 401)
+        post("/redeem", dict(redeem, ticket=unused), a["server_secret"], 403)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
+            assert conn.execute("SELECT COUNT(*) FROM accounts WHERE password=?", (password,)).fetchone()[0] == 0
+        print("ACCOUNT_API_TESTS_PASSED")
+        for key, credentials, port in [("A", a, 8765), ("B", b, 8766)]:
+            server_env = dict(env, ERELIA_SERVER_ID=credentials["server_id"],
+                              ERELIA_SERVER_SECRET=credentials["server_secret"])
+            command = list(server_command)
+            if "--" not in command:
+                command.append("--")
+            command.append(f"--port={port}")
+            server = start(command, "game-" + key, "SERVER_READY", server_env)
+            if key == "A":
+                server_a = server
+        if visual:
+            (root / "build/evidence").mkdir(parents=True, exist_ok=True)
+            check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env, graphical=True)
+        else:
+            check_script("tests/protocol_test.gd", "PROTOCOL_TESTS_PASSED", env)
+            check_script("tests/auth_boundary_test.gd", "AUTH_BOUNDARY_TESTS_PASSED", env)
+            check_script("tests/multiplayer_test.gd", "MULTIPLAYER_TESTS_PASSED", env)
+            client = start([godot, "--headless", "--script", "tests/server_shutdown_test.gd"],
+                           "shutdown", "SHUTDOWN_CLIENT_READY")
+            stop(server_a)
+            if client.wait(timeout=15) or "SHUTDOWN_TEST_PASSED" not in logs[-1].read_text():
+                raise RuntimeError("Server shutdown not detected")
+    finally:
+        for process in reversed(processes):
+            stop(process)
+        for log in logs:
+            contents = log.read_text(errors="replace")
+            print(log.name, contents)
+            if "SCRIPT ERROR" in contents:
+                raise RuntimeError("Server script error")

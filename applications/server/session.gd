@@ -2,15 +2,16 @@ extends RefCounted
 
 var socket: WebSocketPeer
 var name: String
+var account_id: String
+var authenticating := false
 var opened := false
 var created_at := Time.get_ticks_msec()
 var rate_start := created_at
 var rate_count := 0
 
 
-func _init(peer: WebSocketPeer, identity: String) -> void:
+func _init(peer: WebSocketPeer) -> void:
 	socket = peer
-	name = identity
 
 
 func allow_request() -> bool:

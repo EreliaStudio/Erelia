@@ -1,7 +1,7 @@
 extends Node
 
 const Server = preload("res://applications/server/server.gd")
-const ChatView = preload("res://applications/client/chat_view.gd")
+const Menu = preload("res://applications/client/account_menu.gd")
 
 
 func _ready() -> void:
@@ -23,4 +23,4 @@ func _ready() -> void:
 		if server.start(port, address) != OK:
 			get_tree().quit(1)
 	else:
-		add_child(ChatView.new())
+		add_child(Menu.new())
