@@ -240,15 +240,14 @@ static func debug_mesh(triangles: PackedVector3Array) -> ArrayMesh:
 	var material := ShaderMaterial.new()
 	var shader := Shader.new()
 	shader.code = """shader_type spatial;
-render_mode unshaded;
+render_mode diffuse_lambert, specular_disabled;
 void fragment() {
-	vec3 n = normalize(NORMAL);
-	float lighting = 0.42 + 0.58 * max(dot(n, normalize(vec3(0.35, 0.8, 0.55))), 0.0);
 	vec3 barycentric = vec3(UV.x, UV.y, 1.0 - UV.x - UV.y);
 	vec3 width = max(fwidth(barycentric), vec3(0.00001));
 	vec3 edge = smoothstep(vec3(0.0), width * 0.85, barycentric);
 	float interior = min(edge.x, min(edge.y, edge.z));
-	ALBEDO = mix(vec3(0.12, 0.26, 0.25), vec3(0.35, 0.78, 0.71) * lighting, interior);
+	ALBEDO = mix(vec3(0.12, 0.26, 0.25), vec3(0.35, 0.78, 0.71), interior);
+	ROUGHNESS = 1.0;
 }
 """
 	material.shader = shader

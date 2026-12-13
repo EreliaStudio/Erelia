@@ -227,13 +227,45 @@ func _capture(positions: Array) -> bool:
 			scene.add_child(avatar)
 	for layer in [1, 2]:
 		camera.cull_mask = layer
-		await process_frame
-		await RenderingServer.frame_post_draw
-		var image := root.get_texture().get_image()
+		var image := await _render_frame()
 		if image == null or image.save_png("res://build/evidence/physics-course-" + ("normal" if layer == 1 else "colliders") + ".png") != OK:
 			_fail("course screenshot")
 			return false
+	# Fixed camera and geometry: changing the actual scene light must change
+	# the collider rendering. This catches accidental unshaded debug materials.
+	camera.cull_mask = 2
+	var lit := await _render_frame()
+	var energy := sun.light_energy
+	sun.light_energy = 0.0
+	var ambient := await _render_frame()
+	sun.light_energy = energy
+	if lit == null or ambient == null or lit.get_size() != ambient.get_size():
+		_fail("lighting comparison capture")
+		return false
+	var changed := 0
+	var sampled := 0
+	for y in range(0, lit.get_height(), 8):
+		for x in range(0, lit.get_width(), 8):
+			var before := lit.get_pixel(x, y)
+			var after := ambient.get_pixel(x, y)
+			if absf(before.r - after.r) + absf(before.g - after.g) + absf(before.b - after.b) > 0.09:
+				changed += 1
+			sampled += 1
+	print("COLLIDER_LIGHTING changed_samples=%d total_samples=%d" % [changed, sampled])
+	if changed < sampled * 0.01:
+		_fail("collider surfaces do not respond to directional light")
+		return false
+	if ambient.save_png("res://build/evidence/physics-course-colliders-ambient-only.png") != OK:
+		_fail("ambient-only screenshot")
+		return false
 	return true
+
+
+func _render_frame() -> Image:
+	for i in range(2):
+		await process_frame
+		await RenderingServer.frame_post_draw
+	return root.get_texture().get_image()
 
 
 func _fail(reason: String) -> void:
