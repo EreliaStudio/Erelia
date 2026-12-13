@@ -104,6 +104,40 @@ func _run() -> void:
 	if DisplayServer.get_name() != "headless":
 		if not await _capture("exploration-two-players"):
 			return
+	var key := InputEventKey.new()
+	key.keycode = KEY_F7
+	key.pressed = true
+	view._exploration._unhandled_key_input(key)
+	if view._exploration._camera.cull_mask != 2 or not view._exploration._colliders_only:
+		_fail("F7 collider-only mode")
+		return
+	var found := false
+	for node in view._exploration._chunks.values():
+		var collider := node.get_node_or_null("ColliderMesh") as MeshInstance3D
+		if collider != null:
+			found = true
+			if collider.layers != 2 or collider.mesh.get_faces() != node.get_child(node.get_child_count() - 2).get_child(0).shape.get_faces():
+				_fail("debug geometry differs from collision geometry")
+				return
+	if not found:
+		_fail("no rendered colliders")
+		return
+	if DisplayServer.get_name() != "headless":
+		if not await _capture("exploration-colliders-only"):
+			return
+	view._exploration._unhandled_key_input(key)
+	if view._exploration._camera.cull_mask != 1:
+		_fail("F7 normal rendering")
+		return
+	key.keycode = KEY_F5
+	view._exploration._unhandled_key_input(key)
+	if not view._exploration._first_person or view._exploration._avatars[view._identity].visible:
+		_fail("first-person camera")
+		return
+	if DisplayServer.get_name() != "headless":
+		if not await _capture("exploration-first-person"):
+			return
+	view._exploration._unhandled_key_input(key)
 	# Drive the actual request path. Keep the second player near enough to
 	# remain visible while proving authoritative displacement and jump.
 	var moved := false

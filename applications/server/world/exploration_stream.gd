@@ -3,27 +3,46 @@ extends RefCounted
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
+const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
 const MAX_IN_FLIGHT := 2
 const TICK := 0.05
 
 var _root := ""
 var _catalog: Dictionary = {}
+var _geometry := Geometry.new()
+var _radius := Observer.RADIUS
+var _checkpoint_clock := 0.0
 var _stores: Dictionary = {}
 var _observers: Dictionary = {}
 var _clock := 0.0
 var _snapshot_clock := 0.0
 
 
-func configure(root: String) -> void:
+func configure(root: String) -> String:
 	_root = root
 	_catalog = Chunk.catalog(root)
+	if _catalog.has("error"):
+		return str(_catalog["error"])
+	var horizontal := OS.get_environment("ERELIA_STREAM_RADIUS_XZ")
+	var vertical := OS.get_environment("ERELIA_STREAM_RADIUS_Y")
+	if not horizontal.is_empty():
+		if not horizontal.is_valid_int() or int(horizontal) < 1 or int(horizontal) > 4:
+			return "ERELIA_STREAM_RADIUS_XZ must be 1–4."
+		_radius.x = int(horizontal)
+		_radius.z = int(horizontal)
+	if not vertical.is_empty():
+		if not vertical.is_valid_int() or int(vertical) < 1 or int(vertical) > 2:
+			return "ERELIA_STREAM_RADIUS_Y must be 1–2."
+		_radius.y = int(vertical)
+	return _geometry.configure(root, _catalog["references"])
 
 
 func _store(world: RefCounted) -> Dictionary:
 	var id: String = world.definition.id
 	if not _stores.has(id):
 		var store := Store.new()
+		store.geometry = _geometry
 		var error := store.terrain.configure(_root, world.definition.generation, world.definition.seed, _catalog)
 		if not error.is_empty():
 			return {"error": error}
@@ -31,7 +50,7 @@ func _store(world: RefCounted) -> Dictionary:
 	return {"store": _stores[id]}
 
 
-func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable) -> String:
+func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null) -> String:
 	if _catalog.has("error") or revision != _catalog.get("revision"):
 		return "content_mismatch"
 	if _observers.has(session):
@@ -42,11 +61,11 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 		return "invalid_terrain"
 	var observer := Observer.new()
 	_observers[session] = observer
-	_reset(session, observer, result["store"], world.definition.id, send)
+	_reset(session, observer, result["store"], world.definition.id, send, saved)
 	return ""
 
 
-func _reset(session: RefCounted, observer: Observer, store: Store, id: String, send: Callable) -> void:
+func _reset(session: RefCounted, observer: Observer, store: Store, id: String, send: Callable, saved: Variant = null) -> void:
 	var spawn := store.terrain.spawn()
 	var occupied := 0
 	for other in _observers:
@@ -57,9 +76,9 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	spawn.x = clampf(spawn.x + 2.0 * (occupied % 4), 0.5, store.terrain.dimensions.x - 0.5)
 	spawn.z = clampf(spawn.z + 2.0 * int(occupied / 4), 0.5, store.terrain.dimensions.z - 0.5)
 	spawn.y = store.terrain.surface_at(floori(spawn.x), floori(spawn.z))
-	observer.reset(id, spawn)
+	observer.reset(id, spawn, store, saved)
 	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
-		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(Observer.RADIUS)})
+		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)})
 
 
 func input(session: RefCounted, params: Dictionary) -> String:
@@ -87,6 +106,7 @@ func _send(send: Callable, session: RefCounted, event: String, data: Dictionary)
 func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -> void:
 	_clock = minf(_clock + delta, TICK * 4)
 	_snapshot_clock += delta
+	_checkpoint_clock += delta
 	if _clock < TICK:
 		return
 	var steps := floori(_clock / TICK)
@@ -94,7 +114,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 	var interests: Dictionary = {}
 	for session in _observers.keys():
 		if not sessions.has(session) or not session.opened or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
-			_observers.erase(session)
+			leave(session, worlds)
 			continue
 		var member = worlds.player(session.account_id)
 		if member == null:
@@ -105,11 +125,11 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 			var result := _store(worlds.world(member.world_id))
 			if result.has("error"):
 				_send(send, session, "exploration.error", {"message": str(result["error"])})
-				_observers.erase(session)
+				leave(session, worlds)
 				continue
 			_reset(session, observer, result["store"], member.world_id, send)
 		var store: Store = _stores[observer.world_id]
-		observer.interest(store)
+		observer.interest(store, _radius)
 		if not interests.has(observer.world_id):
 			interests[observer.world_id] = {}
 		var union: Dictionary = interests[observer.world_id]
@@ -153,7 +173,12 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 				"coordinate": Chunk.components(coordinate), "cells": store.chunks[coordinate]["wire"]})
 			observer.sent[coordinate] = true
 			budget -= 1
-	if _snapshot_clock >= 0.1:
+	if _checkpoint_clock >= 5.0:
+		_checkpoint_clock = 0.0
+		for session in _observers:
+			_checkpoint(session, worlds)
+	worlds.collect_positions()
+	if _snapshot_clock >= TICK:
 		_snapshot_clock = 0.0
 		_publish_players(send)
 
@@ -175,7 +200,23 @@ func _publish_players(send: Callable) -> void:
 			"position": _position(observer.position), "ready": observer.ready, "players": players})
 
 
-func shutdown() -> void:
+func _checkpoint(session: RefCounted, worlds: RefCounted) -> void:
+	var observer: Observer = _observers.get(session)
+	if observer != null and observer.last_safe is Vector3:
+		worlds.checkpoint(session.account_id, observer.world_id, observer.last_safe)
+
+
+func leave(session: RefCounted, worlds: RefCounted) -> void:
+	if not _observers.has(session):
+		return
+	_checkpoint(session, worlds)
+	_observers[session].close()
+	_observers.erase(session)
+
+
+func shutdown(worlds: RefCounted) -> void:
+	for session in _observers.keys():
+		leave(session, worlds)
 	for store in _stores.values():
 		store.shutdown()
 	_stores.clear()

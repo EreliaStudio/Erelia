@@ -3,11 +3,13 @@ extends RefCounted
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
+const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Builder = preload("res://shared/voxel/mesh_builder.gd")
 
 var root: String
 var references: Array
 var _meshes: Dictionary = {}
+var geometry := Geometry.new()
 
 
 func _mesh(code: int) -> Mesh:
@@ -53,4 +55,19 @@ func build(coordinate: Vector3i, bytes: PackedByteArray) -> Node3D:
 		var item := MultiMeshInstance3D.new()
 		item.multimesh = instances
 		node.add_child(item)
+	var faces := geometry.faces(bytes)
+	if not faces.is_empty():
+		var shape := Geometry.shape(faces)
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var collider := CollisionShape3D.new()
+		collider.shape = shape
+		body.add_child(collider)
+		node.add_child(body)
+		var debug := MeshInstance3D.new()
+		debug.name = "ColliderMesh"
+		debug.layers = 2
+		debug.mesh = Geometry.debug_mesh(shape.get_faces())
+		node.add_child(debug)
 	return node

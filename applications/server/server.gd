@@ -43,7 +43,10 @@ func start(port: int, address: String) -> Error:
 	var content_root := ContentRoot.installed()
 	if config.get_base_dir().get_file() == "servers":
 		content_root = config.get_base_dir().get_base_dir()
-	_exploration.configure(content_root)
+	var exploration_error := _exploration.configure(content_root)
+	if not exploration_error.is_empty():
+		push_error(exploration_error)
+		return ERR_INVALID_DATA
 	_commands = Commands.new(_player_names)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
@@ -58,7 +61,7 @@ func start(port: int, address: String) -> Error:
 	return result
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	while _listener.is_connection_available():
 		var stream := _listener.take_connection()
 		if _sessions.size() >= MAX_CONNECTIONS:
@@ -71,11 +74,15 @@ func _process(delta: float) -> void:
 			_sessions.append(Session.new(socket))
 	for session in _sessions.duplicate():
 		_poll_session(session)
+
+
+func _physics_process(delta: float) -> void:
 	_exploration.update(delta, _sessions, _worlds, _send)
 
 
 func _exit_tree() -> void:
-	_exploration.shutdown()
+	_exploration.shutdown(_worlds)
+	_worlds.flush_positions()
 
 
 func _session_for(account_id: String) -> Session:
@@ -91,7 +98,7 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	var session := _session_for(account_id)
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
-	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send)
+	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
@@ -187,6 +194,7 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 
 
 func _remove(session: Session) -> void:
+	_exploration.leave(session, _worlds)
 	_sessions.erase(session)
 	if session.opened:
 		var previous := _worlds.leave(session.account_id)

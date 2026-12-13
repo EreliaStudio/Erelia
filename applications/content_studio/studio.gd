@@ -34,7 +34,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "ERELIA CONTENT STUDIO  |  0.0.9"
+	heading.text = "ERELIA CONTENT STUDIO  |  0.0.10"
 	heading.add_theme_font_size_override("font_size", 24)
 	layout.add_child(heading)
 	var toolbar := HBoxContainer.new()

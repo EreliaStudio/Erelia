@@ -3,6 +3,7 @@ extends VBoxContainer
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
+const Body = preload("res://shared/character_geometry.gd")
 const Connection = preload("res://applications/client/connection.gd")
 
 var _connection: Connection
@@ -22,6 +23,10 @@ var _chunk_bytes: Dictionary = {}
 var _yaw := 0.75
 var _pitch := 0.42
 var _distance := 7.0
+var _colliders_only := false
+var _first_person := false
+var _camera_probe := SphereShape3D.new()
+var _mode := Label.new()
 
 var _viewport := SubViewport.new()
 var _view := SubViewportContainer.new()
@@ -40,6 +45,11 @@ func _ready() -> void:
 	_catalog = Chunk.catalog(ContentRoot.installed())
 	_renderer.root = ContentRoot.installed()
 	_renderer.references = _catalog.get("references", [])
+	if not _catalog.has("error"):
+		var error := _renderer.geometry.configure(_renderer.root, _renderer.references)
+		if not error.is_empty():
+			_catalog["error"] = error
+	_camera_probe.radius = 0.18
 	_view.size_flags_horizontal = SIZE_EXPAND_FILL
 	_view.size_flags_vertical = SIZE_EXPAND_FILL
 	_view.stretch = true
@@ -64,13 +74,16 @@ func _ready() -> void:
 	_scene.add_child(light)
 	_scene.add_child(_camera)
 	_camera.current = true
+	_camera.cull_mask = 1
 	_camera.fov = 70
 	_camera.far = 150
 	_view.gui_input.connect(_camera_input)
 	var controls := Label.new()
-	controls.text = "Click view · ZQSD / WASD · Space: jump · MMB: orbit · Wheel: zoom"
+	controls.text = "Click view · ZQSD / WASD · Space: jump · MMB: orbit · Wheel: zoom · F5: camera · F7: colliders"
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(controls)
+	add_child(_mode)
+	_update_mode()
 	_status.text = "Waiting for world"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_status)
@@ -176,6 +189,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 				if not _avatars.has(name_key):
 					_avatars[name_key] = _avatar(name_key, wanted[name_key])
 			_targets = wanted
+			_update_mode()
 			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunks.size(),
 				maxi(0, _avatars.size() - int(_ready_to_move)), _position.x, _position.y, _position.z]
 
@@ -185,16 +199,23 @@ func _avatar(label: String, at: Vector3) -> Node3D:
 	_scene.add_child(node)
 	node.position = at
 	var mesh := MeshInstance3D.new()
-	var capsule := CapsuleMesh.new()
-	capsule.radius = 0.26
-	capsule.height = 1.8
-	mesh.mesh = capsule
-	mesh.position.y = 0.9
+	mesh.mesh = Body.mesh()
+	mesh.position = Body.CENTER
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color("#4597dd") if label == _identity else Color("#f0a74a")
 	mesh.material_override = material
 	node.add_child(mesh)
+	var debug := MeshInstance3D.new()
+	debug.name = "ColliderMesh"
+	debug.mesh = Body.mesh()
+	debug.position = Body.CENTER
+	debug.layers = 2
+	var debug_material := StandardMaterial3D.new()
+	debug_material.albedo_color = Color("#f3d16b") if label == _identity else Color("#ff9063")
+	debug.material_override = debug_material
+	node.add_child(debug)
 	var tag := Label3D.new()
+	tag.layers = 1
 	tag.text = "You" if label == _identity else label
 	tag.position.y = 2.15
 	tag.font_size = 32
@@ -202,6 +223,26 @@ func _avatar(label: String, at: Vector3) -> Node3D:
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	node.add_child(tag)
 	return node
+
+
+func _update_mode() -> void:
+	_camera.cull_mask = 2 if _colliders_only else 1
+	_mode.text = ("COLLIDERS ONLY" if _colliders_only else "Textured world") + (" | First person" if _first_person else " | Third person")
+	if _avatars.has(_identity):
+		_avatars[_identity].visible = not _first_person
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_F7:
+		_colliders_only = not _colliders_only
+	elif event.keycode == KEY_F5:
+		_first_person = not _first_person
+	else:
+		return
+	_update_mode()
+	get_viewport().set_input_as_handled()
 
 
 func _camera_input(event: InputEvent) -> void:
@@ -223,12 +264,8 @@ func _camera_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	for name_key in _avatars:
 		var node: Node3D = _avatars[name_key]
-		node.position = node.position.lerp(_targets[name_key], minf(delta * 12.0, 1.0))
-	var target := _position + Vector3(0, 1.1, 0)
-	if _avatars.has(_identity):
-		target = _avatars[_identity].position + Vector3(0, 1.1, 0)
-	_camera.position = target + _distance * Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
-	_camera.look_at(target)
+		var target: Vector3 = _targets[name_key]
+		node.position = target if node.position.distance_to(target) > 5.0 else node.position.lerp(target, minf(delta * 18.0, 1.0))
 	if not _ready_to_move or _connection == null:
 		return
 	_clock += delta
@@ -247,3 +284,31 @@ func _process(delta: float) -> void:
 		_connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": jumping})
 	_last_direction = direction
 	_jump_pending = false
+
+
+# Camera queries use the exact streamed triangle shapes in the viewport's
+# physics space. No decorated voxel mesh or AABB participates.
+func _physics_process(_delta: float) -> void:
+	var target := _position + Vector3(0, 1.58, 0)
+	if _avatars.has(_identity):
+		target = _avatars[_identity].position + Vector3(0, 1.58, 0)
+	var offset := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
+	if _first_person:
+		_camera.position = target
+		_camera.look_at(target - offset)
+		return
+	var desired := offset * _distance
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _camera_probe
+	query.transform = Transform3D(Basis.IDENTITY, target)
+	query.motion = desired
+	query.collision_mask = 1
+	var state := _viewport.world_3d.direct_space_state
+	var fractions := state.cast_motion(query)
+	var fraction := fractions[0] if fractions.size() == 2 else 1.0
+	var ray := PhysicsRayQueryParameters3D.create(target, target + desired, 1)
+	var hit := state.intersect_ray(ray)
+	if not hit.is_empty():
+		fraction = minf(fraction, maxf(0.0, (target.distance_to(hit["position"]) - 0.2) / _distance))
+	_camera.position = target + desired * maxf(0.02, fraction - 0.01)
+	_camera.look_at(target)

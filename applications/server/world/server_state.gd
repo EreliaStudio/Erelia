@@ -5,6 +5,8 @@ var _unlocked: Array[String] = []
 var _starting_world: String
 var _fingerprints: Dictionary
 var _plan: Dictionary
+var _position_tasks: Dictionary = {}
+var _position_queue: Dictionary = {}
 
 
 func initialize(path: String, server_id: String, seed: String, world_ids: Array[String], fingerprints: Dictionary, plan: Dictionary = {}) -> Error:
@@ -128,6 +130,9 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 			db.query("ROLLBACK;")
 			return ERR_INVALID_DATA
 		unlocked.append(world_ids[index])
+	if not db.query("CREATE TABLE IF NOT EXISTS player_positions (account_id TEXT PRIMARY KEY NOT NULL REFERENCES players(account_id), world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id), x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL);"):
+		db.query("ROLLBACK;")
+		return ERR_CANT_CREATE
 	if not _validate_plan(db) or not _validate_floor_configs(db, unlocked, migrating):
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
@@ -187,10 +192,12 @@ func is_unlocked(world_id: String) -> bool:
 
 
 func restore_player(account_id: String) -> Dictionary:
+	await _wait_positions(account_id)
 	return await _run(_restore.bind(account_id))
 
 
 func save_location(account_id: String, world_id: String) -> Error:
+	await _wait_positions(account_id)
 	var result := await _run(_save.bind(account_id, world_id))
 	return result["error"]
 
@@ -225,18 +232,24 @@ func _execute(operation: Callable, slot: Array[Dictionary]) -> void:
 
 
 func _restore(db: Object, account_id: String) -> Dictionary:
-	if not db.query_with_bindings("SELECT world_id FROM players WHERE account_id=?;", [account_id]):
+	if not db.query_with_bindings("SELECT p.world_id, c.x, c.y, c.z FROM players p LEFT JOIN player_positions c ON c.account_id=p.account_id AND c.world_id=p.world_id WHERE p.account_id=?;", [account_id]):
 		return {"error": ERR_INVALID_DATA}
 	if db.query_result.size() == 1:
-		return {"error": OK, "world_id": db.query_result[0]["world_id"]}
+		var row: Dictionary = db.query_result[0]
+		var position: Variant = null if row["x"] == null else Vector3(row["x"], row["y"], row["z"])
+		return {"error": OK, "world_id": row["world_id"], "position": position}
 	if not db.query_with_bindings("INSERT INTO players VALUES (?,?);", [account_id, _starting_world]):
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK, "world_id": _starting_world}
 
 
 func _save(db: Object, account_id: String, world_id: String) -> Dictionary:
-	var success: bool = db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id])
-	return {"error": OK if success else ERR_CANT_CREATE}
+	if not db.query("BEGIN IMMEDIATE;"):
+		return {"error": ERR_CANT_CREATE}
+	if not db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id]) or not db.query_with_bindings("DELETE FROM player_positions WHERE account_id=?;", [account_id]) or not db.query("COMMIT;"):
+		db.query("ROLLBACK;")
+		return {"error": ERR_CANT_CREATE}
+	return {"error": OK}
 
 
 func _unlock(db: Object, world_id: String, ordinal: int, fingerprint: String) -> Dictionary:
@@ -246,3 +259,54 @@ func _unlock(db: Object, world_id: String, ordinal: int, fingerprint: String) ->
 		db.query("ROLLBACK;")
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK}
+
+
+# Coalesce checkpoints per account. Workers never touch live observers.
+func queue_position(account_id: String, world_id: String, position: Vector3) -> void:
+	if position.is_finite():
+		_position_queue[account_id] = {"world_id": world_id, "position": position}
+		collect_positions()
+
+
+func collect_positions() -> void:
+	for account_id in _position_tasks.keys():
+		var entry: Dictionary = _position_tasks[account_id]
+		if not WorkerThreadPool.is_task_completed(entry["task"]):
+			continue
+		WorkerThreadPool.wait_for_task_completion(entry["task"])
+		if entry["slot"][0].get("error") != OK:
+			push_warning("Position checkpoint failed; will save a later checkpoint.")
+		_position_tasks.erase(account_id)
+	for account_id in _position_queue.keys():
+		if _position_tasks.has(account_id):
+			continue
+		var value: Dictionary = _position_queue[account_id]
+		_position_queue.erase(account_id)
+		var slot: Array[Dictionary] = [{}]
+		var task := WorkerThreadPool.add_task(_execute.bind(_save_position.bind(account_id, value["world_id"], value["position"]), slot))
+		_position_tasks[account_id] = {"task": task, "slot": slot}
+
+
+func _wait_positions(account_id: String) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	while _position_tasks.has(account_id) or _position_queue.has(account_id):
+		collect_positions()
+		if _position_tasks.has(account_id) or _position_queue.has(account_id):
+			await tree.process_frame
+
+
+func flush_positions() -> void:
+	while not _position_tasks.is_empty() or not _position_queue.is_empty():
+		collect_positions()
+		for entry in _position_tasks.values():
+			WorkerThreadPool.wait_for_task_completion(entry["task"])
+		# Collecting must not wait on completed task IDs a second time.
+		for account_id in _position_tasks.keys():
+			if _position_tasks[account_id]["slot"][0].get("error") != OK:
+				push_warning("Position checkpoint failed during shutdown.")
+			_position_tasks.erase(account_id)
+
+
+func _save_position(db: Object, account_id: String, world_id: String, position: Vector3) -> Dictionary:
+	var success: bool = db.query_with_bindings("INSERT INTO player_positions(account_id,world_id,x,y,z) SELECT account_id,world_id,?,?,? FROM players WHERE account_id=? AND world_id=? ON CONFLICT(account_id) DO UPDATE SET world_id=excluded.world_id,x=excluded.x,y=excluded.y,z=excluded.z;", [position.x, position.y, position.z, account_id, world_id])
+	return {"error": OK if success else ERR_CANT_CREATE}
