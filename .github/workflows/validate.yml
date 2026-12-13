@@ -37,28 +37,25 @@ jobs:
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
-      - name: Capture actual client views
-        shell: bash
+      - name: Capture account and server selection menus
         run: |
-          set -euo pipefail
           mkdir -p build/evidence
           touch build/.gdignore
-          "$GODOT" --headless -- --server > build/evidence/server.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          for i in {1..100}; do
-            if grep -q SERVER_READY build/evidence/server.log; then break; fi
-            sleep 0.1
-          done
-          grep -q SERVER_READY build/evidence/server.log
-          timeout 45s xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --script tests/visual_test.gd 2>&1 | tee build/evidence/visual.log
-          grep -q VISUAL_TEST_PASSED build/evidence/visual.log
-          test -s build/evidence/three-clients.png
-          if grep -q 'SCRIPT ERROR' build/evidence/visual.log; then exit 1; fi
+          python3 tests/run_network.py "$GODOT" --visual
       - uses: actions/upload-artifact@v4
         with:
           name: Erelia-Visual-Evidence
           path: build/evidence/
+          if-no-files-found: error
+      - name: Package account service
+        run: |
+          mkdir -p build/account-server
+          cp applications/account_server/account_server.py build/account-server/
+          cp applications/account_server/README.md build/account-server/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EreliaAccountServer-Python
+          path: build/account-server/
           if-no-files-found: error
       - name: Export applications
         run: |

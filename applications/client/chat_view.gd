@@ -4,7 +4,13 @@ const Connection = preload("res://applications/client/connection.gd")
 const Protocol = preload("res://shared/protocol.gd")
 
 var _connection := Connection.new()
+signal left(reason: String)
+
 var _address := LineEdit.new()
+var _endpoint := ""
+var _ticket := ""
+var _join_id := ""
+var _leaving := false
 var _connect := Button.new()
 var _status := Label.new()
 var _chat := RichTextLabel.new()
@@ -29,15 +35,16 @@ func _ready() -> void:
 	layout.add_theme_constant_override("separation", 10)
 	margin.add_child(layout)
 	var title := Label.new()
-	title.text = "ERELIA  |  Network foundation 0.0.1"
+	title.text = "ERELIA  |  0.0.2"
 	title.add_theme_font_size_override("font_size", 22)
 	layout.add_child(title)
 	var bar := HBoxContainer.new()
 	layout.add_child(bar)
-	_address.text = "ws://127.0.0.1:8765"
+	_address.text = _endpoint
+	_address.editable = false
 	_address.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(_address)
-	_connect.text = "Connect"
+	_connect.text = "Leave server"
 	_connect.pressed.connect(_toggle_connection)
 	bar.add_child(_connect)
 	layout.add_child(_status)
@@ -53,7 +60,11 @@ func _ready() -> void:
 	_send.text = "Send"
 	_send.pressed.connect(_submit)
 	entry.add_child(_send)
-	_on_status("Disconnected")
+	_input.editable = false
+	_send.disabled = true
+	_status.text = "Connecting"
+	if _connection.connect_to_server(_endpoint) != OK:
+		_leave("Server unavailable")
 
 
 func _add_log(parent: VBoxContainer, title: String, log: RichTextLabel, ratio: float) -> void:
@@ -75,27 +86,44 @@ func _append(log: RichTextLabel, text: String) -> void:
 		log.remove_paragraph(0)
 
 
+func configure(endpoint: String, ticket: String) -> void:
+	_endpoint = endpoint
+	_ticket = ticket
+
+
 func _toggle_connection() -> void:
-	if _connect.text == "Disconnect":
-		_connection.disconnect_from_server()
-	else:
-		_connection.connect_to_server(_address.text.strip_edges())
+	_leave("Disconnected")
+
+
+func _leave(reason: String) -> void:
+	if _leaving:
+		return
+	_leaving = true
+	_ticket = ""
+	_connection.disconnect_from_server()
+	call_deferred("_emit_left", reason)
+
+
+func _emit_left(reason: String) -> void:
+	left.emit(reason)
 
 
 func _on_status(status: String) -> void:
 	_status.text = status
-	_connect.text = "Connect" if status in ["Disconnected", "Connection failed"] else "Disconnect"
-	_input.editable = status == "Connected"
-	_send.disabled = status != "Connected"
-	if status != "Connected":
-		_pending.clear()
-		_identity = ""
 	_append(_console, status)
+	if status == "Connected":
+		_status.text = "Authenticating"
+		_join_id = _connection.send_request("session.join", {"ticket": _ticket})
+		_ticket = ""
+		if _join_id.is_empty():
+			_leave("Unable to authenticate")
+	elif status in ["Disconnected", "Connection failed"]:
+		_leave("Server disconnected or unavailable")
 
 
 func _submit() -> void:
 	var text := _input.text.strip_edges()
-	if not Protocol.valid_text(text):
+	if _identity.is_empty() or not Protocol.valid_text(text):
 		return
 	var command := text.begins_with("/")
 	if command and _pending.size() >= 64:
@@ -117,6 +145,8 @@ func _on_message(message: Dictionary) -> void:
 		match message.get("event"):
 			"session.welcome":
 				_identity = data["name"]
+				_input.editable = true
+				_send.disabled = false
 				_append(_console, "Assigned identity: " + _identity)
 			"players.changed":
 				_status.text = "Connected as %s | %d online" % [_identity, data["players"].size()]
@@ -124,6 +154,10 @@ func _on_message(message: Dictionary) -> void:
 				_append(_chat, "[%s] %s" % [data["sender"], data["text"]])
 	elif message.get("type") == "response":
 		var id: String = message["id"]
+		if id == _join_id:
+			if not message["ok"]:
+				_leave(str(message["error"]["message"]))
+			return
 		if not message["ok"]:
 			_append(_console, "Error: " + str(message["error"]["message"]))
 		elif _pending.has(id):
