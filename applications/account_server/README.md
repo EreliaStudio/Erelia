@@ -4,13 +4,19 @@ Python 3.11+ standard library, SQLite, no runtime dependencies. This is a local 
 
 ## Local setup
 
+For local Windows play, prefer the combined `EreliaLocalServers-Windows-x64` package. Extract it and double-click `Start Erelia Servers.cmd`. The launcher starts both services, provisions the local official server once, persists credentials and world state under `data/`, and checks that the game server is ready. Python 3.11+ is required. Stop with Ctrl+C; keep the data directory when upgrading. The package is for loopback testing only. Existing standalone databases are not silently migrated. Do not copy or disclose `data/server-credentials.json`.
+
+For standalone account service use `Start Account Server.cmd` or `python account_server.py` (no subcommand required). The default database is next to the script; explicit `--db` paths are still supported.
+
+### Manual provisioning
+
 Run these commands from the repository root (or use account_server.py from the account service artifact):
 
     python applications/account_server/account_server.py --db accounts.sqlite3 add-server --name "Official 01" --endpoint ws://127.0.0.1:8765 --visibility official
     python applications/account_server/account_server.py --db accounts.sqlite3 add-server --name "Friends World" --endpoint ws://127.0.0.1:8766 --visibility private
     python applications/account_server/account_server.py --db accounts.sqlite3 serve
 
-The provisioning command prints a unique server ID and secret once. Set ERELIA_SERVER_ID and ERELIA_SERVER_SECRET on each game server process to its own values. Do not give either secret to players. ERELIA_ACCOUNT_URL defaults to http://127.0.0.1:8080. The game server binds to loopback; use -- --server --port=8765 for Godot source, or --headless -- --port=8765 for the exported dedicated server. Run the client separately with the same account URL, but no server credentials. Register with an email and a password of at least 15 characters. Private endpoints can be added manually by IP:port (loopback only without WSS), or by their registered WSS URL.
+The provisioning command prints a unique server ID and secret once. Set ERELIA_SERVER_ID and ERELIA_SERVER_SECRET on each game server process to its own values. Do not give either secret to players. ERELIA_ACCOUNT_URL defaults to http://127.0.0.1:8080. The game server binds to loopback; use -- --server --port=8765 for Godot source, or --headless -- --port=8765 for the exported dedicated server. Run the client separately with the same account URL, but no server credentials. Register with an email and a password of at least 8 characters. Private endpoints can be added manually by IP:port (loopback only without WSS), or by their registered WSS URL.
 
 ## Contract
 

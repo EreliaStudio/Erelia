@@ -12,6 +12,7 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+from pathlib import Path
 
 SESSION_TTL = 8 * 3600
 TICKET_TTL = 30
@@ -103,7 +104,7 @@ class Store:
     def authenticate(self, data, register):
         email = field(data, "email", 254).strip().lower()
         password = field(data, "password", 128)
-        if not EMAIL.fullmatch(email) or len(password) < 15:
+        if not EMAIL.fullmatch(email) or len(password) < 8:
             raise ApiError(400, "invalid_credentials_format")
         if register:
             salt = secrets.token_bytes(16)
@@ -268,8 +269,8 @@ class AccountServer(ThreadingHTTPServer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", default="accounts.sqlite3")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--db", default=str(Path(__file__).resolve().with_name("accounts.sqlite3")))
+    commands = parser.add_subparsers(dest="command")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8080)
     add = commands.add_parser("add-server")
@@ -282,8 +283,8 @@ def main():
     if args.command == "add-server":
         print(json.dumps(store.provision(args.name, args.endpoint, args.visibility)))
     else:
-        with AccountServer(("127.0.0.1", args.port), store) as server:
-            print(f"ACCOUNT_READY {args.port}", flush=True)
+        with AccountServer(("127.0.0.1", getattr(args, "port", 8080)), store) as server:
+            print(f"ACCOUNT_READY {server.server_port}", flush=True)
             server.serve_forever()
 
 

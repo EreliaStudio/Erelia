@@ -1,0 +1,3 @@
+# Erelia local servers
+
+Install Python 3.11 or newer. Extract the entire archive and double-click `Start Erelia Servers.cmd`. Wait for `LOCAL_SERVERS_READY`, then launch the separately installed Erelia client, register with at least eight characters and join Local Erelia. Keep the console open; Ctrl+C stops both services. The `data/` directory contains accounts, server identity, world state and logs. Back it up while stopped and keep it when upgrading. Never share the credential file. This package creates a fresh local installation; it does not migrate older manually provisioned servers. Stop any previous servers using ports 8080 or 8765. Loopback only; not public hosting.

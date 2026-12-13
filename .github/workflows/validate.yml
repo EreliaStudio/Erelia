@@ -69,6 +69,7 @@ jobs:
           mkdir -p build/account-server
           cp applications/account_server/account_server.py build/account-server/
           cp applications/account_server/README.md build/account-server/
+          cp "applications/account_server/Start Account Server.cmd" build/account-server/
       - uses: actions/upload-artifact@v4
         with:
           name: EreliaAccountServer-Python
@@ -91,6 +92,20 @@ jobs:
           python3 tests/check_content_packages.py "$GODOT"
       - name: Test packaged Linux server
         run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer.x86_64" --headless
+      - name: Validate local launcher against exported Linux server
+        run: python3 tests/test_local_launcher.py "$PWD/build/server-linux/EreliaServer.x86_64"
+      - name: Package one-click local Windows servers
+        run: |
+          mkdir -p build/local-servers/game-server
+          cp applications/account_server/account_server.py applications/account_server/start_local.py build/local-servers/
+          cp "applications/account_server/Start Erelia Servers.cmd" build/local-servers/
+          cp applications/account_server/LOCAL_SETUP.md build/local-servers/README.md
+          cp -a build/server-windows/. build/local-servers/game-server/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EreliaLocalServers-Windows-x64
+          path: build/local-servers/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Erelia-Windows-x64
