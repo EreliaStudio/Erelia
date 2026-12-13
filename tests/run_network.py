@@ -76,7 +76,12 @@ with tempfile.TemporaryDirectory() as temp:
     env["TEST_WORLD_TRIGGER"] = str(temp / "complete-world")
     env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.sqlite3")
     env["TEST_STORAGE_LOCKED"] = str(temp / "storage-locked")
-    env["ERELIA_SERVER_CONFIG"] = "res://content/servers/official.json"
+    env.pop("ERELIA_SERVER_CONFIG", None)
+    env.pop("ERELIA_WORLD_CONFIG", None)
+    # Exercise the installed default rather than pointing the exported server at source assets.
+    packaged = pathlib.Path(server_command[0]).resolve() != pathlib.Path(godot).resolve()
+    if not packaged:
+        env["ERELIA_SERVER_CONFIG"] = "res://content/servers/official.json"
     server_envs = {}
     server_commands = {}
 
@@ -167,7 +172,7 @@ with tempfile.TemporaryDirectory() as temp:
         # Only the source-only fixture can trigger dungeon completion. The
         # packaged server is tested independently after restoring its state.
         fixture = start([godot, "--headless", "--script", "tests/world_server_fixture.gd"],
-                        "world-fixture", "SERVER_READY", server_envs["A"])
+                        "world-fixture", "SERVER_READY", dict(server_envs["A"], ERELIA_SERVER_CONFIG=str(pathlib.Path(server_command[0]).resolve().parent / "content/servers/official.json") if packaged else "res://content/servers/official.json"))
         if visual:
             check_script("tests/world_visual_test.gd", "WORLD_VISUAL_TESTS_PASSED", env, graphical=True)
         else:

@@ -1,4 +1,4 @@
-# Erelia v0.0.4 — Content Studio
+# Erelia v0.0.5 — Voxel assets
 
 See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
 
@@ -6,11 +6,11 @@ See [Account Server setup](applications/account_server/README.md) to start the a
 
 Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise registration, login and private/official joins. The CI also validates the packaged Linux game server.
 
-No public hosting readiness, email verification, account recovery, production readiness, terrain or voxel asset editing is claimed.
+No public hosting readiness, email verification, account recovery, production readiness, terrain or prefab editing is claimed.
 
 ## World configuration and persistence
 
-The server loads `content/servers/official.json` or `ERELIA_SERVER_CONFIG`. It contains a seed override, a floor count (1–12 in this milestone) and `worlds_between_cities`. It no longer contains manually assigned floors. Every JSON definition under the sibling `worlds/` directory is a candidate. Floor 1 has a City, followed by N floors without a City; N=0 means every floor has a City. Every World definition can be selected for any floor. City presence is determined independently of the selected terrain template; the same terrain can be used with or without a City. The server sorts filenames and derives a deterministic selection from the server seed and floor identity; repeated templates are allowed. Each floor has independent progression and membership. World fixed seeds are optional; otherwise terrain seeds derive from server seed and floor ID. The old array catalog remains supported for v0.0.3 compatibility.
+The server loads `content/servers/official.json` beside the installed executable (source mode uses `res://content/`) or an explicit `ERELIA_SERVER_CONFIG`. It contains a seed override, a floor count (1–12 in this milestone) and `worlds_between_cities`. It no longer contains manually assigned floors. Every JSON definition under the sibling `worlds/` directory is a candidate. Floor 1 has a City, followed by N floors without a City; N=0 means every floor has a City. Every World definition can be selected for any floor. City presence is determined independently of the selected terrain template; the same terrain can be used with or without a City. The server sorts filenames and derives a deterministic selection from the server seed and floor identity; repeated templates are allowed. Each floor has independent progression and membership. World fixed seeds are optional; otherwise terrain seeds derive from server seed and floor ID. The old array catalog remains supported for v0.0.3 compatibility.
 
 State is stored in `user://servers/<hash-of-server-id>/world-state.sqlite3`, or an explicit absolute `ERELIA_WORLD_STATE` path. Each game server owns its local database. SQLite rollback journal (DELETE), EXTRA synchronous mode, bound parameters, schema version, indexed account IDs and foreign keys protect the stored state. Runtime queries execute on worker threads with separate connections and a bounded busy timeout; the main thread applies changes only after successful storage. One request per session and one pending transition per account prevent conflicting operations. Do not run multiple simulations against the same database. Use SQLite's online backup API or stop the server before copying its database and associated journal files. The previous default JSON save is imported transactionally on first startup and retained as a backup. For a custom legacy path, set the SQLite path to the same basename with a .sqlite3 extension. Invalid state fails startup, not silent reset.
 
@@ -37,3 +37,24 @@ Biome, prefab and dungeon references are still syntax-only until their respectiv
 5. Place spawnable resources after structural placements, using the biome rules and excluding reserved footprints.
 
 This is the agreed generation design, not an implemented terrain generator. Each stage will have deterministic random streams and validate placement against earlier reservations. City placement may modify generated terrain; the reusable terrain definition remains unchanged.
+
+
+## Shape, Texture and Voxel authoring
+
+The Studio has three additional tabs. Shapes store named slots and strictly convex planar polygons with normalized positions and UVs, using the original Sparkle fixture winding. Godot meshes reverse triangle winding for its clockwise front-face convention; vertical reflection reverses it again. The shape editor exposes individual polygons, slot assignment, numeric vertex/UV fields, duplication and removal; it is not a constructive-solid-geometry modeling tool. Middle-button drag orbits the preview, wheel zooms. Four yaw rotations and vertical inversion yield eight orientations.
+
+Textures bind a rectangular region of a workspace PNG spritesheet, with bounded image dimensions and region validation. Voxels reference a shape and bind every declared slot to one texture and opacity. The shared runtime builders validate geometry and resolve references, triangulate surfaces by slot, and use nearest-filtered cropped textures. Sample cube/slab/slope/stair shapes are sourced from Sparkle revision 74a31532564978d18ab104cd668da05d8b5c1b3b; sample pixel textures are original procedural fixtures. The editor does not delete assets; changing slots of a referenced shape is rejected if the existing voxel would become invalid. All workspace definitions are external JSON; the sample workspace can be copied from the application.
+
+Run `python3 tests/run_voxel_assets.py /path/to/godot` (add `--visual` on Linux with xvfb). Unit-cell preview geometry is not yet a chunk mesher, collision representation or a closed-volume validator. Prefab editing follows next.
+
+
+## Installed content distribution
+
+The authoring workspace is the single source of truth. CI exports the game executables without embedded content assets and installs role-specific external `content/` directories alongside them. Keep these directories with the executables.
+
+- Client: shapes, voxel definitions, texture definitions and PNG spritesheets.
+- Game server: the exact same shapes and voxel definitions, plus server policy and World definitions. Future biome, prefab, city and dungeon generation data will be server-only. No texture definitions or images.
+- Content Studio: full bundled example workspace, independent of the installed client and server.
+- Account service: no gameplay content.
+
+`shared/content_root.gd` resolves installed content relative to the executable, independent of working directory. Server-side geometry resolution does not load texture files; presentation resolution does. A content manifest lists SHA-256 digests of installed files and a common revision derived from shapes and voxels. CI checks the actual exported PCK directories and installed files. Client/server network revision negotiation and deployment of custom content are later milestones. The manifest is a consistency check, not an anti-cheat or signature mechanism.
