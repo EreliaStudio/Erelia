@@ -140,7 +140,9 @@ func column_sampler() -> Callable:
 			return cache[point]
 		var passages := Passages.new()
 		passages.configure(base, layout.spawn_reserved, seed)
-		return passages.sample
+		# Capture the RefCounted planner, not just its method Callable.
+		return func(x: int, z: int) -> Dictionary:
+			return passages.sample(x, z)
 	return func(x: int, z: int) -> Dictionary:
 		var sample := Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)
 		sample["bottom"] = 0
