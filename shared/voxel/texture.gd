@@ -5,7 +5,13 @@ const JsonFile = preload("res://shared/content_json.gd")
 
 static func load_image(path: String) -> Image:
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() > 16777216:
+	if file == null:
+		if path.begins_with("res://") and ResourceLoader.exists(path):
+			var resource := ResourceLoader.load(path) as Texture2D
+			if resource != null:
+				return resource.get_image()
+		return null
+	if file.get_length() > 16777216:
 		return null
 	var bytes := file.get_buffer(file.get_length())
 	# Inspect PNG dimensions before decoding to bound memory use.

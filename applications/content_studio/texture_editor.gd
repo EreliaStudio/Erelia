@@ -107,9 +107,11 @@ func _import_png(path: String) -> void:
 		if FileAccess.get_sha256(path) != FileAccess.get_sha256(destination):
 			status.text = "An image with this name already exists."
 			return
-	elif image.save_png(destination) != OK:
-		status.text = "Cannot import PNG."
-		return
+	else:
+		var error := DirAccess.copy_absolute(path, destination)
+		if error != OK:
+			status.text = "Cannot import PNG."
+			return
 	_image.text = reference
 	rendering = true
 	_rect[0].value = 0
