@@ -116,7 +116,7 @@ func _run() -> void:
 		var collider := node.get_node_or_null("ColliderMesh") as MeshInstance3D
 		if collider != null:
 			found = true
-			if collider.layers != 2 or collider.mesh.get_faces() != node.get_child(node.get_child_count() - 2).get_child(0).shape.get_faces():
+			if collider.layers != 2 or collider.mesh.get_faces() != node.get_node("Collider").get_child(0).shape.get_faces():
 				_fail("debug geometry differs from collision geometry")
 				return
 	if not found:

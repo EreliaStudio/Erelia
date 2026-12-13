@@ -76,6 +76,31 @@ func _run() -> void:
 	if absf(float(_state["position"][0]) - stopped) > 0.4:
 		_fail("stop input")
 		return
+	var checkpoint := Vector3(_state["position"][0], _state["position"][1], _state["position"][2])
+	client.disconnect_from_server()
+	if not await _wait(func() -> bool: return client.socket.get_ready_state() == WebSocketPeer.STATE_CLOSED, "disconnect"):
+		return
+	await create_timer(0.35).timeout
+	_state.clear()
+	_chunks.clear()
+	_welcome = false
+	var next_ticket := await Accounts.ticket(root, 0, "C")
+	if next_ticket.is_empty() or client.connect_to_server("ws://127.0.0.1:8768") != OK:
+		_fail("reconnect")
+		return
+	if not await _wait(func() -> bool: return client.socket.get_ready_state() == WebSocketPeer.STATE_OPEN, "reconnected socket"):
+		return
+	await process_frame
+	client.send_request("session.join", {"ticket": next_ticket})
+	if not await _wait(func() -> bool: return _welcome, "reconnected authentication"):
+		return
+	client.send_request("exploration.enter", {"revision": _catalog["revision"]})
+	if not await _wait(func() -> bool: return _state.get("ready", false), "restored exploration"):
+		return
+	var restored := Vector3(_state["position"][0], _state["position"][1], _state["position"][2])
+	if restored.distance_to(checkpoint) > 0.4:
+		_fail("restore actual player coordinates")
+		return
 	print("CHUNK_STREAM_TEST_PASSED")
 	quit()
 

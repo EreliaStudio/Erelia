@@ -73,7 +73,10 @@ func place(at: Vector3) -> bool:
 
 func _step(start: Vector3, motion: Vector3) -> bool:
 	var raised := start + Vector3.UP * STEP_HEIGHT
-	if cast(start, Vector3.UP * STEP_HEIGHT) != null or cast(raised, motion) != null:
+	if cast(start, Vector3.UP * (STEP_HEIGHT + 0.02)) != null:
+		return false
+	raised.y += 0.02
+	if cast(raised, motion) != null:
 		return false
 	var advanced := raised + motion
 	var floor_hit := cast(advanced, Vector3.DOWN * (STEP_HEIGHT + SNAP))
