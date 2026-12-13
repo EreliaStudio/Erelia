@@ -193,6 +193,7 @@ with tempfile.TemporaryDirectory() as temp:
             if storage_client.wait(timeout=20) or "STORAGE_RECOVERY_TEST_PASSED" not in logs[-1].read_text():
                 raise RuntimeError("Storage recovery failed")
             with sqlite3.connect(state_path) as state:
+                assert state.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
                 assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                 assert not state.execute("PRAGMA foreign_key_check").fetchall()
                 assert state.execute("SELECT COUNT(*) FROM players WHERE account_id LIKE 'offline-%' AND world_id='world-1'").fetchone()[0] == 10000

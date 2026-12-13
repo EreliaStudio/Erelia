@@ -30,14 +30,18 @@ func _open() -> Object:
 	db.verbosity_level = 0
 	if not db.open_db():
 		return null
-	if not db.query("PRAGMA busy_timeout=1000;") or not db.query("PRAGMA synchronous=FULL;"):
+	if not db.query("PRAGMA busy_timeout=1000;") or not db.query("PRAGMA synchronous=EXTRA;"):
 		db.close_db()
 		return null
 	return db
 
 
 func _initialize_database(db: Object, server_id: String, seed: String, world_ids: Array[String]) -> Error:
-	if not db.query("PRAGMA journal_mode=WAL;") or not db.query("BEGIN IMMEDIATE;"):
+	# SQLite 3.49.1 is affected by the WAL-reset bug. Use rollback journaling
+	# until the bundled engine has a verified fix.
+	if not db.query("PRAGMA journal_mode=DELETE;") or db.query_result.size() != 1 or db.query_result[0]["journal_mode"] != "delete":
+		return ERR_CANT_CREATE
+	if not db.query("BEGIN IMMEDIATE;"):
 		return ERR_CANT_CREATE
 	if not db.query("CREATE TABLE IF NOT EXISTS metadata (singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL, server_id TEXT NOT NULL, seed TEXT NOT NULL);") or not db.query("CREATE TABLE IF NOT EXISTS unlocked_worlds (world_id TEXT PRIMARY KEY NOT NULL, ordinal INTEGER NOT NULL UNIQUE CHECK(ordinal>=0));") or not db.query("CREATE TABLE IF NOT EXISTS players (account_id TEXT PRIMARY KEY NOT NULL, world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id));"):
 		db.query("ROLLBACK;")
@@ -145,11 +149,13 @@ func _execute(operation: Callable, slot: Array[Dictionary]) -> void:
 
 
 func _restore(db: Object, account_id: String) -> Dictionary:
-	if not db.query_with_bindings("INSERT INTO players VALUES (?,?) ON CONFLICT(account_id) DO NOTHING;", [account_id, _starting_world]):
-		return {"error": ERR_CANT_CREATE}
-	if not db.query_with_bindings("SELECT world_id FROM players WHERE account_id=?;", [account_id]) or db.query_result.size() != 1:
+	if not db.query_with_bindings("SELECT world_id FROM players WHERE account_id=?;", [account_id]):
 		return {"error": ERR_INVALID_DATA}
-	return {"error": OK, "world_id": db.query_result[0]["world_id"]}
+	if db.query_result.size() == 1:
+		return {"error": OK, "world_id": db.query_result[0]["world_id"]}
+	if not db.query_with_bindings("INSERT INTO players VALUES (?,?);", [account_id, _starting_world]):
+		return {"error": ERR_CANT_CREATE}
+	return {"error": OK, "world_id": _starting_world}
 
 
 func _save(db: Object, account_id: String, world_id: String) -> Dictionary:
