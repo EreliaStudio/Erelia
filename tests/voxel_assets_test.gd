@@ -57,10 +57,15 @@ func _run() -> void:
 	shapes.asset_id.text = "custom-cube"
 	shapes._slots.text = "side, top, bottom, accent"
 	shapes._slot.text = "accent"
+	shapes._vertices._rows[0][3].value = 0.75
 	shapes._apply()
 	shapes.save()
 	if shapes.dirty or not FileAccess.file_exists(workspace.path_join("shapes/custom-cube.json")):
 		_fail("shape slot authoring")
+		return
+	var authored := Shape.load_file(workspace.path_join("shapes/custom-cube.json"))
+	if authored.has("error") or not is_equal_approx(float(authored["data"]["polygons"][0]["vertices"][0]["uv"][0]), 0.75):
+		_fail("numeric UV edit")
 		return
 	var before := FileAccess.get_file_as_string(workspace.path_join("shapes/custom-cube.json"))
 	shapes._vertices.set_vertices([])
@@ -75,12 +80,25 @@ func _run() -> void:
 		return
 	textures.new_asset()
 	textures.asset_id.text = "wood-detail"
+	var external := workspace.path_join("imported.png")
+	if DirAccess.copy_absolute(workspace.path_join("textures/images/sample.png"), external) != OK:
+		_fail("import source fixture")
+		return
+	textures._import_png(external)
+	if textures._image.text != "textures/images/imported.png" or FileAccess.get_sha256(external) != FileAccess.get_sha256(workspace.path_join(textures._image.text)):
+		_fail("PNG import bytes")
+		return
 	textures._rect[0].value = 48
 	textures._rect[2].value = 16
 	textures._rect[3].value = 16
 	textures.save()
 	if textures.dirty:
 		_fail("texture save")
+		return
+	var invalid_texture := textures.data.duplicate(true)
+	invalid_texture["rect"] = [60, 0, 16, 16]
+	if TextureAsset.validate(workspace, invalid_texture).is_empty():
+		_fail("invalid region accepted")
 		return
 	var cropped := TextureAsset.crop(workspace, textures.data)
 	if cropped == null or cropped.get_size() != Vector2i(16, 16) or cropped.get_pixel(4, 4) != atlas.get_pixel(52, 4):
