@@ -43,6 +43,8 @@ jobs:
         run: python3 tests/run_studio.py "$GODOT"
       - name: Validate voxel geometry and authoring
         run: python3 tests/run_voxel_assets.py "$GODOT"
+      - name: Test prefab composition
+        run: python3 tests/run_prefabs.py "$GODOT"
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Capture account and server selection menus
@@ -52,6 +54,7 @@ jobs:
           python3 tests/run_network.py "$GODOT" --visual
           python3 tests/run_studio.py "$GODOT" --visual
           python3 tests/run_voxel_assets.py "$GODOT" --visual
+          python3 tests/run_prefabs.py "$GODOT" --visual
       - uses: actions/upload-artifact@v4
         with:
           name: Erelia-Visual-Evidence

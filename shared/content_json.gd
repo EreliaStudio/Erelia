@@ -1,24 +1,29 @@
 extends RefCounted
 
-static func read(path: String) -> Dictionary:
+static func read(path: String, max_bytes: int = 262144) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return {"error": "Cannot open " + path}
-	if file.get_length() > 262144:
-		return {"error": "Configuration exceeds 256 KiB."}
+	if max_bytes > 0 and file.get_length() > max_bytes:
+		return {"error": "Configuration exceeds %d bytes." % max_bytes}
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text()) != OK:
 		return {"error": "Invalid JSON at line %d." % parser.get_error_line()}
 	return {"data": parser.data}
 
 
-static func write(path: String, data: Variant) -> String:
+static func write(path: String, data: Variant, indent: String = "  ", max_bytes: int = 262144) -> String:
 	var absolute := ProjectSettings.globalize_path(path)
 	var temporary := absolute + "." + Crypto.new().generate_random_bytes(8).hex_encode() + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
 		return "Cannot create temporary file."
-	file.store_string(JSON.stringify(data, "  ") + "\n")
+	var encoded := JSON.stringify(data, indent) + "\n"
+	if max_bytes > 0 and encoded.to_utf8_buffer().size() > max_bytes:
+		file.close()
+		DirAccess.remove_absolute(temporary)
+		return "Configuration exceeds %d bytes." % max_bytes
+	file.store_string(encoded)
 	file.flush()
 	var error := file.get_error()
 	file.close()

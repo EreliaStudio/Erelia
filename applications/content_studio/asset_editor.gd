@@ -126,7 +126,7 @@ func default_data() -> Dictionary:
 
 
 func load_asset(target: String) -> void:
-	var loaded := JsonFile.read(workspace.path_join(folder).path_join(target))
+	var loaded := JsonFile.read(workspace.path_join(folder).path_join(target), file_size_limit())
 	if loaded.has("error"):
 		status.text = loaded["error"]
 		return
@@ -165,6 +165,14 @@ func validate(_candidate: Dictionary) -> String:
 	return ""
 
 
+func file_size_limit() -> int:
+	return 262144
+
+
+func serialization_indent() -> String:
+	return "  "
+
+
 func save() -> void:
 	if workspace.begins_with("res://"):
 		status.text = "Create an external workspace before editing."
@@ -186,7 +194,7 @@ func save() -> void:
 	if target != filename and FileAccess.file_exists(path):
 		status.text = "Asset ID already exists."
 		return
-	error = JsonFile.write(path, candidate)
+	error = JsonFile.write(path, candidate, serialization_indent(), file_size_limit())
 	if not error.is_empty():
 		status.text = error
 		return

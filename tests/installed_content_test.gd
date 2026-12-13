@@ -1,6 +1,7 @@
 extends SceneTree
 
 const JsonFile = preload("res://shared/content_json.gd")
+const Prefab = preload("res://shared/voxel/prefab.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
 
 
@@ -21,6 +22,11 @@ func _initialize() -> void:
 	if role == "server" and DirAccess.dir_exists_absolute(root_path.path_join("textures")):
 		_fail("Unexpected server texture directory.")
 		return
+	if role == "server":
+		for file in DirAccess.get_files_at(root_path.path_join("prefabs")):
+			if file.ends_with(".json") and Prefab.load_file(root_path, "prefabs/" + file).has("error"):
+				_fail("Server prefab resolution failed: " + file)
+				return
 	print("INSTALLED_CONTENT_PASSED")
 	quit()
 

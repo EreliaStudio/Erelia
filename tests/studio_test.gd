@@ -22,7 +22,7 @@ func _run() -> void:
 		_fail("create workspace")
 		return
 	var tabs := studio.find_child("Editors", true, false) as TabContainer
-	if tabs.get_tab_count() != 4 or tabs.get_tab_title(0) != "Worlds":
+	if tabs.get_tab_count() != 5 or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
 		return
 	editor._new_world()
