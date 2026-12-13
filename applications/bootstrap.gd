@@ -6,6 +6,9 @@ const Menu = preload("res://applications/client/account_menu.gd")
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	if OS.has_feature("content_studio") or args.has("--content-studio"):
+		get_tree().change_scene_to_file.call_deferred("res://applications/content_studio/studio.tscn")
+		return
 	if OS.has_feature("dedicated_server") or args.has("--server"):
 		var port := 8765
 		var address := "127.0.0.1"

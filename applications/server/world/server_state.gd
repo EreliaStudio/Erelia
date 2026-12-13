@@ -3,9 +3,13 @@ extends RefCounted
 var _path: String
 var _unlocked: Array[String] = []
 var _starting_world: String
+var _fingerprints: Dictionary
+var _plan: Dictionary
 
 
-func initialize(path: String, server_id: String, seed: String, world_ids: Array[String]) -> Error:
+func initialize(path: String, server_id: String, seed: String, world_ids: Array[String], fingerprints: Dictionary, plan: Dictionary = {}) -> Error:
+	_plan = plan.duplicate(true)
+	_fingerprints = fingerprints.duplicate()
 	_path = ProjectSettings.globalize_path(path)
 	_starting_world = world_ids[0]
 	var error := DirAccess.make_dir_recursive_absolute(_path.get_base_dir())
@@ -17,6 +21,54 @@ func initialize(path: String, server_id: String, seed: String, world_ids: Array[
 	var result := _initialize_database(db, server_id, seed, world_ids)
 	db.close_db()
 	return result
+
+
+# Read persisted assignments before composing a new plan. No runtime writes
+# occur here; initialization below verifies and commits the plan transactionally.
+func existing_plan(path: String) -> Dictionary:
+	_path = ProjectSettings.globalize_path(path)
+	if not FileAccess.file_exists(_path):
+		return {}
+	var db := _open()
+	if db == null:
+		return {"error": "Cannot open existing server database."}
+	var result := _read_plan(db)
+	db.close_db()
+	return result
+
+
+func _read_plan(db: Object) -> Dictionary:
+	if not db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='floor_plan';"):
+		return {"error": "Cannot inspect floor plan."}
+	if not db.query_result.is_empty():
+		if not db.query("SELECT data FROM floor_plan WHERE singleton=1;"):
+			return {"error": "Cannot read floor plan."}
+		if not db.query_result.is_empty():
+			var plan: Variant = JSON.parse_string(db.query_result[0]["data"])
+			if not plan is Dictionary:
+				return {"error": "Invalid persisted floor plan."}
+			return {"plan": plan}
+	if not db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='unlocked_worlds';"):
+		return {"error": "Cannot inspect legacy progression."}
+	if db.query_result.is_empty():
+		return {}
+	if not db.query("SELECT world_id FROM unlocked_worlds ORDER BY ordinal;"):
+		return {"error": "Cannot read legacy progression."}
+	var unlocked: Array = []
+	for row in db.query_result:
+		unlocked.append(row["world_id"])
+	return {"unlocked": unlocked}
+
+
+func _validate_plan(db: Object) -> bool:
+	if not db.query("CREATE TABLE IF NOT EXISTS floor_plan (singleton INTEGER PRIMARY KEY CHECK(singleton=1), data TEXT NOT NULL);"):
+		return false
+	if not db.query("SELECT data FROM floor_plan WHERE singleton=1;"):
+		return false
+	if db.query_result.is_empty():
+		return _plan.is_empty() or db.query_with_bindings("INSERT INTO floor_plan VALUES (1,?);", [JSON.stringify(_plan, "", true, true)])
+	var saved: Variant = JSON.parse_string(db.query_result[0]["data"])
+	return not _plan.is_empty() and saved == _plan
 
 
 func _open() -> Object:
@@ -50,6 +102,7 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
 	var metadata: Array = db.query_result
+	var migrating: bool = metadata.is_empty() or metadata[0]["version"] == 1
 	if metadata.is_empty():
 		if not db.query_with_bindings("INSERT INTO metadata VALUES (1,1,?,?);", [server_id, seed]) or not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,0);", [_starting_world]):
 			db.query("ROLLBACK;")
@@ -59,7 +112,7 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 		if FileAccess.file_exists(legacy) and not _import_legacy(db, legacy, server_id, seed, world_ids):
 			db.query("ROLLBACK;")
 			return ERR_INVALID_DATA
-	elif metadata[0]["version"] != 1 or metadata[0]["server_id"] != server_id or metadata[0]["seed"] != seed:
+	elif metadata[0]["version"] not in [1, 2] or metadata[0]["server_id"] != server_id or metadata[0]["seed"] != seed:
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
 	if not db.query("SELECT world_id, ordinal FROM unlocked_worlds ORDER BY ordinal;"):
@@ -75,6 +128,9 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 			db.query("ROLLBACK;")
 			return ERR_INVALID_DATA
 		unlocked.append(world_ids[index])
+	if not _validate_plan(db) or not _validate_floor_configs(db, unlocked, migrating):
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
 	if not db.query("PRAGMA foreign_key_check;") or not db.query_result.is_empty():
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
@@ -83,6 +139,26 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 		return ERR_CANT_CREATE
 	_unlocked = unlocked
 	return OK
+
+
+func _validate_floor_configs(db: Object, unlocked: Array[String], migrating: bool) -> bool:
+	if not db.query("CREATE TABLE IF NOT EXISTS floor_configs (world_id TEXT PRIMARY KEY NOT NULL REFERENCES unlocked_worlds(world_id), fingerprint TEXT NOT NULL);"):
+		return false
+	if migrating:
+		for id in unlocked:
+			if not db.query_with_bindings("INSERT INTO floor_configs VALUES (?,?);", [id, _fingerprints[id]]):
+				return false
+		return db.query("UPDATE metadata SET version=2 WHERE singleton=1;")
+	if not db.query("SELECT world_id, fingerprint FROM floor_configs;"):
+		return false
+	var rows: Array = db.query_result
+	if rows.size() != unlocked.size():
+		return false
+	for row in rows:
+		if not row["world_id"] in unlocked or _fingerprints.get(row["world_id"]) != row["fingerprint"]:
+			push_error("Unlocked floor configuration changed: " + str(row["world_id"]))
+			return false
+	return true
 
 
 func _import_legacy(db: Object, path: String, server_id: String, seed: String, world_ids: Array[String]) -> bool:
@@ -122,7 +198,7 @@ func save_location(account_id: String, world_id: String) -> Error:
 func unlock(world_id: String) -> Error:
 	if is_unlocked(world_id):
 		return OK
-	var result := await _run(_unlock.bind(world_id, _unlocked.size()))
+	var result := await _run(_unlock.bind(world_id, _unlocked.size(), _fingerprints[world_id]))
 	if result["error"] == OK:
 		_unlocked.append(world_id)
 	return result["error"]
@@ -163,6 +239,10 @@ func _save(db: Object, account_id: String, world_id: String) -> Dictionary:
 	return {"error": OK if success else ERR_CANT_CREATE}
 
 
-func _unlock(db: Object, world_id: String, ordinal: int) -> Dictionary:
-	var success: bool = db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal])
-	return {"error": OK if success else ERR_CANT_CREATE}
+func _unlock(db: Object, world_id: String, ordinal: int, fingerprint: String) -> Dictionary:
+	if not db.query("BEGIN IMMEDIATE;"):
+		return {"error": ERR_CANT_CREATE}
+	if not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal]) or not db.query_with_bindings("INSERT INTO floor_configs VALUES (?,?);", [world_id, fingerprint]) or not db.query("COMMIT;"):
+		db.query("ROLLBACK;")
+		return {"error": ERR_CANT_CREATE}
+	return {"error": OK}

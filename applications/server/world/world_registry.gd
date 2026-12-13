@@ -3,6 +3,10 @@ extends RefCounted
 const Definition = preload("res://applications/server/world/world_definition.gd")
 const World = preload("res://applications/server/world/world.gd")
 const Player = preload("res://applications/server/world/player.gd")
+const Catalog = preload("res://shared/world_catalog.gd")
+const ServerConfig = preload("res://shared/server_config.gd")
+const JsonFile = preload("res://shared/content_json.gd")
+const WorldConfig = preload("res://shared/world_config.gd")
 const State = preload("res://applications/server/world/server_state.gd")
 
 var _worlds: Dictionary[String, World] = {}
@@ -14,21 +18,29 @@ var _unlock_pending := false
 
 
 func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(config_path))
-	if not data is Array or data.is_empty() or data.size() > 12 or seed.is_empty():
+	var source := JsonFile.read(config_path)
+	if source.has("error"):
 		return ERR_INVALID_DATA
-	var pattern := RegEx.new()
-	pattern.compile("^[a-z0-9][a-z0-9_-]{0,23}$")
-	for item in data:
-		if not item is Dictionary or not item.get("id") is String or not item.get("name") is String:
-			return ERR_INVALID_DATA
+	var existing := _state.existing_plan(state_path)
+	if existing.has("error"):
+		push_error(existing["error"])
+		return ERR_INVALID_DATA
+	var loaded := Catalog.load_file(config_path) if source["data"] is Array else ServerConfig.compose(config_path, seed, existing)
+	seed = loaded.get("seed", seed)
+	if loaded.has("error") or seed.is_empty():
+		push_error(str(loaded.get("error", "Missing server seed.")))
+		return ERR_INVALID_DATA
+	var fingerprints: Dictionary = {}
+	for item in loaded["worlds"]:
 		var id: String = item["id"]
 		var label: String = item["name"]
-		if pattern.search(id) == null or _worlds.has(id) or label.strip_edges().is_empty() or label.to_utf8_buffer().size() > 64:
-			return ERR_INVALID_DATA
 		_order.append(id)
-		_worlds[id] = World.new(Definition.new(id, label, seed))
-	return _state.initialize(state_path, server_id, seed, _order)
+		var config: Dictionary = item.get("definition", WorldConfig.create(id, label))
+		var flags: Dictionary = item.get("features", ServerConfig.flags(false, config))
+		var definition := Definition.new(id, label, seed, config, flags)
+		_worlds[id] = World.new(definition)
+		fingerprints[id] = definition.fingerprint()
+	return _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
 
 
 func join(account_id: String, label: String) -> Error:
@@ -109,6 +121,8 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 		return {"error": "unknown_world"}
 	if not _state.is_unlocked(world_id):
 		return {"error": "world_locked"}
+	if not _worlds[world_id].definition.features.get("grand_dungeon", true):
+		return {"error": "grand_dungeon_disabled"}
 	if index + 1 == _order.size():
 		return {}
 	var next := _order[index + 1]

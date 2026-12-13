@@ -1,0 +1,280 @@
+extends ScrollContainer
+
+const ServerConfig = preload("res://shared/server_config.gd")
+const WorldConfig = preload("res://shared/world_config.gd")
+
+var _policy: Dictionary = {}
+var _city_interval := SpinBox.new()
+var _policy_dirty := false
+var _world: Dictionary = {}
+var _world_dirty := false
+var _rendering := false
+var _world_files := ItemList.new()
+var _world_id := LineEdit.new()
+var _world_name := LineEdit.new()
+var _world_seed := LineEdit.new()
+var _generator := OptionButton.new()
+var _dimensions: Array[SpinBox] = []
+var _references: Dictionary = {}
+var _prefabs := TextEdit.new()
+var _world_file := ""
+var _root := "res://content"
+var _status: Label
+var _confirmation: Callable
+
+
+func configure(status: Label, confirmation: Callable) -> void:
+	_status = status
+	_confirmation = confirmation
+
+
+func _ask(message: String, action: Callable) -> void:
+	_confirmation.call(message, action)
+
+
+func _ready() -> void:
+	name = "Worlds"
+	var page := VBoxContainer.new()
+	page.size_flags_horizontal = SIZE_EXPAND_FILL
+	page.add_theme_constant_override("separation", 8)
+	add_child(page)
+	var progression := HBoxContainer.new()
+	page.add_child(progression)
+	_label(progression, "Worlds without a city between cities")
+	_city_interval.min_value = 0
+	_city_interval.max_value = 100
+	_city_interval.value_changed.connect(func(_value: float) -> void:
+		if not _rendering:
+			_policy_dirty = true)
+	progression.add_child(_city_interval)
+	_button(progression, "Save interval", _save_policy)
+	_label(page, "City on floor 1, then every N + 1 floors. Every World supports cities.")
+	var body := HBoxContainer.new()
+	page.add_child(body)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 240
+	body.add_child(left)
+	_label(left, "WORLD FILES")
+	_world_files.custom_minimum_size.y = 290
+	_world_files.item_selected.connect(_select_world)
+	left.add_child(_world_files)
+	_button(left, "New World", _new_world)
+	_button(left, "Save World", _save_world)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = SIZE_EXPAND_FILL
+	body.add_child(right)
+	_field(right, "World ID (filename)", _world_id)
+	_field(right, "Display name", _world_name)
+	_field(right, "Fixed seed (optional)", _world_seed)
+	var generator_row := HBoxContainer.new()
+	right.add_child(generator_row)
+	var generator_label := Label.new()
+	generator_label.text = "Generator"
+	generator_label.custom_minimum_size.x = 215
+	generator_row.add_child(generator_label)
+	_generator.add_item("flat")
+	_generator.add_item("biome")
+	_generator.item_selected.connect(func(_index: int) -> void: _changed())
+	_generator.size_flags_horizontal = SIZE_EXPAND_FILL
+	generator_row.add_child(_generator)
+	var sizes := HBoxContainer.new()
+	right.add_child(sizes)
+	var size_label := Label.new()
+	size_label.text = "Size X / Y / Z (voxels)"
+	size_label.custom_minimum_size.x = 215
+	sizes.add_child(size_label)
+	for axis in range(3):
+		var dimension := SpinBox.new()
+		dimension.min_value = 1
+		dimension.max_value = 65536
+		dimension.size_flags_horizontal = SIZE_EXPAND_FILL
+		dimension.value_changed.connect(func(_value: float) -> void: _changed())
+		sizes.add_child(dimension)
+		_dimensions.append(dimension)
+	for pair in [["biomes", "Biome files (comma-separated)"], ["minor_dungeons", "Minor dungeon files"], ["grand_dungeon", "Grand Dungeon"]]:
+		var edit := LineEdit.new()
+		_field(right, pair[1], edit)
+		_references[pair[0]] = edit
+	_label(right, "Prefabs by biome (JSON mapping)")
+	_prefabs.custom_minimum_size.y = 72
+	_prefabs.text_changed.connect(func() -> void: _changed())
+	right.add_child(_prefabs)
+	_label(page, "City placement is independent of terrain. Generation and asset editors follow.")
+
+func open_workspace(path: String) -> void:
+	_root = path
+	_policy = ServerConfig.defaults()
+	var loaded := ServerConfig.load_file(_root.path_join("servers/official.json"))
+	if not loaded.has("error"):
+		_policy = loaded["data"]
+	_rendering = true
+	_city_interval.value = _policy["worlds_between_cities"]
+	_rendering = false
+	_policy_dirty = false
+	_world_dirty = false
+	_world = {}
+	_world_file = ""
+	_refresh_files()
+	if _world_files.item_count > 0:
+		_world_files.select(0)
+		_load_world(_world_files.get_item_text(0))
+	else:
+		_new_world()
+
+
+func _refresh_files() -> void:
+	_world_files.clear()
+	for filename in _json_files("worlds"):
+		_world_files.add_item(filename)
+		if filename == _world_file:
+			_world_files.select(_world_files.item_count - 1)
+
+
+func is_dirty() -> bool:
+	return _world_dirty or _policy_dirty
+
+
+func _changed() -> void:
+	if not _rendering:
+		_world_dirty = true
+
+func _button(parent: Control, title: String, action: Callable) -> void:
+	var button := Button.new()
+	button.text = title
+	button.pressed.connect(action)
+	parent.add_child(button)
+
+
+func _label(parent: Control, title: String) -> void:
+	var label := Label.new()
+	label.text = title
+	parent.add_child(label)
+
+
+func _field(parent: Control, title: String, edit: LineEdit) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 215
+	row.add_child(label)
+	edit.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(edit)
+	edit.text_changed.connect(func(_value: String) -> void: _changed())
+
+
+func _json_files(folder: String) -> Array[String]:
+	var result: Array[String] = []
+	for filename in DirAccess.get_files_at(_root.path_join(folder)):
+		if filename.ends_with(".json"):
+			result.append(filename)
+	result.sort()
+	return result
+
+
+func _writable() -> bool:
+	return not _root.begins_with("res://")
+
+
+func _select_world(index: int) -> void:
+	var filename := _world_files.get_item_text(index)
+	if _world_dirty:
+		_ask("Discard unsaved World changes?", _load_world.bind(filename))
+		return
+	_load_world(filename)
+
+
+func _load_world(filename: String) -> void:
+	var result := WorldConfig.load_file(_root.path_join("worlds").path_join(filename))
+	if result.has("error"):
+		_status.text = result["error"]
+		return
+	_world_file = filename
+	_world = result["data"]
+	_render_world()
+	_status.text = "World definition loaded."
+
+
+func _new_world() -> void:
+	if _world_dirty:
+		_ask("Discard unsaved World changes?", func() -> void:
+			_world_dirty = false
+			_new_world())
+		return
+	_world_file = ""
+	_world = WorldConfig.create("new-world", "New World")
+	_render_world()
+	_world_dirty = true
+
+
+func _render_world() -> void:
+	_rendering = true
+	_world_id.text = _world["id"]
+	_world_id.editable = _world_file.is_empty()
+	_world_name.text = _world["name"]
+	_world_seed.text = _world["seed"]
+	_generator.select(0 if _world["generator"] == "flat" else 1)
+	for i in range(3):
+		_dimensions[i].value = _world["size"][i]
+	for key in _references:
+		_references[key].text = ", ".join(_world[key]) if _world[key] is Array else _world[key]
+	_prefabs.text = JSON.stringify(_world["prefabs"], "  ")
+	_rendering = false
+	_world_dirty = false
+
+
+func _split(text: String) -> Array[String]:
+	var result: Array[String] = []
+	for value in text.split(","):
+		if not value.strip_edges().is_empty():
+			result.append(value.strip_edges())
+	return result
+
+
+func _save_world() -> void:
+	if not _writable():
+		_status.text = "Create an external workspace before saving."
+		return
+	var data := WorldConfig.create(_world_id.text, _world_name.text)
+	data["seed"] = _world_seed.text
+	data["generator"] = _generator.get_item_text(_generator.selected)
+	data["size"] = [int(_dimensions[0].value), int(_dimensions[1].value), int(_dimensions[2].value)]
+	data["biomes"] = _split(_references["biomes"].text)
+	data["minor_dungeons"] = _split(_references["minor_dungeons"].text)
+	data["grand_dungeon"] = _references["grand_dungeon"].text.strip_edges()
+	data["prefabs"] = JSON.parse_string(_prefabs.text)
+	var error := WorldConfig.validate(data)
+	if not error.is_empty():
+		_status.text = error
+		return
+	var filename: String = data["id"] + ".json"
+	var path := _root.path_join("worlds").path_join(filename)
+	if filename != _world_file and FileAccess.file_exists(path):
+		_status.text = "World ID already exists."
+		return
+	error = WorldConfig.save_file(path, data)
+	if not error.is_empty():
+		_status.text = error
+		return
+	_world = data
+	_world_file = filename
+	_render_world()
+	_refresh_files()
+	_status.text = "World saved."
+
+
+func _save_policy() -> void:
+	if not _writable():
+		_status.text = "Create an external workspace before saving."
+		return
+	var candidate := _policy.duplicate(true)
+	candidate["worlds_between_cities"] = int(_city_interval.value)
+	var folder := _root.path_join("servers")
+	if DirAccess.make_dir_recursive_absolute(folder) not in [OK, ERR_ALREADY_EXISTS]:
+		_status.text = "Cannot create policy directory."
+		return
+	var error := ServerConfig.save_file(folder.path_join("official.json"), candidate)
+	if error.is_empty():
+		_policy = candidate
+		_policy_dirty = false
+	_status.text = "City interval saved for new servers." if error.is_empty() else error

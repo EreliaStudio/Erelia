@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "world-3",
+  "name": "World 3",
+  "seed": "",
+  "generator": "flat",
+  "size": [
+    256,
+    128,
+    256
+  ],
+  "biomes": [],
+  "prefabs": {},
+  "minor_dungeons": [],
+  "grand_dungeon": ""
+}

@@ -22,9 +22,11 @@ func start(port: int, address: String) -> Error:
 	if _server_id.is_empty() or _server_secret.is_empty() or address != "127.0.0.1":
 		push_error("Server credentials and a loopback listener are required. Use a WSS reverse proxy for remote access.")
 		return ERR_INVALID_PARAMETER
-	var config := OS.get_environment("ERELIA_WORLD_CONFIG")
+	var config := OS.get_environment("ERELIA_SERVER_CONFIG")
 	if config.is_empty():
-		config = "res://content/worlds.json"
+		config = OS.get_environment("ERELIA_WORLD_CONFIG")
+	if config.is_empty():
+		config = "res://content/servers/official.json"
 	var state_path := OS.get_environment("ERELIA_WORLD_STATE")
 	if state_path.is_empty():
 		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"

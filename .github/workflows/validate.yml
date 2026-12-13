@@ -39,6 +39,8 @@ jobs:
           # Let the editor finish scanning and generating help before a normal exit.
           "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Test studio catalog authoring
+        run: python3 tests/run_studio.py "$GODOT"
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Capture account and server selection menus
@@ -46,6 +48,7 @@ jobs:
           mkdir -p build/evidence
           touch build/.gdignore
           python3 tests/run_network.py "$GODOT" --visual
+          python3 tests/run_studio.py "$GODOT" --visual
       - uses: actions/upload-artifact@v4
         with:
           name: Erelia-Visual-Evidence
@@ -63,10 +66,12 @@ jobs:
           if-no-files-found: error
       - name: Export applications
         run: |
-          mkdir -p build/client build/server-windows build/server-linux
+          mkdir -p build/client build/server-windows build/server-linux build/content-studio
           "$GODOT" --headless --export-release "Windows Client" build/client/Erelia.exe
           "$GODOT" --headless --export-release "Windows Server" build/server-windows/EreliaServer.exe
           "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer.x86_64
+          "$GODOT" --headless --export-release "Windows Content Studio" build/content-studio/EreliaContentStudio.exe
+          test -s build/content-studio/EreliaContentStudio.exe
           test -s build/client/Erelia.exe
           test -s build/server-windows/EreliaServer.exe
           test -s build/server-linux/EreliaServer.x86_64
@@ -86,4 +91,9 @@ jobs:
         with:
           name: EreliaServer-Linux-x64
           path: build/server-linux/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EreliaContentStudio-Windows-x64
+          path: build/content-studio/
           if-no-files-found: error

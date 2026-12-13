@@ -1,4 +1,4 @@
-# Erelia v0.0.3 — World system
+# Erelia v0.0.4 — Content Studio
 
 See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
 
@@ -6,11 +6,11 @@ See [Account Server setup](applications/account_server/README.md) to start the a
 
 Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise registration, login and private/official joins. The CI also validates the packaged Linux game server.
 
-No public hosting readiness, email verification, account recovery, production readiness, terrain or Content Studio is claimed.
+No public hosting readiness, email verification, account recovery, production readiness, terrain or voxel asset editing is claimed.
 
 ## World configuration and persistence
 
-The server loads `content/worlds.json` (or `ERELIA_WORLD_CONFIG`, an absolute JSON path). Array order defines adjacency, IDs are stable and unique, and the first World is initially unlocked. Up to 12 Worlds in this milestone. Configure `ERELIA_SERVER_SEED` before first start (defaults to the registered server ID); World seeds are SHA-256 of the UTF-8 compact JSON array [server seed, World ID]. They are independent of array order.
+The server loads `content/servers/official.json` or `ERELIA_SERVER_CONFIG`. It contains a seed override, a floor count (1–12 in this milestone) and `worlds_between_cities`. It no longer contains manually assigned floors. Every JSON definition under the sibling `worlds/` directory is a candidate. Floor 1 has a City, followed by N floors without a City; N=0 means every floor has a City. Every World definition can be selected for any floor. City presence is determined independently of the selected terrain template; the same terrain can be used with or without a City. The server sorts filenames and derives a deterministic selection from the server seed and floor identity; repeated templates are allowed. Each floor has independent progression and membership. World fixed seeds are optional; otherwise terrain seeds derive from server seed and floor ID. The old array catalog remains supported for v0.0.3 compatibility.
 
 State is stored in `user://servers/<hash-of-server-id>/world-state.sqlite3`, or an explicit absolute `ERELIA_WORLD_STATE` path. Each game server owns its local database. SQLite rollback journal (DELETE), EXTRA synchronous mode, bound parameters, schema version, indexed account IDs and foreign keys protect the stored state. Runtime queries execute on worker threads with separate connections and a bounded busy timeout; the main thread applies changes only after successful storage. One request per session and one pending transition per account prevent conflicting operations. Do not run multiple simulations against the same database. Use SQLite's online backup API or stop the server before copying its database and associated journal files. The previous default JSON save is imported transactionally on first startup and retained as a backup. For a custom legacy path, set the SQLite path to the same basename with a .sqlite3 extension. Invalid state fails startup, not silent reset.
 
@@ -19,3 +19,21 @@ Godot SQLite v4.6 is pinned to the Godot 4.5 compatible upstream release. The in
 New accounts enter World 1. A returning account restores its last unlocked World. The development travel button requests an adjacent unlocked destination; actual portals and spatial validation are future work. No client command can unlock a World. The server's internal `complete_grand_dungeon(world_id)` method is reserved for authoritative dungeon completion. A test-only source harness exercises it without adding a production bypass. There is deliberately no playable way to unlock Worlds until the dungeon system exists.
 
 Network: `world.travel` takes only world_id. `world.catalog` broadcasts the configured chain and unlocked flags, `world.changed` goes to the affected player and `world.presence` only to members of that World. Existing chat and /players are global.
+
+## Content Studio
+
+Launch `EreliaContentStudio.exe` or `godot -- --content-studio`. Create or open an external content workspace. The Worlds tab authors reusable World files (ID, name, optional fixed seed, generator, dimensions, biome/prefab and dungeon references). The city interval is a single progression setting at the top of the tab. There is no manual server-floor editor. Seed and floor count remain host configuration fields.
+
+The resolved plan is stored transactionally in SQLite before players connect. Restart restores the exact assigned definitions and flags, even if new templates are added or old ones edited. Changing the policy of an existing automatic server is rejected rather than silently regenerating its worlds; create a new database for a new progression. v0.0.3 saves migrate the unlocked prefix using the matching World IDs; no terrain existed in that release. Keep a backup. Earlier unmerged review configurations are not a supported release format.
+
+Biome, prefab and dungeon references are still syntax-only until their respective editors and generators exist. City definitions will be authored separately; no City asset is required by a terrain template. No terrain rendering, live content deployment or game-state editing.
+
+## Planned generation sequence
+
+1. Generate the base terrain and biome distribution from the selected World definition.
+2. If the floor has a City, select a City definition independently, reserve its footprint, flatten the terrain in that zone and place the City.
+3. Place minor dungeon entrances, then the Grand Dungeon entrance, outside reserved footprints.
+4. Place monster camps.
+5. Place spawnable resources after structural placements, using the biome rules and excluding reserved footprints.
+
+This is the agreed generation design, not an implemented terrain generator. Each stage will have deterministic random streams and validate placement against earlier reservations. City placement may modify generated terrain; the reusable terrain definition remains unchanged.
