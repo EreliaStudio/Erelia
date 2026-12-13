@@ -2,6 +2,7 @@ extends SceneTree
 
 const Studio = preload("res://applications/content_studio/studio.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
+const JsonFile = preload("res://shared/content_json.gd")
 
 
 func _initialize() -> void:
@@ -15,7 +16,7 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._prefab_editor
-	if editor.files.item_count != 3 or editor._palette.item_count != 4:
+	if editor.files.item_count != 3 or editor._palette.item_count != 7:
 		_fail("sample workspace")
 		return
 	for id in ["cottage", "tree", "rock"]:
@@ -69,6 +70,15 @@ func _run() -> void:
 	if editor._document.anchor != point or editor._document.resize(Vector3i(1, 1, 1)):
 		_fail("anchor and safe resize")
 		return
+	editor._hide_upper.button_pressed = true
+	editor._layer.value = 0
+	if editor._view._instances.size() != 1:
+		_fail("hide upper layers")
+		return
+	editor._hide_upper.button_pressed = false
+	if editor._view._instances.size() != 2:
+		_fail("show all layers")
+		return
 	var current := editor.collect()
 	var placed := Prefab.placement(current, Vector3i(10, 20, 30), 1)
 	if Prefab.coordinate(placed[0]["position"]) != Vector3i(10, 20, 30) or int(placed[0]["orientation"]) != 3:
@@ -105,6 +115,14 @@ func _run() -> void:
 	broken["cells"][0]["orientation"] = 8
 	if Prefab.validate(workspace, broken).is_empty():
 		_fail("invalid orientation")
+		return
+	# Round-trip the maximum accepted cell count using compact prefab JSON.
+	var maximum := Prefab.create("max-volume")
+	maximum["size"] = [32, 32, 32]
+	for i in range(Prefab.MAX_CELLS):
+		maximum["cells"].append({"position": [i % 32, int(i / 1024), int(i / 32) % 32], "voxel": "voxels/grass-block.json", "orientation": i % 8})
+	if not Prefab.validate(workspace, maximum).is_empty() or not JsonFile.write(workspace.path_join("prefabs/max-volume.json"), maximum, "").is_empty() or Prefab.load_file(workspace, "prefabs/max-volume.json").has("error"):
+		_fail("maximum prefab round trip")
 		return
 	if DisplayServer.get_name() != "headless":
 		var tabs := studio.find_child("Editors", true, false) as TabContainer

@@ -12,13 +12,18 @@ static func read(path: String) -> Dictionary:
 	return {"data": parser.data}
 
 
-static func write(path: String, data: Variant) -> String:
+static func write(path: String, data: Variant, indent: String = "  ") -> String:
 	var absolute := ProjectSettings.globalize_path(path)
 	var temporary := absolute + "." + Crypto.new().generate_random_bytes(8).hex_encode() + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
 		return "Cannot create temporary file."
-	file.store_string(JSON.stringify(data, "  ") + "\n")
+	var encoded := JSON.stringify(data, indent) + "\n"
+	if encoded.to_utf8_buffer().size() > 262144:
+		file.close()
+		DirAccess.remove_absolute(temporary)
+		return "Configuration exceeds 256 KiB."
+	file.store_string(encoded)
 	file.flush()
 	var error := file.get_error()
 	file.close()

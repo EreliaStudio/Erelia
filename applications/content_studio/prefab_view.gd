@@ -86,7 +86,7 @@ func _mesh(reference: String, orientation: int) -> Mesh:
 	return _cache[key]
 
 
-func display(data: Dictionary, layer: int, turns: int) -> void:
+func display(data: Dictionary, layer: int, turns: int, hide_upper: bool = false) -> void:
 	var old_size := _size
 	_size = Prefab.coordinate(data["size"])
 	_anchor = Prefab.coordinate(data["anchor"])
@@ -96,7 +96,8 @@ func display(data: Dictionary, layer: int, turns: int) -> void:
 	var wanted: Dictionary = {}
 	for cell in Prefab.placement(data, _anchor, turns):
 		var position := Prefab.coordinate(cell["position"])
-		wanted[position] = cell
+		if not hide_upper or position.y <= layer:
+			wanted[position] = cell
 	for position in _instances.keys():
 		if not wanted.has(position):
 			var node: MeshInstance3D = _instances[position]

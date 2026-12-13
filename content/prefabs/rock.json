@@ -18,7 +18,7 @@
         0,
         1
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -27,7 +27,7 @@
         0,
         2
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -36,7 +36,7 @@
         0,
         3
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -45,7 +45,7 @@
         0,
         1
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -54,7 +54,7 @@
         0,
         2
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -63,7 +63,7 @@
         0,
         3
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -72,7 +72,7 @@
         0,
         1
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -81,7 +81,7 @@
         0,
         2
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {
@@ -90,7 +90,7 @@
         0,
         3
       ],
-      "voxel": "voxels/stone-slab.json",
+      "voxel": "voxels/stone-block.json",
       "orientation": 0
     },
     {

@@ -165,6 +165,10 @@ func validate(_candidate: Dictionary) -> String:
 	return ""
 
 
+func serialization_indent() -> String:
+	return "  "
+
+
 func save() -> void:
 	if workspace.begins_with("res://"):
 		status.text = "Create an external workspace before editing."
@@ -186,7 +190,7 @@ func save() -> void:
 	if target != filename and FileAccess.file_exists(path):
 		status.text = "Asset ID already exists."
 		return
-	error = JsonFile.write(path, candidate)
+	error = JsonFile.write(path, candidate, serialization_indent())
 	if not error.is_empty():
 		status.text = error
 		return

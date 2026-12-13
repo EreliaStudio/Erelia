@@ -11,6 +11,7 @@ var _view := View.new()
 var _size_fields: Array[SpinBox] = []
 var _anchor_fields: Array[SpinBox] = []
 var _layer := SpinBox.new()
+var _hide_upper := CheckBox.new()
 var _orientation := OptionButton.new()
 var _rotation := OptionButton.new()
 var _summary := Label.new()
@@ -44,6 +45,9 @@ func build_fields() -> void:
 		if not rendering:
 			_update_view())
 	inspector.add_child(_layer)
+	_hide_upper.text = "Hide upper layers"
+	_hide_upper.toggled.connect(func(_value: bool) -> void: _update_view())
+	inspector.add_child(_hide_upper)
 	var history := HBoxContainer.new()
 	inspector.add_child(history)
 	button(history, "Undo", _undo)
@@ -89,6 +93,10 @@ func _vector_fields(parent: Control, minimum: int, maximum: int) -> Array[SpinBo
 
 func _read_vector(fields: Array[SpinBox]) -> Vector3i:
 	return Vector3i(int(fields[0].value), int(fields[1].value), int(fields[2].value))
+
+
+func serialization_indent() -> String:
+	return ""
 
 
 func default_data() -> Dictionary:
@@ -168,7 +176,7 @@ func _modified() -> void:
 
 
 func _update_view() -> void:
-	_view.display(_document.snapshot(), int(_layer.value), maxi(0, _rotation.selected))
+	_view.display(_document.snapshot(), int(_layer.value), maxi(0, _rotation.selected), _hide_upper.button_pressed)
 	_summary.text = "%d cells | Layer %d | Anchor %s" % [_document.cells.size(), int(_layer.value), str(_document.anchor)]
 
 
