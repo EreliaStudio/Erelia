@@ -14,7 +14,7 @@ static func create(id: String) -> Dictionary:
 				"distribution": "perlin", "materials": [{"voxel": "voxels/dirt-block.json", "weight": 1}]},
 			{"thickness": "infinite", "minimum": 1, "maximum": 1, "frequency": 0.08,
 				"distribution": "weighted", "materials": [{"voxel": "voxels/stone-block.json", "weight": 1}]}
-		], "prefabs": []}
+		], "prefabs": [], "sub_biomes": []}
 
 
 static func rule() -> Dictionary:
@@ -54,8 +54,8 @@ static func _choices(root: String, choices: Variant, key: String, folder: String
 	return "" if total > 0 else "At least one weight must be positive."
 
 
-static func validate(root: String, data: Variant) -> String:
-	if not data is Dictionary or data.size() != 5 or data.get("version") != 1 or not JsonFile.valid_id(data.get("id")):
+static func _validate_local(root: String, data: Variant) -> String:
+	if not data is Dictionary or (data.size() != 5 and not (data.size() == 6 and data.has("sub_biomes"))) or data.get("version") != 1 or not JsonFile.valid_id(data.get("id")):
 		return "Invalid Biome schema."
 	var height: Variant = data.get("height")
 	if not height is Dictionary or height.size() != 4 or not _integer(height.get("minimum"), 1, 65536) or not _integer(height.get("maximum"), 1, 65536) or height["minimum"] > height["maximum"] or not _number(height.get("frequency"), 0.00001, 1) or not _integer(height.get("octaves"), 1, 8):
@@ -92,6 +92,67 @@ static func validate(root: String, data: Variant) -> String:
 		var error := _choices(root, entry.get("choices"), "prefab", "prefabs", checked)
 		if not error.is_empty():
 			return error
+	var children: Variant = data.get("sub_biomes", [])
+	if not children is Array or children.size() > 64:
+		return "Expected up to 64 sub-biomes."
+	var references: Dictionary = {}
+	for child in children:
+		if not child is Dictionary or child.size() != 4 or not JsonFile.valid_reference(child.get("biome"), "biomes") or not _number(child.get("weight"), 0, 1000000) or not _number(child.get("frequency"), 0.00001, 1) or not _number(child.get("transition"), 0, 65536):
+			return "Invalid sub-biome rule."
+		if references.has(child["biome"]):
+			return "Duplicate sub-biome reference."
+		references[child["biome"]] = true
+	return ""
+
+
+static func validate(root: String, data: Variant) -> String:
+	return resolve(root, data).get("error", "")
+
+
+# Resolve each file once; postorder is reversed for parent-first propagation.
+static func resolve(root: String, data: Variant) -> Dictionary:
+	var definitions: Dictionary = {}
+	var active: Dictionary = {}
+	var order: Array[String] = []
+	var error := _visit(root, data, definitions, active, order, 0)
+	if not error.is_empty():
+		return {"error": error}
+	order.reverse()
+	return {"definitions": definitions, "order": order}
+
+
+static func _visit(root: String, data: Variant, definitions: Dictionary, active: Dictionary, order: Array[String], depth: int) -> String:
+	if not data is Dictionary or not JsonFile.valid_id(data.get("id")):
+		return "Invalid biome identity."
+	var id: String = data["id"]
+	if active.has(id):
+		return "Circular sub-biome reference: " + id
+	if definitions.has(id):
+		return ""
+	if depth > 32 or definitions.size() >= 256:
+		return "Biome hierarchy exceeds the supported graph complexity."
+	var error := _validate_local(root, data)
+	if not error.is_empty():
+		return id + ": " + error
+	active[id] = true
+	definitions[id] = data
+	for rule in data.get("sub_biomes", []):
+		var reference: String = rule["biome"]
+		var child_id := reference.get_file().get_basename()
+		if active.has(child_id):
+			return "Circular sub-biome reference: " + child_id
+		if definitions.has(child_id):
+			continue
+		var loaded := JsonFile.read(root.path_join(reference))
+		if loaded.has("error"):
+			return str(loaded["error"])
+		if not loaded["data"] is Dictionary or loaded["data"].get("id") != child_id:
+			return "Biome ID must match filename: " + reference
+		error = _visit(root, loaded["data"], definitions, active, order, depth + 1)
+		if not error.is_empty():
+			return error
+	active.erase(id)
+	order.append(id)
 	return ""
 
 

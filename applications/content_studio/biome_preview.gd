@@ -43,7 +43,7 @@ func _ready() -> void:
 
 # Group repeated oriented meshes into MultiMeshes. This is a finite preview,
 # not the final chunk mesher. No geometry is synthesized for illustration.
-func display(workspace: String, result: Dictionary, cut_height: int = -1) -> String:
+func display(workspace: String, result: Dictionary, cut_height: int = -1, biome_colors: bool = false) -> String:
 	var groups: Dictionary = {}
 	var cells: Dictionary = result["cells"]
 	var top := 0
@@ -52,7 +52,10 @@ func display(workspace: String, result: Dictionary, cut_height: int = -1) -> Str
 			continue
 		top = maxi(top, point.y + 1)
 		var cell: Dictionary = cells[point]
+		var id: String = result["dominant"][Vector2i(point.x, point.z)]
 		var key: String = cell["voxel"] + ":" + str(cell["orientation"])
+		if biome_colors:
+			key += ":" + id
 		if not groups.has(key):
 			var loaded := JsonFile.read(workspace.path_join(cell["voxel"]))
 			if loaded.has("error"):
@@ -60,7 +63,7 @@ func display(workspace: String, result: Dictionary, cut_height: int = -1) -> Str
 			var resolved := Definition.resolve(workspace, loaded["data"])
 			if resolved.has("error"):
 				return resolved["error"]
-			groups[key] = {"mesh": Builder.build(resolved["shape"], workspace, resolved["materials"], int(cell["orientation"])), "positions": []}
+			groups[key] = {"mesh": Builder.build(resolved["shape"], workspace, resolved["materials"], int(cell["orientation"])), "positions": [], "biome": id}
 		groups[key]["positions"].append(Vector3(point) + Vector3(0.5, 0.5, 0.5))
 	for child in _models.get_children():
 		_models.remove_child(child)
@@ -75,6 +78,11 @@ func display(workspace: String, result: Dictionary, cut_height: int = -1) -> Str
 			mesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, group["positions"][i]))
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mesh
+		if biome_colors:
+			var material := StandardMaterial3D.new()
+			var digest: String = str(group["biome"]).sha256_text()
+			material.albedo_color = Color.from_hsv(float(digest.substr(0, 4).hex_to_int()) / 65536.0, 0.65, 0.85)
+			node.material_override = material
 		_models.add_child(node)
 	var dimensions: Vector3i = result["size"]
 	_extent = Vector3(dimensions.x, maxi(top, 1), dimensions.z).length()

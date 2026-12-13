@@ -15,6 +15,7 @@ func _ready() -> void:
 func edit(root: String, data: Dictionary) -> void:
 	_root = root
 	_data = data
+	_data.get_or_add("sub_biomes", [])
 	_rebuild()
 
 
@@ -146,7 +147,7 @@ func _rebuild() -> void:
 		_body.remove_child(child)
 		child.queue_free()
 	_sections.clear()
-	for index in range(3):
+	for index in range(4):
 		var column := VBoxContainer.new()
 		_body.add_child(column)
 		_sections.append(column)
@@ -211,4 +212,28 @@ func _rebuild() -> void:
 			return
 		rules.append({"choices": [{"prefab": refs[0], "weight": 1}], "spacing": 8, "jitter": 2, "probability": 0.7, "rotations": [0, 1, 2, 3]})
 		_refresh())
+
+	_label(_sections[3], "SUB-BIOMES • local variations")
+	_label(_sections[3], "Base biome weight: 1. Transition in voxels.")
+	var children: Array = _data["sub_biomes"]
+	var references := _references("biomes")
+	references.erase("biomes/" + str(_data["id"]) + ".json")
+	for index in range(children.size()):
+		var child: Dictionary = children[index]
+		var section := _section(_sections[3], "Sub-biome %d" % (index + 1))
+		_button(section, "Remove", _remove.bind(children, index))
+		_option(section, "Biome", child, "biome", references)
+		_number(section, "Weight", child, "weight", 0, 1000000, 0.05)
+		_number(section, "Frequency", child, "frequency", 0.00001, 1, 0.00001)
+		_number(section, "Transition", child, "transition", 0, 65536, 1)
+	_button(_sections[3], "+ Sub-biome", func() -> void:
+		for reference in references:
+			var used := false
+			for child in children:
+				if child["biome"] == reference:
+					used = true
+			if not used:
+				children.append({"biome": reference, "weight": 1.0, "frequency": 0.045, "transition": 4})
+				_refresh()
+				return)
 	show_section(_selected_section)
