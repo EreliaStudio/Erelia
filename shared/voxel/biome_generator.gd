@@ -213,7 +213,7 @@ static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, 
 				continue
 			_column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y, int(sample.get("bottom", 0)))
 			if sampler.is_valid() and not transitions.is_empty() and int(sample["height"]) > origin.y and int(sample["height"]) <= origin.y + size.y and not (reserve.is_valid() and reserve.call(gx, gz)):
-				_apply_transition(cells, Vector3i(x, int(sample["height"]) - 1 - origin.y, z), sample, sampler, gx, gz, transitions)
+				_apply_transition(cells, Vector3i(x, int(sample["height"]) - 1 - origin.y, z), sample, transitions)
 	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells, sampler, reserve)
 	return {"cells": cells, "heights": heights, "placements": placements, "size": size,
 		"origin": Vector2i(origin.x, origin.z), "dominant": dominant, "influences": influences}
@@ -254,9 +254,8 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 					var sample: Dictionary = samples[column]
 					if sample["height"] <= 0 or (reserve.is_valid() and reserve.call(x, z)):
 						continue
-					# Rounded terrain transitions have a full-cell support only at
-					# integer plateaus. Do not anchor a prefab above a partial top.
-					if sampler.is_valid() and not _flat_support(sample, sampler, x, z):
+					# Reserve both corridor and landing columns for traversal.
+					if sample.get("passage", false):
 						continue
 					var influence: float = sample["weights"].get(id, 0.0)
 					if chance >= float(rule["probability"]) * influence:
@@ -273,7 +272,7 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 						var point := Prefab.coordinate(cell["position"])
 						if sampler.is_valid():
 							var support: Dictionary = sampler.call(point.x, point.z)
-							if support["height"] <= 0 or point.y < int(support["bottom"]) or (reserve.is_valid() and reserve.call(point.x, point.z)):
+							if support["height"] <= 0 or point.y < int(support["bottom"]) or support.get("passage", false) or (reserve.is_valid() and reserve.call(point.x, point.z)):
 								valid = false
 								break
 						if not _inside(point, Vector3i(bounds.position), Vector3i(bounds.size)):
@@ -318,36 +317,13 @@ static func _inside(point: Vector3i, origin: Vector3i, size: Vector3i) -> bool:
 	return Prefab.in_bounds(point - origin, size)
 
 
-# The slope asset rises along +X, then rotates by 90 degrees around Y.
-const RISE := [Vector2i.RIGHT, Vector2i(0, -1), Vector2i.LEFT, Vector2i(0, 1)]
-
-
-static func _transition(sample: Dictionary, sampler: Callable, x: int, z: int) -> int:
-	var h := int(sample["height"])
-	var neighbors: Array[int] = []
-	for direction in RISE:
-		var other: Dictionary = sampler.call(x + direction.x, z + direction.y)
-		neighbors.append(int(other["height"]))
-	# Only fit a ramp when a full-height neighbor is opposite a one-cell
-	# drop and both lateral neighbors match. Avoid cutting cliff corners.
-	for i in range(4):
-		if neighbors[i] == h and neighbors[(i + 2) % 4] == h - 1 and neighbors[(i + 1) % 4] == h and neighbors[(i + 3) % 4] == h:
-			return i
-	return 4 if float(sample["fractional"]) <= float(h) - 0.5 else -1
-
-
-static func _flat_support(sample: Dictionary, sampler: Callable, x: int, z: int) -> bool:
-	return _transition(sample, sampler, x, z) == -1
-
-
-static func _apply_transition(cells: Dictionary, point: Vector3i, sample: Dictionary, sampler: Callable, x: int, z: int, transitions: Dictionary) -> void:
-	if not cells.has(point):
+# Passage geometry is planned globally before any chunk or prefab is built.
+# Unknown authored top materials use stone passage geometry rather than
+# leaving a solid cube that would interrupt an otherwise continuous ramp.
+static func _apply_transition(cells: Dictionary, point: Vector3i, sample: Dictionary, transitions: Dictionary) -> void:
+	if not cells.has(point) or not sample.has("transition"):
 		return
 	var current: Dictionary = cells[point]
-	if not transitions.has(current["voxel"]):
-		return
-	var kind := _transition(sample, sampler, x, z)
-	if kind < 0:
-		return
-	var choices: Array = transitions[current["voxel"]]
-	cells[point] = {"voxel": choices[1] if kind == 4 else choices[0], "orientation": 0 if kind == 4 else kind}
+	var choices: Array = transitions.get(current["voxel"], transitions["voxels/stone-block.json"])
+	cells[point] = {"voxel": choices[1] if sample["transition"] == "stair" else choices[0],
+		"orientation": int(sample["orientation"])}

@@ -4,6 +4,7 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const Biome = preload("res://shared/voxel/biome.gd")
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
+const Passages = preload("res://shared/voxel/terrace_passages.gd")
 const Islands = preload("res://shared/voxel/island_layout.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
 const JsonFile = preload("res://shared/content_json.gd")
@@ -31,8 +32,8 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	floating = config["generator"] == "floating"
 	if floating:
 		layout.configure(dimensions, config["islands"], seed)
-		transitions = {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/grass-slab.json"],
-			"voxels/stone-block.json": ["voxels/stone-slope.json", "voxels/stone-slab.json"]}
+		transitions = {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/stone-stair.json"],
+			"voxels/stone-block.json": ["voxels/stone-slope.json", "voxels/stone-stair.json"]}
 		for choices in transitions.values():
 			for reference in choices:
 				if not codes.has(reference):
@@ -132,11 +133,14 @@ func column_sampler() -> Callable:
 	if floating:
 		var noise := layout.context()
 		var cache: Dictionary = {}
-		return func(x: int, z: int) -> Dictionary:
+		var base := func(x: int, z: int) -> Dictionary:
 			var point := Vector2i(x, z)
 			if not cache.has(point):
 				cache[point] = layout.sample(prepared["graph"], contexts, noise, x, z)
 			return cache[point]
+		var passages := Passages.new()
+		passages.configure(base, layout.spawn_reserved, seed)
+		return passages.sample
 	return func(x: int, z: int) -> Dictionary:
 		var sample := Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)
 		sample["bottom"] = 0

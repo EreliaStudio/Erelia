@@ -5,6 +5,7 @@ const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Config = preload("res://shared/world_config.gd")
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
+const Passages = preload("res://shared/voxel/terrace_passages.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 
 var _catalog: Dictionary
@@ -24,6 +25,9 @@ func _configuration() -> Dictionary:
 
 
 func _run() -> void:
+	if not _test_passages():
+		_fail("terrace passage contract")
+		return
 	_catalog = Chunk.catalog("res://content")
 	var config := _configuration()
 	var terrain := Terrain.new()
@@ -53,6 +57,9 @@ func _run() -> void:
 				land += 1
 				if sample["bottom"] <= 0 or sample["bottom"] >= sample["height"]:
 					_fail("column volume bounds")
+					return
+				if not sample.has("transition") and (int(sample["height"]) - 28) % 3 != 0:
+					_fail("terrace height not on three-voxel grid")
 					return
 				minimum = mini(minimum, sample["height"])
 				maximum = maxi(maximum, sample["height"])
@@ -92,11 +99,11 @@ func _run() -> void:
 							if world_point.y == 0:
 								_fail("solid base in the void")
 								return
-							if str(cell["voxel"]).ends_with("-slope.json") or str(cell["voxel"]).ends_with("-slab.json"):
+							if str(cell["voxel"]).ends_with("-slope.json") or str(cell["voxel"]).ends_with("-stair.json"):
 								transitions += 1
 							if str(cell["voxel"]).contains("wood") or str(cell["voxel"]).contains("leaf"):
 								prefab_cells += 1
-	if transitions == 0 or prefab_cells == 0 or volume != full["cells"].size():
+	if prefab_cells == 0 or volume != full["cells"].size():
 		_fail("transition, prefab or volume coverage")
 		return
 	for coordinate in [Vector3i(0, 1, 0), Vector3i(2, 1, 2), Vector3i(3, 2, 3)]:
@@ -197,3 +204,51 @@ func _capture(chunks: Dictionary) -> bool:
 func _fail(reason: String) -> void:
 	push_error("Floating world: " + reason)
 	quit(1)
+
+
+# Explicit straight boundary crossing a chunk seam (x=16), with all four
+# orientations checked independently. The procedural test above still checks
+# exact byte equality across horizontal and vertical chunk boundaries.
+func _test_passages() -> bool:
+	for orientation in range(4):
+		var direction: Vector2i = Passages.DIRECTIONS[orientation]
+		var lateral := Vector2i(-direction.y, direction.x)
+		var start := Vector2i(16, 16)
+		var origin := Vector2i(12, 12)
+		var base := func(x: int, z: int) -> Dictionary:
+			var offset := Vector2i(x, z) - start
+			var distance := offset.dot(direction)
+			return {"height": 30 if distance <= 0 else 33, "bottom": 20}
+		var reserve := func(_x: int, _z: int) -> bool: return false
+		var planner := Passages.new()
+		planner.configure(base, reserve, "passage-test")
+		for stair in [false, true]:
+			var result := planner._candidate(start, orientation, origin, stair)
+			if result.size() != 10:
+				return false
+			for distance in range(5):
+				for width in range(2):
+					var cell: Dictionary = result[start + direction * distance + lateral * width]
+					if not cell["passage"]:
+						return false
+					if distance in [0, 4]:
+						if cell.has("transition"):
+							return false
+					elif cell["height"] != 30 + distance or cell["orientation"] != orientation or cell["transition"] != ("stair" if stair else "slope"):
+						return false
+		var blocked := func(x: int, z: int) -> bool: return Vector2i(x, z) == start + direction
+		planner.configure(base, blocked, "passage-test")
+		if not planner._candidate(start, orientation, origin, false).is_empty():
+			return false
+	# An actual plan must retain the great majority of a straight cliff.
+	var base := func(x: int, _z: int) -> Dictionary: return {"height": 30 if x < 16 else 33, "bottom": 20}
+	var reserve := func(_x: int, _z: int) -> bool: return false
+	var planner := Passages.new()
+	planner.configure(base, reserve, "passage-test")
+	var changes := 0
+	for z in range(12, 24):
+		for x in range(12, 24):
+			var column := planner.sample(x, z)
+			if column.has("transition"):
+				changes += 1
+	return changes == 6

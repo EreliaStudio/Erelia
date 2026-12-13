@@ -1,0 +1,22 @@
+{
+  "id": "stone-stair",
+  "shape": "shapes/stair.json",
+  "slots": {
+    "side": {
+      "texture": "textures/stone.json",
+      "opacity": 1
+    },
+    "top": {
+      "texture": "textures/stone.json",
+      "opacity": 1
+    },
+    "bottom": {
+      "texture": "textures/stone.json",
+      "opacity": 1
+    },
+    "profile": {
+      "texture": "textures/stone.json",
+      "opacity": 1
+    }
+  }
+}

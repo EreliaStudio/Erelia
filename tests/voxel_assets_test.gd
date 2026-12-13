@@ -21,7 +21,7 @@ func _run() -> void:
 	var shapes := studio._shape_editor
 	var textures := studio._texture_editor
 	var voxels := studio._voxel_editor
-	if shapes.files.item_count != 4 or textures.files.item_count != 4 or voxels.files.item_count != 10:
+	if shapes.files.item_count != 4 or textures.files.item_count != 4 or voxels.files.item_count != 11:
 		_fail("sample workspace")
 		return
 	for id in ["cube", "slab", "slope", "stair"]:

@@ -13,7 +13,7 @@ func _ready() -> void:
 	add_child(_description)
 	add_child(_preview)
 	var hint := Label.new()
-	hint.text = "Middle drag: orbit | Wheel: zoom | Gold: spawn | Sampled terrain envelope, not detailed voxels or prefabs"
+	hint.text = "Middle drag: orbit | Wheel: zoom | Gold: spawn | Three-voxel terraces | Sampled envelope, not detailed passage shapes or prefabs"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(hint)
 

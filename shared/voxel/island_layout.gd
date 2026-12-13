@@ -57,9 +57,14 @@ func sample(graph: Dictionary, contexts: Dictionary, noise: Dictionary, x: int, 
 	var spawn_distance := Vector2(x + 0.5, z + 0.5).distance_to(centers[0])
 	height = lerpf(float(settings["altitude"]), height, smoothstep(4.0, 8.0, spawn_distance))
 	var thickness := maxi(2, roundi(float(settings["depth"]) * pow(strength, 0.65) * (0.85 + 0.15 * underside.get_noise_2d(x, z))))
-	biome["height"] = ceili(height)
-	biome["fractional"] = height
-	biome["bottom"] = maxi(1, floori(height) - thickness)
+	# Quantize the surface relative to the configured altitude. All natural
+	# plateaus differ by a multiple of three voxels; the underside stays irregular.
+	var base := int(settings["altitude"])
+	var minimum := ceili((4.0 - base) / 3.0)
+	var maximum := floori((float(dimensions.y - 12) - base) / 3.0)
+	var level := base + 3 * clampi(roundi((height - base) / 3.0), minimum, maximum)
+	biome["height"] = level
+	biome["bottom"] = maxi(1, level - thickness)
 	return biome
 
 
