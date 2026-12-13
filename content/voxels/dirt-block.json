@@ -1,0 +1,18 @@
+{
+  "id": "dirt-block",
+  "shape": "shapes/cube.json",
+  "slots": {
+    "side": {
+      "texture": "textures/dirt.json",
+      "opacity": 1
+    },
+    "top": {
+      "texture": "textures/dirt.json",
+      "opacity": 1
+    },
+    "bottom": {
+      "texture": "textures/dirt.json",
+      "opacity": 1
+    }
+  }
+}

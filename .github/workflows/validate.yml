@@ -45,6 +45,8 @@ jobs:
         run: python3 tests/run_voxel_assets.py "$GODOT"
       - name: Test prefab composition
         run: python3 tests/run_prefabs.py "$GODOT"
+      - name: Test biome authoring and terrain generation
+        run: python3 tests/run_biomes.py "$GODOT"
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Capture account and server selection menus
@@ -55,7 +57,9 @@ jobs:
           python3 tests/run_studio.py "$GODOT" --visual
           python3 tests/run_voxel_assets.py "$GODOT" --visual
           python3 tests/run_prefabs.py "$GODOT" --visual
+          python3 tests/run_biomes.py "$GODOT" --visual
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Erelia-Visual-Evidence
           path: build/evidence/

@@ -57,7 +57,7 @@ for directory, exe, role in (
         assert folders == {"shapes", "voxels", "textures"}
         assert "textures/images/sample.png" in actual
     else:
-        assert {"shapes", "voxels", "servers", "worlds", "prefabs"} <= folders
+        assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes"} <= folders
         assert "textures" not in folders
     manifests.append(manifest)
     result = subprocess.run([sys.argv[1], "--headless", "--script", "tests/installed_content_test.gd",
@@ -71,4 +71,5 @@ studio = pack_paths(BUILD / "content-studio/EreliaContentStudio.exe")
 assert "content/worlds/world-1.json" in studio
 assert "content/voxels/grass-block.json" in studio
 assert "content/prefabs/cottage.json" in studio
+assert "content/biomes/forest.json" in studio
 print("CONTENT_PACKAGES_PASSED")

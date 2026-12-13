@@ -6,9 +6,11 @@ const TextureEditor = preload("res://applications/content_studio/texture_editor.
 const VoxelEditor = preload("res://applications/content_studio/voxel_editor.gd")
 const TextureAsset = preload("res://shared/voxel/texture.gd")
 const PrefabEditor = preload("res://applications/content_studio/prefab_editor.gd")
+const BiomeEditor = preload("res://applications/content_studio/biome_editor.gd")
 const WorldEditor = preload("res://applications/content_studio/world_editor.gd")
 
 var _world_editor := WorldEditor.new()
+var _biome_editor := BiomeEditor.new()
 var _prefab_editor := PrefabEditor.new()
 var _shape_editor := ShapeEditor.new()
 var _texture_editor := TextureEditor.new()
@@ -32,7 +34,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "ERELIA CONTENT STUDIO  |  0.0.6"
+	heading.text = "ERELIA CONTENT STUDIO  |  0.0.7"
 	heading.add_theme_font_size_override("font_size", 24)
 	layout.add_child(heading)
 	var toolbar := HBoxContainer.new()
@@ -48,7 +50,7 @@ func _ready() -> void:
 	layout.add_child(tabs)
 	_world_editor.configure(_status, _ask)
 	tabs.add_child(_world_editor)
-	for editor in [_shape_editor, _texture_editor, _voxel_editor, _prefab_editor]:
+	for editor in [_shape_editor, _texture_editor, _voxel_editor, _prefab_editor, _biome_editor]:
 		editor.configure(_status, _ask)
 		tabs.add_child(editor)
 	tabs.tab_changed.connect(_refresh_dependencies)
@@ -78,12 +80,12 @@ func _choose_workspace(create: bool) -> void:
 
 func _workspace_selected(path: String) -> void:
 	if _creating:
-		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs"]:
+		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes"]:
 			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
 		var names: Array[String] = ["servers/official.json", "worlds/world-1.json", "worlds/world-2.json", "worlds/world-3.json"]
-		for folder in ["shapes", "textures", "voxels", "prefabs"]:
+		for folder in ["shapes", "textures", "voxels", "prefabs", "biomes"]:
 			for filename in DirAccess.get_files_at("res://content/" + folder):
 				if filename.ends_with(".json"):
 					names.append(folder + "/" + filename)
@@ -107,7 +109,7 @@ func _workspace_selected(path: String) -> void:
 
 
 func _guard(action: Callable) -> void:
-	if _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty():
+	if _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty():
 		_ask("Discard unsaved configuration changes?", action)
 	else:
 		action.call()
@@ -137,6 +139,7 @@ func _open_workspace(path: String) -> void:
 	_texture_editor.open_workspace(path)
 	_voxel_editor.open_workspace(path)
 	_prefab_editor.open_workspace(path)
+	_biome_editor.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."
 
 
@@ -145,3 +148,5 @@ func _refresh_dependencies(index: int) -> void:
 		_voxel_editor.load_asset(_voxel_editor.filename)
 	if index == 4:
 		_prefab_editor.refresh_dependencies()
+	if index == 5:
+		_biome_editor.refresh_dependencies()
