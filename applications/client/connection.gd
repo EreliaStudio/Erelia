@@ -52,7 +52,7 @@ func _process(_delta: float) -> void:
 			while socket.get_available_packet_count() > 0:
 				var packet := socket.get_packet()
 				var message := Protocol.decode(packet)
-				if socket.was_string_packet() and not message.is_empty() and message.get("v") == Protocol.VERSION:
+				if socket.was_string_packet() and _valid_message(message):
 					received.emit(message)
 		WebSocketPeer.STATE_CONNECTING:
 			if Time.get_ticks_msec() - _started > 5000:
@@ -60,6 +60,31 @@ func _process(_delta: float) -> void:
 				_finish()
 		WebSocketPeer.STATE_CLOSED:
 			_finish()
+
+
+func _valid_message(message: Dictionary) -> bool:
+	if message.get("v") != Protocol.VERSION:
+		return false
+	match message.get("type"):
+		"notification":
+			if not message.get("data") is Dictionary:
+				return false
+			var data: Dictionary = message["data"]
+			match message.get("event"):
+				"session.welcome":
+					return data.get("name") is String
+				"players.changed":
+					return data.get("players") is Array
+				"chat.message":
+					return data.get("sender") is String and data.get("text") is String
+			return true
+		"response":
+			if not message.get("id") is String or not message.get("ok") is bool:
+				return false
+			if message["ok"]:
+				return message.get("result") is Dictionary
+			return message.get("error") is Dictionary and message["error"].get("message") is String
+	return false
 
 
 func _finish() -> void:

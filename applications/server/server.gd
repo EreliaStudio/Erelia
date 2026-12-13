@@ -11,12 +11,13 @@ var _listener := TCPServer.new()
 var _sessions: Array[Session] = []
 var _next_identity := 1
 var _router := Router.new()
+var _commands: Commands
 
 
 func start(port: int, address: String) -> Error:
-	var commands := Commands.new(_player_names)
+	_commands = Commands.new(_player_names)
 	_router.register("chat.send", _chat)
-	_router.register("command.execute", commands.execute)
+	_router.register("command.execute", _commands.execute)
 	var result := _listener.listen(port, address)
 	if result != OK:
 		push_error("Listen failed: %s" % error_string(result))
@@ -49,7 +50,7 @@ func _poll_session(session: Session) -> void:
 			if not session.opened:
 				session.opened = true
 				_send(session, Protocol.notification("session.welcome", {"name": session.name}))
-				_broadcast(Protocol.notification("players.changed", {"players": _player_names()}))
+				_broadcast(Protocol.notification("players.changed", {"players": Array(_player_names())}))
 			for index in range(mini(socket.get_available_packet_count(), 20)):
 				var packet := socket.get_packet()
 				if not session.allow_request():
@@ -70,7 +71,7 @@ func _poll_session(session: Session) -> void:
 func _remove(session: Session) -> void:
 	_sessions.erase(session)
 	if session.opened:
-		_broadcast(Protocol.notification("players.changed", {"players": _player_names()}))
+		_broadcast(Protocol.notification("players.changed", {"players": Array(_player_names())}))
 
 
 func _player_names() -> PackedStringArray:

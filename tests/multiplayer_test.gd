@@ -75,6 +75,8 @@ func _run() -> void:
 		quit(1)
 		return
 	var sender := _welcome(0)
+	if sender == _welcome(1) or sender == _welcome(2) or _welcome(1) == _welcome(2):
+		_failed = true
 	var id := _clients[0].send_request("chat.send", {"text": "Hello Érelia"})
 	await _wait(func() -> bool: return _response(0, id, true) and _chat(0, sender, "Hello Érelia") and _chat(1, sender, "Hello Érelia") and _chat(2, sender, "Hello Érelia"), "broadcast")
 	for i in range(3):
@@ -84,6 +86,21 @@ func _run() -> void:
 	for command in ["/ping", "/help", "/players", "/echo private"]:
 		id = _clients[0].send_request("command.execute", {"text": command})
 		await _wait(func() -> bool: return _response(0, id, true), command)
+		var expected := ""
+		match command:
+			"/ping":
+				expected = "Pong"
+			"/help":
+				expected = "/ping, /help, /players, /echo <text>"
+			"/echo private":
+				expected = "private"
+		if not expected.is_empty() and not _has(0, "id", id, func(m: Dictionary) -> bool:
+			return m.get("result", {}).get("text") == expected):
+			_failed = true
+		if command == "/players" and not _has(0, "id", id, func(m: Dictionary) -> bool:
+			var names: String = m.get("result", {}).get("text", "")
+			return names.contains(_welcome(0)) and names.contains(_welcome(1)) and names.contains(_welcome(2))):
+			_failed = true
 	id = _clients[0].send_request("command.execute", {"text": "/unknown"})
 	await _wait(func() -> bool: return _response(0, id, false, "unknown_command"), "unknown command")
 	id = _clients[0].send_request("chat.send", {"text": "forged", "sender": _welcome(1)})
