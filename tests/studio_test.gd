@@ -25,11 +25,13 @@ func _run() -> void:
 	if tabs.get_tab_count() != 6 or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
 		return
+	print("STUDIO_WORLD_PREVIEW_START")
 	editor._load_world("world-2.json")
 	if editor._generator.selected != 2 or int(editor._island_fields["count"].value) != 3:
 		_fail("floating island authoring fields")
 		return
 	editor._preview_world()
+	print("STUDIO_WORLD_PREVIEW_BUILT: " + studio._status.text)
 	if editor._overview._preview._model.mesh == null:
 		_fail("world overview geometry")
 		return
@@ -43,6 +45,7 @@ func _run() -> void:
 			_fail("world overview capture")
 			return
 	editor._preview_dialog.hide()
+	print("STUDIO_WORLD_PREVIEW_DONE")
 	editor._new_world()
 	editor._world_id.text = "greenhaven"
 	editor._world_name.text = "Greenhaven"

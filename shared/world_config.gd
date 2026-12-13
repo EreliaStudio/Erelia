@@ -30,6 +30,8 @@ static func validate(data: Variant) -> String:
 			return island_error
 	if not _references(data.get("biomes"), "biomes") or not _references(data.get("minor_dungeons"), "dungeons"):
 		return "Invalid biome or minor dungeon references."
+	if data["generator"] == "floating" and data["biomes"].is_empty():
+		return "Floating worlds require at least one biome."
 	if not data.get("prefabs") is Dictionary:
 		return "Expected prefab lists by biome."
 	for biome in data["prefabs"]:

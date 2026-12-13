@@ -236,6 +236,8 @@ func _new_world() -> void:
 		return
 	_world_file = ""
 	_world = WorldConfig.create("new-world", "New World")
+	_world["generator"] = "floating"
+	_world["islands"] = WorldConfig.island_defaults()
 	_render_world()
 	_world_dirty = true
 
@@ -344,5 +346,6 @@ func _preview_world() -> void:
 		_status.text = error
 		return
 	_overview.generate(terrain)
-	_preview_dialog.popup_centered(Vector2i(850, 580))
+	if DisplayServer.get_name() != "headless":
+		_preview_dialog.popup_centered(Vector2i(850, 580))
 	_status.text = "World overview generated from the same column sampler as the server."

@@ -22,6 +22,8 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	var validation := WorldConfig.validate(config)
 	if not validation.is_empty():
 		return validation
+	prepared.clear()
+	transitions.clear()
 	dimensions = Chunk.point(config["size"])
 	seed = world_seed
 	codes = catalog["codes"]

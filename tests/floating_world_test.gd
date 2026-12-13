@@ -79,22 +79,22 @@ func _run() -> void:
 					for lz in range(16):
 						for lx in range(16):
 							var local := Vector3i(lx, ly, lz)
-							var global := coordinate * 16 + local
+							var world_point := coordinate * 16 + local
 							var code := Chunk.cell(bytes, local)
-							var cell: Dictionary = full["cells"].get(global, {})
+							var cell: Dictionary = full["cells"].get(world_point, {})
 							var expected := 0 if cell.is_empty() else int(_catalog["codes"][cell["voxel"]]) + int(cell["orientation"])
 							if code != expected:
-								_fail("whole-world / independent chunk mismatch at " + str(global))
+								_fail("whole-world / independent chunk mismatch at " + str(world_point))
 								return
 							if code == 0:
 								continue
 							volume += 1
-							if global.y == 0:
+							if world_point.y == 0:
 								_fail("solid base in the void")
 								return
 							if str(cell["voxel"]).ends_with("-slope.json") or str(cell["voxel"]).ends_with("-slab.json"):
 								transitions += 1
-							if str(cell["voxel"]).contains("wood") or str(cell["voxel"]).contains("leaves"):
+							if str(cell["voxel"]).contains("wood") or str(cell["voxel"]).contains("leaf"):
 								prefab_cells += 1
 	if transitions == 0 or prefab_cells == 0 or volume != full["cells"].size():
 		_fail("transition, prefab or volume coverage")

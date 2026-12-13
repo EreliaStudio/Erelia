@@ -212,7 +212,7 @@ static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, 
 			if sample["height"] <= 0:
 				continue
 			_column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y, int(sample.get("bottom", 0)))
-			if sampler.is_valid() and not transitions.is_empty() and not (reserve.is_valid() and reserve.call(gx, gz)):
+			if sampler.is_valid() and not transitions.is_empty() and int(sample["height"]) > origin.y and int(sample["height"]) <= origin.y + size.y and not (reserve.is_valid() and reserve.call(gx, gz)):
 				_apply_transition(cells, Vector3i(x, int(sample["height"]) - 1 - origin.y, z), sample, sampler, gx, gz, transitions)
 	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells, sampler, reserve)
 	return {"cells": cells, "heights": heights, "placements": placements, "size": size,
