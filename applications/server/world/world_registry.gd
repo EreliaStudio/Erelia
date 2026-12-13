@@ -3,6 +3,7 @@ extends RefCounted
 const Definition = preload("res://applications/server/world/world_definition.gd")
 const World = preload("res://applications/server/world/world.gd")
 const Player = preload("res://applications/server/world/player.gd")
+const Catalog = preload("res://shared/world_catalog.gd")
 const State = preload("res://applications/server/world/server_state.gd")
 
 var _worlds: Dictionary[String, World] = {}
@@ -14,18 +15,13 @@ var _unlock_pending := false
 
 
 func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(config_path))
-	if not data is Array or data.is_empty() or data.size() > 12 or seed.is_empty():
+	var loaded := Catalog.load_file(config_path)
+	if loaded.has("error") or seed.is_empty():
+		push_error(str(loaded.get("error", "Missing server seed.")))
 		return ERR_INVALID_DATA
-	var pattern := RegEx.new()
-	pattern.compile("^[a-z0-9][a-z0-9_-]{0,23}$")
-	for item in data:
-		if not item is Dictionary or not item.get("id") is String or not item.get("name") is String:
-			return ERR_INVALID_DATA
+	for item in loaded["worlds"]:
 		var id: String = item["id"]
 		var label: String = item["name"]
-		if pattern.search(id) == null or _worlds.has(id) or label.strip_edges().is_empty() or label.to_utf8_buffer().size() > 64:
-			return ERR_INVALID_DATA
 		_order.append(id)
 		_worlds[id] = World.new(Definition.new(id, label, seed))
 	return _state.initialize(state_path, server_id, seed, _order)

@@ -1,4 +1,4 @@
-# Erelia v0.0.3 — World system
+# Erelia v0.0.4 — Content Studio
 
 See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
 
@@ -6,7 +6,7 @@ See [Account Server setup](applications/account_server/README.md) to start the a
 
 Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise registration, login and private/official joins. The CI also validates the packaged Linux game server.
 
-No public hosting readiness, email verification, account recovery, production readiness, terrain or Content Studio is claimed.
+No public hosting readiness, email verification, account recovery, production readiness, terrain or voxel asset editing is claimed.
 
 ## World configuration and persistence
 
@@ -19,3 +19,9 @@ Godot SQLite v4.6 is pinned to the Godot 4.5 compatible upstream release. The in
 New accounts enter World 1. A returning account restores its last unlocked World. The development travel button requests an adjacent unlocked destination; actual portals and spatial validation are future work. No client command can unlock a World. The server's internal `complete_grand_dungeon(world_id)` method is reserved for authoritative dungeon completion. A test-only source harness exercises it without adding a production bypass. There is deliberately no playable way to unlock Worlds until the dungeon system exists.
 
 Network: `world.travel` takes only world_id. `world.catalog` broadcasts the configured chain and unlocked flags, `world.changed` goes to the affected player and `world.presence` only to members of that World. Existing chat and /players are global.
+
+## Content Studio
+
+Launch `EreliaContentStudio.exe` from its Windows artifact, or run `godot -- --content-studio` from the source project. The editor opens the bundled catalog as an example and saves to an external JSON file. Create a World with New World, enter a stable ID and display name, then Apply. Select existing Worlds to rename them; move or remove entries to edit the progression chain. Apply commits the input fields to the document; Save or Save As writes the document. New and Open ask before discarding applied unsaved changes. IDs of existing entries are read-only.
+
+The authoritative game server and Studio use the same catalog validator. To use the exported file, stop a test server, set `ERELIA_WORLD_CONFIG` to its absolute path, and start it. Use a fresh database for experiments. Renaming labels is safe; deleting/reordering already unlocked Worlds invalidates an existing save. Appending a new World preserves the unlocked prefix; changing still-locked content changes the future progression. There is no live deployment, no modification of game state, and no terrain editor yet. Test with `python3 tests/run_studio.py /path/to/godot`.
