@@ -47,7 +47,16 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 
 
 func _reset(session: RefCounted, observer: Observer, store: Store, id: String, send: Callable) -> void:
-	observer.reset(id, store.terrain.spawn())
+	var spawn := store.terrain.spawn()
+	var occupied := 0
+	for other in _observers:
+		if other != session and _observers[other].world_id == id:
+			occupied += 1
+	# Small deterministic offset so the initial demonstration does not
+	# superimpose every capsule at exactly the same position.
+	spawn.x = clampf(spawn.x + 2.0 * (occupied % 4), 0.5, store.terrain.dimensions.x - 0.5)
+	spawn.z = clampf(spawn.z + 2.0 * int(occupied / 4), 0.5, store.terrain.dimensions.z - 0.5)
+	observer.reset(id, spawn)
 	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
 		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(Observer.RADIUS)})
 
@@ -156,7 +165,8 @@ func _publish_players(send: Callable) -> void:
 			var remote: Observer = _observers[other]
 			if other == session or not remote.ready or remote.world_id != observer.world_id:
 				continue
-			var coordinate := Chunk.coordinate(remote.position)
+			var store: Store = _stores[observer.world_id]
+			var coordinate := Chunk.coordinate(remote.position).clamp(Vector3i.ZERO, Chunk.coordinate(Vector3(store.terrain.dimensions - Vector3i.ONE)))
 			if not observer.sent.has(coordinate):
 				continue
 			players.append({"name": other.name, "position": _position(remote.position)})

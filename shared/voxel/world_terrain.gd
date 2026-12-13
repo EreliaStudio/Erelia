@@ -30,7 +30,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	if references.size() > 1:
 		# Compose the authored roots under a transient root, using the first
 		# root as the base and the others as coherent local alternatives.
-		base["id"] = "world-composition-" + str(config["id"])
+		base["id"] = "world-composition-" + str(config["id"]).sha256_text().substr(0, 20)
 		var children: Array = base.get("sub_biomes", [])
 		for i in range(1, references.size()):
 			var exists := false

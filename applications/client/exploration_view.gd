@@ -17,6 +17,8 @@ var _targets: Dictionary = {}
 var _position := Vector3.ZERO
 var _clock := 0.0
 var _jump_pending := false
+var _last_direction := Vector2.ZERO
+var _chunk_bytes: Dictionary = {}
 var _yaw := 0.75
 var _pitch := 0.42
 var _distance := 7.0
@@ -98,6 +100,8 @@ func change_world(id: String) -> void:
 		_scene.remove_child(node)
 		node.queue_free()
 	_chunks.clear()
+	_chunk_bytes.clear()
+	_last_direction = Vector2.ZERO
 	_avatars.clear()
 	_targets.clear()
 	_status.text = "Loading world " + id
@@ -140,6 +144,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 				return
 			_scene.add_child(node)
 			_chunks[coordinate] = node
+			_chunk_bytes[coordinate] = bytes
 		"exploration.unload":
 			if not _vector(data.get("coordinate")):
 				return
@@ -149,6 +154,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 				_scene.remove_child(node)
 				node.queue_free()
 				_chunks.erase(coordinate)
+				_chunk_bytes.erase(coordinate)
 		"exploration.players":
 			if not _vector(data.get("position")) or not data.get("ready") is bool or not data.get("players") is Array:
 				return
@@ -236,5 +242,8 @@ func _process(delta: float) -> void:
 		var f := int(Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
 		var r := int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_A))
 		direction = (forward * f + right * r).limit_length(1.0)
-	_connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": _jump_pending and _view.has_focus()})
+	var jumping := _jump_pending and _view.has_focus()
+	if direction != Vector2.ZERO or _last_direction != Vector2.ZERO or jumping:
+		_connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": jumping})
+	_last_direction = direction
 	_jump_pending = false

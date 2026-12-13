@@ -104,6 +104,7 @@ func step(store: Store, delta: float) -> void:
 			next.y += 1.0
 			if _clear(store, position + Vector3.UP) and _clear(store, next) and _grounded(store, next):
 				position = next
+	grounded = _grounded(store, position)
 	if grounded and vertical <= 0:
 		vertical = 0.0
 	else:

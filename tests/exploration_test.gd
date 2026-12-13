@@ -70,6 +70,9 @@ func _run() -> void:
 	for coordinate in _chunks:
 		if view._exploration._chunks.has(coordinate):
 			common += 1
+			if view._exploration._chunk_bytes[coordinate] != _chunks[coordinate]:
+				_fail("different chunk bytes for overlapping observers")
+				return
 			for i in range(0, Chunk.BYTE_COUNT, 2):
 				if _chunks[coordinate].decode_u16(i) != 0:
 					nonempty = true
