@@ -123,13 +123,17 @@ func _run() -> void:
 	if ServerConfig.save_file(single_path, policy["data"]) != "":
 		_fail("single policy save")
 		return
+	var loaded_single := WorldConfig.load_file(single_root.path_join("worlds/only-world.json"))
+	if loaded_single.has("error"):
+		_fail("single terrain round trip")
+		return
 	var single_plan := ServerConfig.compose(single_path, "seed", {})
 	if single_plan.has("error"):
 		_fail("single reusable terrain")
 		return
 	for i in range(7):
 		var item: Dictionary = single_plan["worlds"][i]
-		if item["definition"] != single or item["features"]["city"] != (i % 3 == 0):
+		if item["definition"] != loaded_single["data"] or item["features"]["city"] != (i % 3 == 0):
 			_fail("same terrain with and without city")
 			return
 	var incompatible := Registry.new()
