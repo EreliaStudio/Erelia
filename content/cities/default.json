@@ -66,5 +66,43 @@
       "anvil": "smithing",
       "smelter": "smelting"
     }
-  }
+  },
+  "walls": [
+    {
+      "corner": [
+        "prefabs/city-wall-corner-1-a.json",
+        "prefabs/city-wall-corner-1-b.json"
+      ],
+      "straight": [
+        "prefabs/city-wall-straight-1-a.json",
+        "prefabs/city-wall-straight-1-b.json"
+      ],
+      "joint": [
+        "prefabs/city-wall-joint-1-a.json",
+        "prefabs/city-wall-joint-1-b.json"
+      ],
+      "gate": [
+        "prefabs/city-wall-gate-1-a.json",
+        "prefabs/city-wall-gate-1-b.json"
+      ]
+    },
+    {
+      "corner": [
+        "prefabs/city-wall-corner-2-a.json",
+        "prefabs/city-wall-corner-2-b.json"
+      ],
+      "straight": [
+        "prefabs/city-wall-straight-2-a.json",
+        "prefabs/city-wall-straight-2-b.json"
+      ],
+      "joint": [
+        "prefabs/city-wall-joint-2-a.json",
+        "prefabs/city-wall-joint-2-b.json"
+      ],
+      "gate": [
+        "prefabs/city-wall-gate-2-a.json",
+        "prefabs/city-wall-gate-2-b.json"
+      ]
+    }
+  ]
 }

@@ -25,6 +25,7 @@ var _preview_dialog := PopupPanel.new()
 var _overview := Overview.new()
 var _references: Dictionary = {}
 var _prefabs := TextEdit.new()
+var _city_prefabs := TextEdit.new()
 var _world_file := ""
 var _root := "res://content"
 var _status: Label
@@ -125,6 +126,10 @@ func _ready() -> void:
 	_prefabs.custom_minimum_size.y = 72
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
+	_label(right, "City prefab overrides (JSON: buildings / walls; empty uses defaults)")
+	_city_prefabs.custom_minimum_size.y = 96
+	_city_prefabs.text_changed.connect(func() -> void: _changed())
+	right.add_child(_city_prefabs)
 	_label(right, "Preview server seed")
 	_preview_seed.text = "preview-seed"
 	right.add_child(_preview_seed)
@@ -258,6 +263,7 @@ func _render_world() -> void:
 	for key in _references:
 		_references[key].text = ", ".join(_world[key]) if _world[key] is Array else _world[key]
 	_prefabs.text = JSON.stringify(_world["prefabs"], "  ")
+	_city_prefabs.text = JSON.stringify(_world.get("city_prefabs", {}), "  ")
 	_rendering = false
 	_world_dirty = false
 
@@ -279,6 +285,9 @@ func _collect_world() -> Dictionary:
 	data["minor_dungeons"] = _split(_references["minor_dungeons"].text)
 	data["grand_dungeon"] = _references["grand_dungeon"].text.strip_edges()
 	data["prefabs"] = JSON.parse_string(_prefabs.text)
+	var city: Variant = JSON.parse_string(_city_prefabs.text)
+	if city != {}:
+		data["city_prefabs"] = city
 	if data["generator"] == "floating":
 		var settings: Dictionary = {}
 		for key in _island_fields:

@@ -52,12 +52,12 @@ func _store(world: RefCounted) -> Dictionary:
 		if not error.is_empty():
 			return {"error": error}
 		if world.definition.features.get("city", false):
-			if _city_content.is_empty():
-				_city_content = CityDefinition.load_file(_root)
-			if _city_content.has("error"):
-				return {"error": _city_content["error"]}
+			var content := CityDefinition.load_file(_root, world.definition.generation.get("city_prefabs", {}))
+			if content.has("error"):
+				return {"error": content["error"]}
+			_city_content[id] = content
 			var overlay := CityOverlay.new()
-			overlay.compose(store.terrain, _city_content, world.city_state)
+			overlay.compose(store.terrain, _city_content[id], world.city_state)
 			store.replace_city(overlay, world.city_state)
 		_stores[id] = store
 	return {"store": _stores[id]}
@@ -159,7 +159,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 		var world = worlds.world(id)
 		if store.city != null and world.city_state != store.city_state:
 			var overlay := CityOverlay.new()
-			overlay.compose(store.terrain, _city_content, world.city_state)
+			overlay.compose(store.terrain, _city_content[id], world.city_state)
 			var changed := store.replace_city(overlay, world.city_state)
 			for session in _observers:
 				var observer: Observer = _observers[session]
@@ -238,7 +238,7 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	var marker := store.city.nearest(observer.position)
 	if marker.is_empty():
 		return {"error": "interaction_out_of_range"}
-	var definition: Dictionary = _city_content["data"]
+	var definition: Dictionary = _city_content[observer.world_id]["data"]
 	var state: Dictionary = CityState.initial() if world.city_state.is_empty() else world.city_state
 	if not build:
 		if not params.is_empty():

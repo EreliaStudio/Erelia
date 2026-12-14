@@ -13,7 +13,7 @@ const USAGE := "/cityManager setLevel <buildingId> <level> [cityId] | destroy <b
 var _worlds: Registry
 var _root: String
 var _admins: Dictionary = {}
-var _definition: Dictionary = {}
+var _definitions: Dictionary = {}
 
 
 func _init(worlds: Registry, root: String, admin_ids: String) -> void:
@@ -53,30 +53,31 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 		return _failure(id, "unknown_city")
 	if not _worlds.is_unlocked(city_id):
 		return _failure(id, "city_locked")
-	if _definition.is_empty():
-		var loaded := Definition.load_file(_root)
+	if not _definitions.has(city_id):
+		var loaded := Definition.load_file(_root, world.definition.generation.get("city_prefabs", {}))
 		if loaded.has("error"):
 			return Protocol.failure(id, "invalid_city_content", str(loaded["error"]))
-		_definition = loaded["data"]
+		_definitions[city_id] = loaded["data"]
+	var definition: Dictionary = _definitions[city_id]
 	var state := State.initial() if world.city_state.is_empty() else world.city_state
 	if action == "list":
 		var lines := PackedStringArray()
-		for building in _definition["buildings"]:
+		for building in definition["buildings"]:
 			lines.append("%s: %d" % [building, State.level(state, building)])
 		return Protocol.response(id, {"text": city_id + " — " + ", ".join(lines)})
 	var building_id := parts[1]
-	if not _definition["buildings"].has(building_id):
+	if not definition["buildings"].has(building_id):
 		return _failure(id, "unknown_building")
 	var candidate: Dictionary
 	if action == "destroy":
-		candidate = State.destroy(state, _definition, building_id)
+		candidate = State.destroy(state, definition, building_id)
 	else:
 		if not parts[2].is_valid_int() or parts[2].length() > 3:
 			return _failure(id, "invalid_level")
 		var target := int(parts[2])
-		if target < 1 or target > _definition["buildings"][building_id].size():
+		if target < 1 or target > definition["buildings"][building_id].size():
 			return _failure(id, "invalid_level")
-		candidate = _set_level(world, state, building_id, target)
+		candidate = _set_level(world, state, definition, building_id, target)
 	if candidate.has("error"):
 		return _failure(id, str(candidate["error"]))
 	var result := await _worlds.save_city(city_id, candidate["state"])
@@ -89,7 +90,7 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 	return Protocol.response(id, {"text": "%s: %s is now level %d." % [city_id, building_id, final_level]})
 
 
-func _set_level(world: RefCounted, state: Dictionary, id: String, target: int) -> Dictionary:
+func _set_level(world: RefCounted, state: Dictionary, definition: Dictionary, id: String, target: int) -> Dictionary:
 	var catalog := Chunk.catalog(_root)
 	if catalog.has("error"):
 		return {"error": "invalid_terrain"}
@@ -105,7 +106,7 @@ func _set_level(world: RefCounted, state: Dictionary, id: String, target: int) -
 	var sample := terrain.column_sampler()
 	var elevation := clampi(int(sample.call(hall.get_center().x, hall.get_center().y)["height"]), 4, terrain.dimensions.y - 1)
 	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
-	return State.set_level(state, _definition, hall, bounds, id, target, cost)
+	return State.set_level(state, definition, hall, bounds, id, target, cost)
 
 
 func _failure(id: String, code: String) -> Dictionary:
