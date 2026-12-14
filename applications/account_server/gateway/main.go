@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"syscall"
 	"regexp"
 	"strings"
 	"sync"
@@ -136,6 +137,15 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]string
 	if d.Decode(&fields) != nil || d.Decode(new(any)) != io.EOF { fail(w,400,"invalid_body"); return }
 	switch r.URL.Path {
+	case "/identity":
+		if len(fields) != 0 { fail(w,400,"invalid_arguments"); return }
+		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"),"Bearer ")
+		if !ok { fail(w,401,"invalid_session"); return }
+		id, err := g.verify(ctx,bearer)
+		if err != nil {
+			if errors.Is(err,errUnauthorized) { fail(w,401,"invalid_session") } else { fail(w,503,"identity_unavailable") }; return
+		}
+		reply(w,200,id)
 	case "/direct-ticket":
 		if len(fields)!=1 || !hex64.MatchString(fields["challenge"]) { fail(w,400,"invalid_challenge"); return }
 		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"),"Bearer ")
@@ -160,20 +170,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	issuer := strings.TrimRight(os.Getenv("ERELIA_OIDC_ISSUER"),"/")
-	client := os.Getenv("ERELIA_OIDC_CLIENT_ID")
-	secret := os.Getenv("ERELIA_OIDC_CLIENT_SECRET")
-	audience := os.Getenv("ERELIA_OIDC_AUDIENCE")
-	u, err := url.Parse(issuer)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1")) || client == "" || secret == "" || audience == "" {
-		log.Fatal("configure ERELIA_OIDC_ISSUER, ERELIA_OIDC_CLIENT_ID, ERELIA_OIDC_CLIENT_SECRET and ERELIA_OIDC_AUDIENCE")
-	}
-	v := verifier{issuer,client,secret,audience,&http.Client{Timeout:4*time.Second, CheckRedirect:func(*http.Request,[]*http.Request) error { return http.ErrUseLastResponse }}}
+	config, err := readConfig()
+	if err != nil { log.Fatal(err) }
+	v := verifier{config.Issuer,config.ClientID,config.Secret,config.Audience,&http.Client{Timeout:4*time.Second, CheckRedirect:func(*http.Request,[]*http.Request) error { return http.ErrUseLastResponse }}}
 	g := &gateway{verify:v.verify,tickets:make(map[string]ticket),slots:make(chan struct{},32)}
-	port := os.Getenv("ERELIA_ACCOUNT_PORT")
-	if port == "" { port = "8080" }
-	s := &http.Server{Addr:"127.0.0.1:"+port,Handler:g,ReadHeaderTimeout:3*time.Second,ReadTimeout:5*time.Second,WriteTimeout:8*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:32768}
-	ctx, stop := signal.NotifyContext(context.Background(),os.Interrupt)
+	s := &http.Server{Addr:config.Listen,Handler:g,ReadHeaderTimeout:3*time.Second,ReadTimeout:5*time.Second,WriteTimeout:8*time.Second,IdleTimeout:15*time.Second,MaxHeaderBytes:32768}
+	ctx, stop := signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
 	go func(){ <-ctx.Done(); shutdown,cancel := context.WithTimeout(context.Background(),5*time.Second); defer cancel(); _ = s.Shutdown(shutdown) }()
 	log.Print("EreliaAccountServer listening on "+s.Addr)
