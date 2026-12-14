@@ -223,9 +223,9 @@ func _fail(reason: String) -> void:
 func _test_long_passages() -> bool:
 	for orientation in range(4):
 		var direction: Vector2i = Passages.DIRECTIONS[orientation]
-		for sign_value in [-1, 1]:
+		for sign_value: int in [-1, 1]:
 			var side := Vector2i(-direction.y, direction.x) * sign_value
-			for rise in [6, 9, 15]:
+			for rise: int in [6, 9, 15]:
 				var start := Vector2i(18, 18) - direction * ((rise + 3) / 2)
 				var base := func(x: int, z: int) -> Dictionary:
 					var offset := Vector2i(x, z) - start
