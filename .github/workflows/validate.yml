@@ -10,6 +10,8 @@ jobs:
       GODOT_VERSION: 4.5.1
     steps:
       - uses: actions/checkout@v4
+      - name: Test direct account tickets
+        run: python3 tests/direct_ticket_test.py
       - name: Install pinned Godot and templates
         shell: bash
         run: |
