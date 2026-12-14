@@ -262,9 +262,12 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 					var valid := true
 					for cell in placed:
 						var point := Prefab.coordinate(cell["position"])
+						if reserve.is_valid() and reserve.call(point.x, point.z):
+							valid = false
+							break
 						if sampler.is_valid():
 							var support: Dictionary = sampler.call(point.x, point.z)
-							if support["height"] <= 0 or point.y < int(support["bottom"]) or support.get("passage", false) or (reserve.is_valid() and reserve.call(point.x, point.z)):
+							if support["height"] <= 0 or point.y < int(support["bottom"]) or support.get("passage", false):
 								valid = false
 								break
 						if not _inside(point, Vector3i(bounds.position), Vector3i(bounds.size)):

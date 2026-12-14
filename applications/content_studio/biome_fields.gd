@@ -1,5 +1,7 @@
 extends VBoxContainer
 
+const Portal = preload("res://shared/voxel/portal_layout.gd")
+
 signal changed
 var _root := ""
 var _data: Dictionary = {}
@@ -180,6 +182,21 @@ func _rebuild() -> void:
 			index -= 1
 		strata.insert(index, {"thickness": "fixed", "minimum": 1, "maximum": 1, "frequency": 0.08, "distribution": "weighted", "materials": [{"voxel": refs[0], "weight": 1}]})
 		_refresh())
+	_label(_sections[2], "WORLD PORTAL")
+	var portal_choices := _references("prefabs")
+	if not portal_choices.is_empty():
+		var selection := {"portal_prefab": _data.get("portal_prefab", Portal.DEFAULT_PREFAB)}
+		var row := _row(_sections[2], "Portal")
+		var field := OptionButton.new()
+		field.size_flags_horizontal = SIZE_EXPAND_FILL
+		for reference in portal_choices:
+			field.add_item(reference.get_file().get_basename())
+			if reference == selection["portal_prefab"]:
+				field.select(field.item_count - 1)
+		row.add_child(field)
+		field.item_selected.connect(func(index: int) -> void:
+			_data["portal_prefab"] = portal_choices[index]
+			changed.emit())
 	_label(_sections[2], "PREFAB DISTRIBUTION")
 	var rules: Array = _data["prefabs"]
 	for index in range(rules.size()):

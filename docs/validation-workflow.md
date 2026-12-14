@@ -23,3 +23,5 @@ To request downloadable output, open Actions → Validate and package Erelia →
 All requested CI artifacts expire after one day. Download useful review evidence promptly. Durable released binaries belong in GitHub Releases, not the Actions artifact store. Existing artifacts are not retroactively affected by retention settings. Do not treat skipped upload steps as skipped tests.
 
 The automatic test commands, job dependencies and aggregate check are unchanged. Standard CI still generates its existing PNG fixtures locally to validate actual output; no change to their rendering resolution or test coverage is made here.
+
+Physical portal placement and the reusable link table remain part of gameplay validation. The separate Portal gameplay evidence workflow continues to execute actual prefab captures, physical traversal, GIF assembly and network regressions on its existing automatic triggers. Downloadable portal PNGs and GIFs are published only when that workflow is manually dispatched; they expire after one day.

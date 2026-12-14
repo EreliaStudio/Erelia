@@ -5,6 +5,7 @@ const Definition = preload("res://shared/voxel/definition.gd")
 const Builder = preload("res://shared/voxel/mesh_builder.gd")
 
 var _shape := OptionButton.new()
+var _portal_trigger := CheckBox.new()
 var _bindings := VBoxContainer.new()
 var _rows: Dictionary = {}
 var _preview := preload("res://applications/content_studio/voxel_preview.gd").new()
@@ -20,6 +21,9 @@ func build_fields() -> void:
 	label(inspector, "Shape")
 	inspector.add_child(_shape)
 	_shape.item_selected.connect(_shape_selected)
+	_portal_trigger.text = "Portal trigger (non-blocking)"
+	inspector.add_child(_portal_trigger)
+	_portal_trigger.toggled.connect(func(_active: bool) -> void: changed())
 	label(inspector, "SLOT → TEXTURE / OPACITY")
 	inspector.add_child(_bindings)
 	button(inspector, "Refresh preview", _update_preview)
@@ -51,6 +55,7 @@ func render_fields() -> void:
 		_shape.add_item("shapes/" + file)
 		if "shapes/" + file == data["shape"]:
 			_shape.select(_shape.item_count - 1)
+	_portal_trigger.set_pressed_no_signal(data.get("trigger", "") == "portal")
 	_rebuild_bindings(data["slots"])
 	_update_preview()
 
@@ -102,7 +107,10 @@ func collect() -> Dictionary:
 		var texture: OptionButton = _rows[key]["texture"]
 		var opacity: SpinBox = _rows[key]["opacity"]
 		slots[key] = {"texture": texture.get_item_text(texture.selected) if texture.selected >= 0 else "", "opacity": opacity.value}
-	return {"id": asset_id.text, "shape": _shape.get_item_text(_shape.selected) if _shape.selected >= 0 else "", "slots": slots}
+	var candidate := {"id": asset_id.text, "shape": _shape.get_item_text(_shape.selected) if _shape.selected >= 0 else "", "slots": slots}
+	if _portal_trigger.button_pressed:
+		candidate["trigger"] = "portal"
+	return candidate
 
 
 func _update_preview() -> void:

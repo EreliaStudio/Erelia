@@ -84,5 +84,6 @@
       "frequency": 0.055,
       "transition": 4
     }
-  ]
+  ],
+  "portal_prefab": "prefabs/world-portal-wood.json"
 }

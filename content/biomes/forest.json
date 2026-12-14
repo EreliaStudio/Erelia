@@ -70,5 +70,6 @@
         3
       ]
     }
-  ]
+  ],
+  "portal_prefab": "prefabs/world-portal-wood.json"
 }

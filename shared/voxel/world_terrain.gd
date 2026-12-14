@@ -5,6 +5,7 @@ const Biome = preload("res://shared/voxel/biome.gd")
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Passages = preload("res://shared/voxel/terrace_passages.gd")
+const Portal = preload("res://shared/voxel/portal_layout.gd")
 const Islands = preload("res://shared/voxel/island_layout.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
 const JsonFile = preload("res://shared/content_json.gd")
@@ -17,6 +18,9 @@ var flat := true
 var floating := false
 var layout := Islands.new()
 var transitions: Dictionary = {}
+var portals: Array[Dictionary] = []
+var _portal_patches: Dictionary = {}
+var _portal_prefabs: Dictionary = {}
 
 
 func configure(root: String, config: Dictionary, world_seed: String, catalog: Dictionary) -> String:
@@ -25,6 +29,9 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 		return validation
 	prepared.clear()
 	transitions.clear()
+	portals.clear()
+	_portal_patches.clear()
+	_portal_prefabs.clear()
 	dimensions = Chunk.point(config["size"])
 	seed = world_seed
 	codes = catalog["codes"]
@@ -81,6 +88,54 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	return str(prepared.get("error", ""))
 
 
+# Compose once before publishing the terrain to any chunk workers.
+func configure_portals(root: String, previous: String, following: String, reserved: Array[Rect2i], separation: float) -> String:
+	if previous.is_empty() and following.is_empty():
+		portals = []
+		_portal_patches = {}
+		return ""
+	var loaded := Prefab.load_file(root, Portal.DEFAULT_PREFAB)
+	if loaded.has("error"):
+		return str(loaded["error"])
+	var prefab: Dictionary = loaded["data"]
+	var trigger_refs := Portal.trigger_references(root)
+	var selected: Dictionary = {}
+	if not flat:
+		var definitions: Dictionary = prepared["graph"]["definitions"]
+		for id in definitions:
+			var reference: String = definitions[id].get("portal_prefab", Portal.DEFAULT_PREFAB)
+			if not _portal_prefabs.has(reference):
+				var asset := Prefab.load_file(root, reference)
+				if asset.has("error"):
+					return str(asset["error"])
+				var validation := Portal.validate_prefab(asset["data"], trigger_refs)
+				if not validation.is_empty():
+					return reference + ": " + validation
+				_portal_prefabs[reference] = asset["data"]
+			selected[id] = _portal_prefabs[reference]
+	var base := column_sampler(false)
+	var choose := func(x: int, z: int) -> Dictionary:
+		var sample: Dictionary = base.call(x, z)
+		return selected.get(sample.get("dominant", ""), prefab)
+	var result := Portal.plan(dimensions, seed, column_sampler(), previous, following, prefab, reserved, separation, base, choose, trigger_refs)
+	if result.has("error"):
+		return str(result["error"])
+	portals = result["portals"]
+	_portal_patches = Portal.patches(portals, prefab, codes)
+	return ""
+
+
+func _reserved(x: int, z: int) -> bool:
+	if floating and layout.spawn_reserved(x, z):
+		return true
+	var point := Vector2i(x, z)
+	for portal in portals:
+		var footprint: Rect2i = portal["footprint"]
+		if footprint.has_point(point):
+			return true
+	return false
+
+
 func contains(coordinate: Vector3i) -> bool:
 	return Prefab.in_bounds(coordinate * Chunk.SIDE, dimensions)
 
@@ -117,13 +172,13 @@ func generate(coordinate: Vector3i) -> PackedByteArray:
 			for x in range(size.x):
 				for z in range(size.z):
 					bytes.encode_u16(Chunk.index(Vector3i(x, y, z)) * 2, code)
-		return bytes
+		return Portal.apply(bytes, _portal_patches.get(coordinate, {}))
 	var sampler := column_sampler() if floating else Callable()
-	var reserve := layout.spawn_reserved if floating else Callable()
+	var reserve := _reserved if floating or not portals.is_empty() else Callable()
 	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)), sampler, reserve, transitions)
 	if result.has("error"):
 		return PackedByteArray()
-	return Chunk.encode(result["cells"], codes)
+	return Portal.apply(Chunk.encode(result["cells"], codes), _portal_patches.get(coordinate, {}))
 
 
 # One immutable layout and one local noise context per generation task.

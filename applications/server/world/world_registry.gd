@@ -41,6 +41,10 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 		var definition := Definition.new(id, label, seed, config, flags)
 		_worlds[id] = World.new(definition)
 		fingerprints[id] = definition.fingerprint()
+	for index in range(_order.size()):
+		var entry: World = _worlds[_order[index]]
+		entry.previous_id = _order[index - 1] if index > 0 else ""
+		entry.following_id = _order[index + 1] if index + 1 < _order.size() else ""
 	var error := _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
 	if error == OK:
 		for id in _worlds:
@@ -112,7 +116,7 @@ func seed_for(world_id: String) -> String:
 	return _worlds[world_id].definition.seed
 
 
-func travel(account_id: String, destination: String) -> String:
+func travel(account_id: String, destination: String, arrival: Vector3) -> String:
 	var member := player(account_id)
 	if member == null:
 		return "unknown_player"
@@ -125,15 +129,17 @@ func travel(account_id: String, destination: String) -> String:
 	if _pending.has(account_id):
 		return "travel_pending"
 	_pending[account_id] = true
-	var result := await _state.save_location(account_id, destination)
+	var result := await _state.save_location(account_id, destination, arrival)
 	_pending.erase(account_id)
+	if result == ERR_INVALID_PARAMETER:
+		return "invalid_arrival"
 	if result != OK:
 		return "storage_unavailable"
 	if player(account_id) != member:
 		return "disconnected"
 	_worlds[member.world_id].members.erase(account_id)
 	member.world_id = destination
-	member.saved_position = null
+	member.saved_position = arrival
 	_worlds[destination].members[account_id] = member
 	return ""
 

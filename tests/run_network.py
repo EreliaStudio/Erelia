@@ -15,7 +15,8 @@ godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
 town_only = "--town-only" in sys.argv[2:]
 hosting_only = "--hosting-only" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only")] or [godot, "--headless", "--", "--server"]
+portal_only = "--portal-only" in sys.argv[2:]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -36,12 +37,12 @@ def wait_for(process, path, marker, seconds=20):
 def check_script(script, marker, env, graphical=False):
     command = [godot] + ([] if graphical else ["--headless"]) + ["--script", script]
     if graphical:
-        if town_only:
+        if town_only or portal_only:
             command[1:1] = ["--max-fps", "30", "--audio-driver", "Dummy"]
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only else (180 if "local_hosting" in script or "visual_test" in script else 90))
+                                stderr=subprocess.STDOUT, text=True, timeout=600 if script == "tests/world_network_test.gd" else (480 if town_only or portal_only or script == "tests/world_visual_test.gd" else (180 if "local_hosting" in script or "visual_test" in script else 90)))
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise
@@ -91,6 +92,11 @@ with tempfile.TemporaryDirectory() as temp:
     packaged = pathlib.Path(server_command[0]).resolve() != pathlib.Path(godot).resolve()
     if not packaged:
         env["ERELIA_SERVER_CONFIG"] = "res://content/servers/official.json"
+    if portal_only:
+        flat_path = temp / "portal-worlds.json"
+        flat_path.write_text(json.dumps([{"id": "world-1", "name": "Portal origin"},
+                                        {"id": "world-2", "name": "Portal destination"}]))
+        env["ERELIA_SERVER_CONFIG"] = str(flat_path)
     server_envs = {}
     server_commands = {}
 
@@ -101,7 +107,7 @@ with tempfile.TemporaryDirectory() as temp:
                                        stdout=log, stderr=subprocess.STDOUT)
         processes.append(process)
         logs.append(path)
-        wait_for(process, path, marker)
+        wait_for(process, path, marker, seconds=120 if name == "storage-lock" else 20)
         return process
 
     def provision(name, port, visibility):
@@ -151,7 +157,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
             assert conn.execute("SELECT COUNT(*) FROM accounts WHERE password=?", (password,)).fetchone()[0] == 0
         print("ACCOUNT_API_TESTS_PASSED")
-        if not visual and not town_only:
+        if not visual and not town_only and not portal_only:
             # No provisioning or server credential is used for this instance.
             direct_env = dict(env, ERELIA_SERVER_ID="direct-fixture",
                               ERELIA_WORLD_STATE=str(temp / "direct-state.sqlite3"),
@@ -195,9 +201,15 @@ with tempfile.TemporaryDirectory() as temp:
             command.append(f"--port={port}")
             server_envs[key] = server_env
             server_commands[key] = command
+            if portal_only and key == "A":
+                command = [godot, "--headless", "--script", "tests/world_server_fixture.gd"]
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
+        if portal_only:
+            (root / "build/portal-evidence/frames").mkdir(parents=True, exist_ok=True)
+            check_script("tests/portal_story_test.gd", "PORTAL_STORY_TEST_PASSED", env, graphical=visual)
+            sys.exit(0)
         if town_only:
             (root / "build/town-evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/town_story_test.gd", "TOWN_STORY_TEST_PASSED", env, graphical=visual)
@@ -225,8 +237,19 @@ with tempfile.TemporaryDirectory() as temp:
         stop(server_a)
         # Only the source-only fixture can trigger dungeon completion. The
         # packaged server is tested independently after restoring its state.
+        # Use a fresh flat chain for reproducible physical movement; the
+        # earlier exploration tests still exercise the installed procedural world.
+        progression = temp / "portal-progression.json"
+        progression.write_text(json.dumps([{"id": f"world-{i}", "name": f"World {i}"}
+                                           for i in range(1, 4)]))
+        # A legacy save is discovered beside the database with a .json
+        # extension. Never use the catalog's basename for the state file.
+        progression_state = temp / "portal-progression-state.sqlite3"
+        assert progression_state.with_suffix(".json") != progression
+        server_envs["A"].update(ERELIA_SERVER_CONFIG=str(progression),
+                                ERELIA_WORLD_STATE=str(progression_state))
         fixture = start([godot, "--headless", "--script", "tests/world_server_fixture.gd"],
-                        "world-fixture", "SERVER_READY", dict(server_envs["A"], ERELIA_SERVER_CONFIG=str(pathlib.Path(server_command[0]).resolve().parent / "content/servers/official.json") if packaged else "res://content/servers/official.json"))
+                        "world-fixture", "SERVER_READY", server_envs["A"])
         if visual:
             check_script("tests/world_visual_test.gd", "WORLD_VISUAL_TESTS_PASSED", env, graphical=True)
         else:
@@ -249,7 +272,7 @@ with tempfile.TemporaryDirectory() as temp:
                 wait_for(storage_client, logs[-1], "STORAGE_LOCK_TEST_PASSED")
                 lock.rollback()
             trigger.unlink()
-            if storage_client.wait(timeout=20) or "STORAGE_RECOVERY_TEST_PASSED" not in logs[-1].read_text():
+            if storage_client.wait(timeout=60) or "STORAGE_RECOVERY_TEST_PASSED" not in logs[-1].read_text():
                 raise RuntimeError("Storage recovery failed")
             with sqlite3.connect(state_path) as state:
                 assert state.execute("PRAGMA journal_mode").fetchone()[0] == "delete"

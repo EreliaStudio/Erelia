@@ -1,0 +1,19 @@
+{
+  "id": "portal",
+  "shape": "shapes/cube.json",
+  "slots": {
+    "side": {
+      "texture": "textures/stone.json",
+      "opacity": 0.25
+    },
+    "top": {
+      "texture": "textures/stone.json",
+      "opacity": 0.25
+    },
+    "bottom": {
+      "texture": "textures/stone.json",
+      "opacity": 0.25
+    }
+  },
+  "trigger": "portal"
+}

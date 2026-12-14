@@ -2,8 +2,10 @@ extends RefCounted
 
 const Connection = preload("res://applications/client/connection.gd")
 const Fixtures = preload("res://tests/account_fixtures.gd")
+const PortalDriver = preload("res://tests/portal_driver.gd")
 
 var client := Connection.new()
+var driver := PortalDriver.new(client)
 var world_id := ""
 var identity := ""
 var catalog: Array = []
@@ -20,6 +22,7 @@ func _init(parent: Node) -> void:
 
 
 func join(parent: Node, index: int, server: String) -> bool:
+	driver.reset()
 	world_id = ""
 	identity = ""
 	catalog.clear()
