@@ -10,6 +10,7 @@ const CityDefinition = preload("res://applications/server/world/city_definition.
 const CityState = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
+const PortalTable = preload("res://shared/voxel/portal_table.gd")
 const MAX_IN_FLIGHT := 2
 const TICK := 0.05
 
@@ -62,11 +63,70 @@ func _store(world: RefCounted) -> Dictionary:
 			var overlay := CityOverlay.new()
 			overlay.compose(store.terrain, _city_content[id], world.city_state)
 			store.replace_city(overlay, world.city_state)
+		var initial := store.terrain.spawn()
+		var center := Vector2i(floori(initial.x), floori(initial.z))
+		var reserved: Array[Rect2i] = [Rect2i(center - Vector2i(12, 12), Vector2i(24, 24))]
+		if store.city != null:
+			var bounds := Rect2i(0, 0, store.terrain.dimensions.x, store.terrain.dimensions.z)
+			reserved.append(Layout.hall_site(bounds, center).grow(32))
+		var diameter := float(mini(store.terrain.dimensions.x, store.terrain.dimensions.z))
+		if store.terrain.floating:
+			var radii: Vector2 = store.terrain.layout.radii[0]
+			diameter = 2.0 * minf(radii.x, radii.y)
+		error = store.terrain.configure_portals(_root, world.previous_id, world.following_id, reserved, diameter * 0.4)
+		if not error.is_empty():
+			return {"error": error}
 		_stores[id] = store
 	return {"store": _stores[id]}
 
 
-func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null) -> String:
+# Resolve the reciprocal destinations without recursively linking adjacent Worlds.
+# Publish only the complete table, independent of streamed chunk lifetime.
+func _connect_portals(world: RefCounted, worlds: RefCounted) -> String:
+	if world.portals_linked:
+		return ""
+	var source := _store(world)
+	if source.has("error"):
+		return str(source["error"])
+	var store: Store = source["store"]
+	var table := PortalTable.new()
+	for portal in store.terrain.portals:
+		var destination_id: String = portal["destination"]
+		var destination := _store(worlds.world(destination_id))
+		if destination.has("error"):
+			return str(destination["error"])
+		var target: Store = destination["store"]
+		var reciprocal: Dictionary = {}
+		for candidate in target.terrain.portals:
+			if candidate["destination"] == world.definition.id:
+				reciprocal = candidate
+				break
+		if reciprocal.is_empty():
+			return "Missing reciprocal portal."
+		if table.register(portal["id"], portal["trigger_cells"], destination_id, reciprocal["arrival"]) != OK:
+			return "Invalid portal table."
+	world.portal_table = table
+	world.portals_linked = true
+	return ""
+
+
+func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, previous: Vector3, transfer: Callable) -> void:
+	var world = worlds.world(observer.world_id)
+	if not world.portals_linked:
+		return
+	# Feet are on a collision boundary. Test the interior of the Hero instead.
+	var offset := Vector3.UP * 0.8
+	var link: Dictionary = world.portal_table.entry(previous + offset, observer.position + offset)
+	if link.is_empty() or not worlds.is_unlocked(link["world_id"]):
+		return
+	observer.portal_pending = true
+	observer.direction = Vector2.ZERO
+	observer.jump = false
+	await transfer.call(session, link)
+	observer.portal_pending = false
+
+
+func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null) -> String:
 	if _catalog.has("error") or revision != _catalog.get("revision"):
 		return "content_mismatch"
 	if _observers.has(session):
@@ -75,6 +135,11 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 	if result.has("error"):
 		push_warning(str(result["error"]))
 		return "invalid_terrain"
+	if worlds != null:
+		var error := _connect_portals(world, worlds)
+		if not error.is_empty():
+			push_warning(error)
+			return "invalid_portal_layout"
 	var observer := Observer.new()
 	_observers[session] = observer
 	_reset(session, observer, result["store"], world.definition.id, send, saved)
@@ -98,6 +163,19 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
 		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)})
 	_publish_city(session, store, id, send)
+	var placements: Array[Dictionary] = []
+	for portal in store.terrain.portals:
+		var center := Vector3.ZERO
+		var count := 0
+		var origin: Vector3i = portal["origin"]
+		for cell: Vector3i in portal["trigger_cells"]:
+			if cell.y == origin.y:
+				center += Vector3(cell) + Vector3(0.5, 0, 0.5)
+				count += 1
+		if count > 0:
+			placements.append({"id": portal["id"], "destination": portal["destination"],
+				"arrival": _position(portal["arrival"]), "entry": _position(center / count)})
+	_send(send, session, "exploration.portals", {"world_id": id, "portals": placements})
 
 
 func input(session: RefCounted, params: Dictionary) -> String:
@@ -122,7 +200,7 @@ func _send(send: Callable, session: RefCounted, event: String, data: Dictionary)
 	send.call(session, Protocol.make_notification(event, data))
 
 
-func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -> void:
+func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, transfer: Callable = Callable()) -> void:
 	_clock = minf(_clock + delta, TICK * 4)
 	_snapshot_clock += delta
 	_checkpoint_clock += delta
@@ -144,6 +222,11 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 			var result := _store(worlds.world(member.world_id))
 			if result.has("error"):
 				_send(send, session, "exploration.error", {"message": str(result["error"])})
+				leave(session, worlds)
+				continue
+			var error := _connect_portals(worlds.world(member.world_id), worlds)
+			if not error.is_empty():
+				_send(send, session, "exploration.error", {"message": error})
 				leave(session, worlds)
 				continue
 			_reset(session, observer, result["store"], member.world_id, send, member.saved_position)
@@ -189,7 +272,13 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
 		for step_index in range(steps):
+			if observer.portal_pending:
+				break
+			var previous := observer.position
+			var was_ready := observer.ready
 			observer.step(store, TICK)
+			if transfer.is_valid() and was_ready and observer.ready and previous.distance_to(observer.position) <= 1.5:
+				_portal_entry(session, observer, worlds, previous, transfer)
 		# Stream only desired chunks. No client can request arbitrary coordinates.
 		for coordinate in observer.sent.keys():
 			if not observer.wanted.has(coordinate):

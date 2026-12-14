@@ -15,6 +15,7 @@ var jump := false
 var last_input := 0
 var ready := false
 var recover_after_edit := false
+var portal_pending := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
 var last_safe: Variant
@@ -36,6 +37,7 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	jump = false
 	ready = false
 	recover_after_edit = false
+	portal_pending = false
 	last_safe = null
 	wanted.clear()
 	sent.clear()

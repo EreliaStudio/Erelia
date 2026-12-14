@@ -3,6 +3,12 @@ extends RefCounted
 const Definition = preload("res://applications/server/world/world_definition.gd")
 const Player = preload("res://applications/server/world/player.gd")
 
+const PortalTable = preload("res://shared/voxel/portal_table.gd")
+
+var previous_id := ""
+var following_id := ""
+var portal_table := PortalTable.new()
+var portals_linked := false
 var city_state: Dictionary = {}
 var definition: Definition
 var members: Dictionary[String, Player] = {}

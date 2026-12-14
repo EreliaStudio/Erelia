@@ -83,7 +83,7 @@ func _process(_delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_exploration.update(delta, _sessions, _worlds, _send)
+	_exploration.update(delta, _sessions, _worlds, _send, _travel_portal)
 
 
 func _exit_tree() -> void:
@@ -104,7 +104,7 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	var session := _session_for(account_id)
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
-	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position)
+	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
@@ -269,6 +269,22 @@ func _travel(account_id: String, id: String, params: Dictionary) -> Dictionary:
 	_broadcast_presence(previous)
 	_broadcast_presence(destination)
 	return Protocol.response(id, {})
+
+
+# Called only by authoritative movement into a registered trigger.
+func _travel_portal(session: Session, link: Dictionary) -> void:
+	var member := _worlds.player(session.account_id)
+	if member == null:
+		return
+	var previous := member.world_id
+	var destination: String = link["world_id"]
+	var failure := await _worlds.travel(session.account_id, destination, link["position"])
+	if not failure.is_empty():
+		_send(session, Protocol.make_notification("exploration.error", {"message": failure}))
+		return
+	_send_current_world(session)
+	_broadcast_presence(previous)
+	_broadcast_presence(destination)
 
 
 func complete_grand_dungeon(world_id: String) -> Dictionary:

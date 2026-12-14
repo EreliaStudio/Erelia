@@ -41,6 +41,10 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 		var definition := Definition.new(id, label, seed, config, flags)
 		_worlds[id] = World.new(definition)
 		fingerprints[id] = definition.fingerprint()
+	for index in range(_order.size()):
+		var entry: World = _worlds[_order[index]]
+		entry.previous_id = _order[index - 1] if index > 0 else ""
+		entry.following_id = _order[index + 1] if index + 1 < _order.size() else ""
 	var error := _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
 	if error == OK:
 		for id in _worlds:
