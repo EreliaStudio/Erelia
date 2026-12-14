@@ -12,6 +12,9 @@ const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _distributed_access():
+		_fail("multiple distributed gates and non-overlapping routes")
+		return
 	if not _access_profiles():
 		_fail("access profile orientation and landing")
 		return
@@ -94,6 +97,42 @@ func _initialize() -> void:
 		return
 	print("CITY_OVERLAY_TEST_PASSED")
 	quit(0)
+
+
+func _distributed_access() -> bool:
+	var footprint: Dictionary = {}
+	for z in range(32, 96):
+		for x in range(32, 160):
+			footprint[Vector2i(x, z)] = true
+	var bounds := Rect2i(0, 0, 192, 128)
+	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 20}
+	var gates := Access.plan(footprint, bounds, 20, flat)
+	if gates.size() <= 4 or gates != Access.plan(footprint, bounds, 20, flat):
+		return false
+	var directions: Dictionary = {}
+	var columns: Dictionary = {}
+	var points: Array[Vector2i] = []
+	for gate in gates:
+		directions[gate["direction"]] = true
+		var point: Vector2i = gate["point"]
+		for previous in points:
+			if point.distance_squared_to(previous) < Access.MIN_GATE_SPACING * Access.MIN_GATE_SPACING:
+				return false
+		points.append(point)
+		for column in gate["columns"]:
+			if columns.has(column):
+				return false
+			columns[column] = true
+	if directions.size() != 4:
+		return false
+	var east_only := func(x: int, _z: int) -> Dictionary: return {"height": 20 if x >= 160 else 0}
+	var restricted := Access.plan(footprint, bounds, 20, east_only)
+	if restricted.size() < 2:
+		return false
+	for gate in restricted:
+		if gate["direction"] != Vector2i.RIGHT:
+			return false
+	return true
 
 
 func _access_profiles() -> bool:

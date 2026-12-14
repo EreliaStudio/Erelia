@@ -58,7 +58,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 			_place(prefab, lot, id, interactions.get(id, {}))
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
-			var routes := Access.plan(_columns, _bounds, elevation, terrain.column_sampler(), level)
+			var routes := Access.plan(_columns, _bounds, elevation, terrain.column_sampler())
 			_walls(level, routes)
 			for route in routes:
 				_build_access(route, level)

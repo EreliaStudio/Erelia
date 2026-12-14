@@ -5,15 +5,16 @@ const MAX_LENGTH := 24
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
 
 
-# Select straight, five-cell-wide exits with a stable natural landing.
-# Evaluate both terrain adaptation and the length of unsupported sections.
-static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable, level: int) -> Array[Dictionary]:
-	var best: Array[Dictionary] = []
+const MIN_GATE_SPACING := 24
+const EXTRA_GATE_SPACING := 36
+
+
+# Give each viable side an access first, then fill long perimeter sections.
+# Gate count follows usable perimeter rather than the Guild Hall level.
+static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable) -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
 	var points := footprint.keys()
-	points.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		return a.y < b.y or (a.y == b.y and a.x < b.x))
 	for direction: Vector2i in DIRECTIONS:
-		var winner: Dictionary = {}
 		var side := Vector2i(-direction.y, direction.x)
 		for point: Vector2i in points:
 			if footprint.has(point + direction) or posmod(point.x * side.x + point.y * side.y, 3) != 0:
@@ -21,30 +22,50 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 			if not _edge(footprint, point, direction, side):
 				continue
 			var candidate := _route(footprint, bounds, elevation, sample, point, direction)
-			if not candidate.is_empty() and (winner.is_empty() or candidate["score"] < winner["score"]):
-				winner = candidate
-		if not winner.is_empty():
-			best.append(winner)
-	best.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		if a["score"] != b["score"]:
-			return a["score"] < b["score"]
-		return DIRECTIONS.find(a["direction"]) < DIRECTIONS.find(b["direction"]))
+			if not candidate.is_empty():
+				candidates.append(candidate)
+	candidates.sort_custom(_before)
 	var result: Array[Dictionary] = []
 	var occupied: Dictionary = {}
-	for candidate in best:
-		var overlaps := false
-		for point in candidate["columns"]:
-			if occupied.has(point):
-				overlaps = true
-				break
-		if overlaps:
+	var served: Dictionary = {}
+	for candidate in candidates:
+		var direction: Vector2i = candidate["direction"]
+		if served.has(direction) or not _available(candidate, result, occupied, MIN_GATE_SPACING):
 			continue
-		result.append(candidate)
-		for point in candidate["columns"]:
-			occupied[point] = true
-		if result.size() >= mini(2, level):
-			break
+		_select(candidate, result, occupied)
+		served[direction] = true
+	for candidate in candidates:
+		if _available(candidate, result, occupied, EXTRA_GATE_SPACING):
+			_select(candidate, result, occupied)
 	return result
+
+
+static func _before(a: Dictionary, b: Dictionary) -> bool:
+	if a["score"] != b["score"]:
+		return a["score"] < b["score"]
+	if a["direction"] != b["direction"]:
+		return DIRECTIONS.find(a["direction"]) < DIRECTIONS.find(b["direction"])
+	var first: Vector2i = a["point"]
+	var second: Vector2i = b["point"]
+	return first.y < second.y or (first.y == second.y and first.x < second.x)
+
+
+static func _available(candidate: Dictionary, selected: Array[Dictionary], occupied: Dictionary, spacing: int) -> bool:
+	var point: Vector2i = candidate["point"]
+	for gate in selected:
+		var other: Vector2i = gate["point"]
+		if point.distance_squared_to(other) < spacing * spacing:
+			return false
+	for column in candidate["columns"]:
+		if occupied.has(column):
+			return false
+	return true
+
+
+static func _select(candidate: Dictionary, selected: Array[Dictionary], occupied: Dictionary) -> void:
+	selected.append(candidate)
+	for column in candidate["columns"]:
+		occupied[column] = true
 
 
 static func _edge(footprint: Dictionary, point: Vector2i, direction: Vector2i, side: Vector2i) -> bool:

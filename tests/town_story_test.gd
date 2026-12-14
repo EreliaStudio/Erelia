@@ -187,8 +187,8 @@ func _run() -> void:
 	exploration._camera.look_at(town_center)
 	if not await _capture("06-progressive-town-level-2"):
 		return
-	if exploration._city_exits.is_empty():
-		_fail("town has no natural exit")
+	if exploration._city_exits.size() < 2:
+		_fail("town has fewer than two natural exits")
 		return
 	var index := 0
 	for exit in exploration._city_exits:
