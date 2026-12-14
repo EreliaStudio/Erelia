@@ -125,13 +125,16 @@ func generate(coordinate: Vector3i) -> PackedByteArray:
 
 
 # One immutable layout and one local noise context per generation task.
-func column_sampler() -> Callable:
+func column_sampler(include_passages: bool = true) -> Callable:
 	if flat:
 		return func(_x: int, _z: int) -> Dictionary:
 			return {"height": mini(8, dimensions.y), "bottom": 0, "dominant": "flat"}
 	var contexts := Generator.contexts_for(prepared, seed)
 	if floating:
 		var noise := layout.context()
+		if not include_passages:
+			return func(x: int, z: int) -> Dictionary:
+				return layout.sample(prepared["graph"], contexts, noise, x, z)
 		var cache: Dictionary = {}
 		var base := func(x: int, z: int) -> Dictionary:
 			var point := Vector2i(x, z)

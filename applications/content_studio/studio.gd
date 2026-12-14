@@ -8,8 +8,10 @@ const TextureAsset = preload("res://shared/voxel/texture.gd")
 const PrefabEditor = preload("res://applications/content_studio/prefab_editor.gd")
 const BiomeEditor = preload("res://applications/content_studio/biome_editor.gd")
 const WorldEditor = preload("res://applications/content_studio/world_editor.gd")
+const WorldGeneration = preload("res://applications/content_studio/world_generation.gd")
 
 var _world_editor := WorldEditor.new()
+var _world_generation := WorldGeneration.new()
 var _biome_editor := BiomeEditor.new()
 var _prefab_editor := PrefabEditor.new()
 var _shape_editor := ShapeEditor.new()
@@ -53,6 +55,8 @@ func _ready() -> void:
 	for editor in [_shape_editor, _texture_editor, _voxel_editor, _prefab_editor, _biome_editor]:
 		editor.configure(_status, _ask)
 		tabs.add_child(editor)
+	_world_generation.configure(_status)
+	tabs.add_child(_world_generation)
 	tabs.tab_changed.connect(_refresh_dependencies)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status)
@@ -141,6 +145,7 @@ func _open_workspace(path: String) -> void:
 	_voxel_editor.open_workspace(path)
 	_prefab_editor.open_workspace(path)
 	_biome_editor.open_workspace(path)
+	_world_generation.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."
 
 
@@ -151,3 +156,5 @@ func _refresh_dependencies(index: int) -> void:
 		_prefab_editor.refresh_dependencies()
 	if index == 5:
 		_biome_editor.refresh_dependencies()
+	if index == 6:
+		_world_generation.refresh_templates()
