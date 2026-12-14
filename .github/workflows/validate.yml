@@ -1,6 +1,8 @@
 name: Validate and package Erelia
 on:
   push:
+    branches-ignore:
+      - 'dev/**'
   pull_request:
   workflow_dispatch:
     inputs:

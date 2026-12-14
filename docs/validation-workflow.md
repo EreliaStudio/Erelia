@@ -25,3 +25,7 @@ All requested CI artifacts expire after one day. Download useful review evidence
 The automatic test commands, job dependencies and aggregate check are unchanged. Standard CI still generates its existing PNG fixtures locally to validate actual output; no change to their rendering resolution or test coverage is made here.
 
 Physical portal placement and the reusable link table remain part of gameplay validation. The separate Portal gameplay evidence workflow continues to execute actual prefab captures, physical traversal, GIF assembly and network regressions on its existing automatic triggers. Downloadable portal PNGs and GIFs are published only when that workflow is manually dispatched; they expire after one day.
+
+## Development branches and review
+
+Use a dedicated `dev/**` branch for implementation. Intermediate pushes to these branches do not trigger the full validation, account gateway or portal evidence workflows. Run targeted local tests during development; if a GitHub runner is required, request a targeted/manual run where available. Open a single review pull request only once the intended development scope is implemented and self-reviewed. Target the release integration branch, not main, for an unfinished release. Pull-request and release validation remain enabled, and their required checks must pass before integration. Keep artifact publication opt-in. Existing review pull requests remain separate from work in progress.

@@ -2,10 +2,7 @@ name: Portal gameplay evidence
 on:
   push:
     branches:
-      - 'dev/v0.0.13-portal-traversal'
-      - 'dev/v0.0.13-portal-cleanup'
       - 'feat/v0.0.13-portals-and-roads'
-      - 'dev/v0.0.13-road-network'
   pull_request:
     paths:
       - 'shared/voxel/portal*'
