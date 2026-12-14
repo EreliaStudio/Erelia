@@ -59,6 +59,12 @@ jobs:
           "$GODOT" --headless --script tests/city_layout_test.gd 2>&1 | tee cities.log
           grep -q CITY_LAYOUT_TEST_PASSED cities.log
           if grep -E "SCRIPT ERROR|Parse Error" cities.log; then exit 1; fi
+      - name: Test shared construction interface
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/construction_panel_test.gd 2>&1 | tee construction-panel.log
+          grep -q CONSTRUCTION_PANEL_TEST_PASSED construction-panel.log
+          if grep -E "SCRIPT ERROR|Parse Error" construction-panel.log; then exit 1; fi
       - name: Test progressive town project state and sample prefabs
         run: |
           set -o pipefail
