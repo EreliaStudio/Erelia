@@ -122,7 +122,7 @@ func _run() -> void:
 	if not await _build("forge", 1):
 		return
 	var lot: Dictionary = exploration._city_parcels["forge"].duplicate(true)
-	if not await _wait(func() -> bool: return _prefab_matches("forge", 1, exploration._chunk_bytes) and _prefab_matches("forge", 1, _peer_chunks), "forge replicated to both clients"):
+	if not await _wait(func() -> bool: return _peer_city.get("forge", {}) == lot and _prefab_matches("forge", 1, exploration._chunk_bytes) and _prefab_matches("forge", 1, _peer_chunks), "forge replicated to both clients"):
 		return
 	var obsolete := _view._connection.send_request("city.build", {"building_id": "forge", "level": 1})
 	if not await _wait(func() -> bool: return _replies.has(obsolete), "stale request"):
@@ -130,7 +130,7 @@ func _run() -> void:
 	if _replies[obsolete].get("ok", true):
 		_fail("stale build succeeded")
 		return
-	var center := Vector3(lot["position"][0] + lot["size"][0] * 0.5, _elevation + 3, lot["position"][1] + lot["size"][1] * 0.5)
+	var center := Vector3(lot["position"][0] + lot["size"][0] * 0.5, int(lot["elevation"]) + 3, lot["position"][1] + lot["size"][1] * 0.5)
 	exploration.set_physics_process(false)
 	exploration._camera.position = center + Vector3(15, 14, 19)
 	exploration._camera.look_at(center)
@@ -251,8 +251,9 @@ func _admin(command: String, building: String, target: int) -> bool:
 
 
 func _lot_loaded(lot: Dictionary, chunks: Dictionary) -> bool:
-	var start := Chunk.coordinate(Vector3(lot["position"][0] + 3, _elevation - 1, lot["position"][1] + 2))
-	var end := Chunk.coordinate(Vector3(lot["position"][0] + lot["size"][0] - 4, _elevation + 12, lot["position"][1] + lot["size"][1] - 4))
+	var height := int(lot["elevation"])
+	var start := Chunk.coordinate(Vector3(lot["position"][0] + 3, height - 1, lot["position"][1] + 2))
+	var end := Chunk.coordinate(Vector3(lot["position"][0] + lot["size"][0] - 4, height + 12, lot["position"][1] + lot["size"][1] - 4))
 	for z in range(start.z, end.z + 1):
 		for x in range(start.x, end.x + 1):
 			for y in range(start.y, end.y + 1):
@@ -266,7 +267,7 @@ func _prefab_matches(id: String, level: int, chunks: Dictionary) -> bool:
 	if not parcels.has(id) or _level(id) != level:
 		return false
 	var lot: Dictionary = parcels[id]
-	var origin := Vector3i(int(lot["position"][0]) + int(lot["size"][0]) / 2, _elevation, int(lot["position"][1]) + int(lot["size"][1]) / 2)
+	var origin := Vector3i(int(lot["position"][0]) + int(lot["size"][0]) / 2, int(lot["elevation"]), int(lot["position"][1]) + int(lot["size"][1]) / 2)
 	var reference: String = _content["data"]["buildings"][id][level - 1]["prefab"]
 	var cells := Prefab.placement(_content["prefabs"][reference], origin, 0)
 	for cell in cells:

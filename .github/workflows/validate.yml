@@ -59,48 +59,6 @@ jobs:
           "$GODOT" --headless --script tests/city_overlay_test.gd 2>&1 | tee street-profiles.log
           grep -q CITY_OVERLAY_TEST_PASSED street-profiles.log
           if grep -E "SCRIPT ERROR|Parse Error" street-profiles.log; then exit 1; fi
-      - name: Export small worlds with independent seeds and dimensions
-        run: |
-          set -o pipefail
-          mkdir -p build/small-world-exports
-          touch build/.gdignore
-          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --audio-driver Dummy --script tests/small_world_exports.gd 2>&1 | tee small-world-exports.log
-          grep -q SMALL_WORLD_EXPORTS_PASSED small-world-exports.log
-          if grep -E "SCRIPT ERROR|Parse Error" small-world-exports.log; then exit 1; fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Erelia-Small-World-PNG
-          path: build/small-world-exports/
-          if-no-files-found: warn
-      - name: Test world generation feature checkboxes
-        run: |
-          set -o pipefail
-          mkdir -p build/world-generation-options
-          touch build/.gdignore
-          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_generation_options_test.gd 2>&1 | tee world-generation-options.log
-          grep -q WORLD_GENERATION_OPTIONS_PASSED world-generation-options.log
-          if grep -E "SCRIPT ERROR|Parse Error" world-generation-options.log; then exit 1; fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Erelia-World-Generation-Options
-          path: build/world-generation-options/
-          if-no-files-found: warn
-      - name: Export comparable worlds for all bundled biomes
-        run: |
-          set -o pipefail
-          mkdir -p build/world-biome-exports
-          touch build/.gdignore
-          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_biome_exports.gd 2>&1 | tee biome-exports.log
-          grep -q WORLD_BIOME_EXPORTS_PASSED biome-exports.log
-          if grep -E "SCRIPT ERROR|Parse Error" biome-exports.log; then exit 1; fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Erelia-World-Biome-PNG
-          path: build/world-biome-exports/
-          if-no-files-found: warn
       - name: Test progressive town voxel overlays
         run: |
           set -o pipefail
@@ -204,6 +162,48 @@ jobs:
         with:
           name: Erelia-Visual-Evidence
           path: build/evidence/
+          if-no-files-found: warn
+      - name: Export small worlds with independent seeds and dimensions
+        run: |
+          set -o pipefail
+          mkdir -p build/small-world-exports
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --audio-driver Dummy --script tests/small_world_exports.gd 2>&1 | tee small-world-exports.log
+          grep -q SMALL_WORLD_EXPORTS_PASSED small-world-exports.log
+          if grep -E "SCRIPT ERROR|Parse Error" small-world-exports.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Small-World-PNG
+          path: build/small-world-exports/
+          if-no-files-found: warn
+      - name: Test world generation feature checkboxes
+        run: |
+          set -o pipefail
+          mkdir -p build/world-generation-options
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_generation_options_test.gd 2>&1 | tee world-generation-options.log
+          grep -q WORLD_GENERATION_OPTIONS_PASSED world-generation-options.log
+          if grep -E "SCRIPT ERROR|Parse Error" world-generation-options.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-World-Generation-Options
+          path: build/world-generation-options/
+          if-no-files-found: warn
+      - name: Export comparable worlds for all bundled biomes
+        run: |
+          set -o pipefail
+          mkdir -p build/world-biome-exports
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_biome_exports.gd 2>&1 | tee biome-exports.log
+          grep -q WORLD_BIOME_EXPORTS_PASSED biome-exports.log
+          if grep -E "SCRIPT ERROR|Parse Error" biome-exports.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-World-Biome-PNG
+          path: build/world-biome-exports/
           if-no-files-found: warn
       - name: Package account service
         run: |

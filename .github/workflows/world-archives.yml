@@ -1,7 +1,7 @@
 name: Export biome world PNGs
 on:
   push:
-    branches: [feat/world-generation-preview]
+    branches: [feat/v0.0.12-progressive-towns]
     paths:
       - '.github/workflows/world-archives.yml'
       - 'tests/world_biome_exports.gd'
