@@ -1,0 +1,8 @@
+{
+  "development": true,
+  "listen": "127.0.0.1:8080",
+  "issuer": "http://127.0.0.1:8081/realms/erelia",
+  "client_id": "erelia-gateway",
+  "audience": "erelia-gateway",
+  "secret_environment": "ERELIA_OIDC_CLIENT_SECRET"
+}

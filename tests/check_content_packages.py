@@ -45,6 +45,8 @@ for directory, exe, role in (
     ("server-linux", "EreliaServer.x86_64", "server"),
 ):
     target = BUILD / directory
+    config = json.loads((target / "config.json").read_text())
+    assert config == json.loads((ROOT / "config" / (role + ".json")).read_text())
     paths = pack_paths(target / exe)
     assert not any(name.startswith("content/") or "/sample.png-" in name for name in paths), paths
     content = target / "content"
@@ -67,6 +69,10 @@ for directory, exe, role in (
 
 assert len({m["shared_revision"] for m in manifests}) == 1
 assert manifests[1] == manifests[2]
+server_bundle = BUILD / "client" / "server"
+for source in (BUILD / "server-windows").rglob("*"):
+    if source.is_file():
+        assert (server_bundle / source.relative_to(BUILD / "server-windows")).read_bytes() == source.read_bytes()
 studio = pack_paths(BUILD / "content-studio/EreliaContentStudio.exe")
 assert "content/worlds/world-1.json" in studio
 assert "content/voxels/grass-block.json" in studio

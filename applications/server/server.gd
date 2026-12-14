@@ -9,13 +9,21 @@ const Accounts = preload("res://shared/account_api.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
 const Exploration = preload("res://applications/server/world/exploration_stream.gd")
 const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
+const JsonFile = preload("res://shared/content_json.gd")
 const MAX_CONNECTIONS := 64
+const LOCAL_HEARTBEAT_TIMEOUT_MS := 20000
 const HANDSHAKE_TIMEOUT_MS := 15000
 
 var _listener := TCPServer.new()
 var _sessions: Array[Session] = []
 var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
+var _local_owner := ""
+var _local_control := ""
+var _heartbeat := ""
+var _heartbeat_seen := 0
+var _shutdown_requested := false
+var _local_ready := false
 var _router := Router.new()
 var _commands: Commands
 var _city_commands: CityCommands
@@ -23,19 +31,32 @@ var _worlds := WorldRegistry.new()
 var _exploration := Exploration.new()
 
 
-func start(port: int, address: String) -> Error:
-	if _server_id.is_empty() or _server_secret.is_empty() or address != "127.0.0.1":
-		push_error("Server credentials and a loopback listener are required. Use a WSS reverse proxy for remote access.")
+func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "") -> Error:
+	if address != "127.0.0.1":
+		push_error("A loopback listener is required. Use a WSS reverse proxy for remote access.")
 		return ERR_INVALID_PARAMETER
+	_local_owner = local_owner
+	_local_control = local_control
+	if not local_id.is_empty():
+		if local_state.is_empty() or local_owner.is_empty() or not DirAccess.dir_exists_absolute(local_control):
+			return ERR_INVALID_PARAMETER
+		_heartbeat = FileAccess.get_file_as_string(local_control.path_join("heartbeat"))
+		if _heartbeat.is_empty():
+			return ERR_INVALID_PARAMETER
+		_heartbeat_seen = Time.get_ticks_msec()
+		_server_id = local_id
+		_server_secret = ""
+	if _server_id.is_empty():
+		_server_id = "dedicated-" + str(port)
 	var config := OS.get_environment("ERELIA_SERVER_CONFIG")
 	if config.is_empty():
 		config = OS.get_environment("ERELIA_WORLD_CONFIG")
 	if config.is_empty():
 		config = ContentRoot.installed().path_join("servers/official.json")
-	var state_path := OS.get_environment("ERELIA_WORLD_STATE")
+	var state_path := local_state if not local_state.is_empty() else OS.get_environment("ERELIA_WORLD_STATE")
 	if state_path.is_empty():
 		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"
-	var seed := OS.get_environment("ERELIA_SERVER_SEED")
+	var seed := local_id if not local_id.is_empty() else OS.get_environment("ERELIA_SERVER_SEED")
 	if seed.is_empty():
 		seed = _server_id
 	var world_error := _worlds.initialize(config, state_path, _server_id, seed)
@@ -63,11 +84,28 @@ func start(port: int, address: String) -> Error:
 	if result != OK:
 		push_error("Listen failed: %s" % error_string(result))
 	else:
-		print("SERVER_READY %s:%d" % [address, port])
+		var actual_port := _listener.get_local_port()
+		if not _local_control.is_empty():
+			var ready_error := JsonFile.write(_local_control.path_join("ready.json"),
+				{"pid": OS.get_process_id(), "port": actual_port})
+			if not ready_error.is_empty():
+				_listener.stop()
+				push_error(ready_error)
+				return ERR_CANT_CREATE
+			_local_ready = true
+		print("SERVER_READY %s:%d" % [address, actual_port])
 	return result
 
 
 func _process(_delta: float) -> void:
+	if _local_ready:
+		_poll_local_control()
+		if _shutdown_requested:
+			for session in _sessions:
+				if session.authenticating or session.request_pending:
+					return
+			get_tree().quit()
+			return
 	while _listener.is_connection_available():
 		var stream := _listener.take_connection()
 		if _sessions.size() >= MAX_CONNECTIONS:
@@ -82,13 +120,29 @@ func _process(_delta: float) -> void:
 		_poll_session(session)
 
 
+func _poll_local_control() -> void:
+	if _shutdown_requested:
+		return
+	var current := FileAccess.get_file_as_string(_local_control.path_join("heartbeat"))
+	var now := Time.get_ticks_msec()
+	if not current.is_empty() and current != _heartbeat:
+		_heartbeat = current
+		_heartbeat_seen = now
+	if FileAccess.file_exists(_local_control.path_join("stop")) or now - _heartbeat_seen > LOCAL_HEARTBEAT_TIMEOUT_MS:
+		_shutdown_requested = true
+		_listener.stop()
+
+
 func _physics_process(delta: float) -> void:
-	_exploration.update(delta, _sessions, _worlds, _send)
+	if not _shutdown_requested:
+		_exploration.update(delta, _sessions, _worlds, _send)
 
 
 func _exit_tree() -> void:
 	_exploration.shutdown(_worlds)
 	_worlds.flush_positions()
+	if _local_ready:
+		JsonFile.write(_local_control.path_join("stopped.json"), {"pid": OS.get_process_id()})
 
 
 func _session_for(account_id: String) -> Session:
@@ -149,6 +203,9 @@ func _poll_session(session: Session) -> void:
 	socket.poll()
 	match socket.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
+			if not session.challenge_sent:
+				session.challenge_sent = true
+				_send(session, Protocol.make_notification("session.challenge", {"challenge": session.proof.sha256_text()}))
 			if not session.opened and Time.get_ticks_msec() - session.created_at > HANDSHAKE_TIMEOUT_MS:
 				socket.close(1008, "Authentication timeout")
 				return
@@ -189,16 +246,24 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 		return
 	var params: Dictionary = message["params"]
 	var ticket: Variant = params.get("ticket")
-	if session.authenticating or params.size() != 1 or not ticket is String or ticket.length() != 43:
+	var direct: bool = params.get("direct", false) == true
+	if session.authenticating or params.size() != (2 if direct else 1) or not ticket is String or ticket.length() != 43 or (not direct and _server_secret.is_empty()):
 		_send(session, Protocol.failure(id, "invalid_ticket", "Invalid join request."))
 		return
 	session.authenticating = true
-	var result := await Accounts.post(self, "/redeem", {"server_id": _server_id, "ticket": ticket}, _server_secret)
+	var result: Dictionary
+	if direct:
+		result = await Accounts.post(self, "/direct-redeem", {"proof": session.proof, "ticket": ticket})
+	else:
+		result = await Accounts.post(self, "/redeem", {"server_id": _server_id, "ticket": ticket}, _server_secret)
 	session.authenticating = false
 	if not _sessions.has(session) or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
 	if result.has("error") or not result.get("account_id") is String or not result.get("name") is String:
 		_send(session, Protocol.failure(id, "invalid_ticket", "Ticket rejected or authority unavailable."))
+		return
+	if not _local_owner.is_empty() and result["account_id"] != _local_owner:
+		_send(session, Protocol.failure(id, "access_denied", "This local game is private."))
 		return
 	for other in _sessions:
 		if other.opened and other.account_id == result["account_id"]:

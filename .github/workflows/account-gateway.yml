@@ -1,0 +1,39 @@
+name: Build and test Erelia Account Server
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: applications/account_server/gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Unit and race tests
+        run: go test -race ./...
+      - name: Build native executables
+        run: |
+          mkdir -p ../../../build/account-windows ../../../build/account-linux
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o ../../../build/account-windows/EreliaAccountServer.exe .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../../../build/account-linux/EreliaAccountServer .
+          for target in ../../../build/account-windows ../../../build/account-linux; do
+            cp ../config.example.json "$target/config.json"
+            cp ../OIDC.md "$target/README.md"
+            cp -r ../deployment "$target/deployment"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EreliaAccountServer-Windows-x64
+          path: build/account-windows/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EreliaAccountServer-Linux-x64
+          path: build/account-linux/
+          if-no-files-found: error

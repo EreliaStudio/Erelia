@@ -1,23 +1,45 @@
 extends Control
 
 const Accounts = preload("res://shared/account_api.gd")
+const Config = preload("res://shared/runtime_config.gd")
+const OIDC = preload("res://applications/client/oidc_session.gd")
 const ChatView = preload("res://applications/client/chat_view.gd")
+const Hosting = preload("res://applications/client/local_hosting.gd")
+const History = preload("res://applications/client/private_server_history.gd")
 
 var _page: VBoxContainer
 var _status: Label
-var _email: LineEdit
-var _password: LineEdit
 var _list: ItemList
 var _manual: LineEdit
 var _session := ""
 var _name := ""
-var _servers: Array[Dictionary] = []
+var _account_id := ""
+var _servers: Array[String] = []
+var _saves: Array[Dictionary] = []
 var _busy := false
+var _oidc := OIDC.new()
+var _hosting := Hosting.new()
+var _history := History.new()
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	get_tree().auto_accept_quit = false
 	_show_login()
+
+
+func _process(_delta: float) -> void:
+	_hosting.poll()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_quit()
+
+
+func _exit_tree() -> void:
+	_oidc.cancel()
+	_hosting.request_stop()
 
 
 func _clear_page() -> void:
@@ -50,18 +72,18 @@ func _button(parent: Control, text: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.custom_minimum_size.y = 42
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button
 
 
-func _field(title: String, placeholder: String, secret: bool = false) -> LineEdit:
+func _field(title: String, placeholder: String) -> LineEdit:
 	var label := Label.new()
 	label.text = title
 	_page.add_child(label)
 	var edit := LineEdit.new()
 	edit.placeholder_text = placeholder
-	edit.secret = secret
 	edit.max_length = 254
 	edit.custom_minimum_size.y = 42
 	_page.add_child(edit)
@@ -70,150 +92,275 @@ func _field(title: String, placeholder: String, secret: bool = false) -> LineEdi
 
 func _show_login(message: String = "") -> void:
 	_new_page("ERELIA")
-	_status.text = message if not message.is_empty() else "Connect to your Erelia account"
-	_email = _field("Email", "player@example.com")
-	_password = _field("Password", "At least 15 characters", true)
-	_password.max_length = 128
-	var buttons := HBoxContainer.new()
-	_page.add_child(buttons)
-	_button(buttons, "Login", _authenticate.bind(false))
-	_button(buttons, "Register", _authenticate.bind(true))
-	_password.text_submitted.connect(func(_value: String) -> void: _authenticate(false))
-	_email.grab_focus()
+	_status.text = message if not message.is_empty() else "Sign in with your Erelia account to play."
+	_button(_page, "Sign in / Register", _authenticate)
+	_button(_page, "Cancel login", _oidc.cancel)
+	_button(_page, "Quit", _quit)
 
 
-func _authenticate(register: bool) -> void:
+func _authenticate() -> void:
 	if _busy:
 		return
 	_busy = true
-	_status.text = "Connecting to account service..."
-	var result := await Accounts.post(self, "/register" if register else "/login",
-		{"email": _email.text.strip_edges(), "password": _password.text})
-	_password.clear()
+	_status.text = "Complete sign-in or registration in your browser."
+	var identity := await _oidc.sign_in(self)
 	_busy = false
-	if result.has("error") or not result.get("session") is String:
-		_status.text = _error(result)
+	if identity.has("error"):
+		_status.text = _error(identity)
 		return
-	_session = result["session"]
-	_name = result["name"]
-	_show_servers()
-	_refresh()
+	_accept_identity(identity, _oidc.access_token)
 
 
-func _show_servers(message: String = "") -> void:
-	_new_page("Select a server")
+func _accept_identity(identity: Dictionary, token: String) -> void:
+	_account_id = identity["account_id"]
+	_name = identity["name"]
+	_session = token
+	_show_main()
+
+
+func _show_main(message: String = "") -> void:
+	if _busy:
+		return
+	_new_page("ERELIA")
 	_status.text = message if not message.is_empty() else "Signed in as " + _name
+	_button(_page, "New Game", _show_new_game)
+	_button(_page, "Continue Game", _show_saves)
+	_button(_page, "Online", _show_online)
+	_button(_page, "Settings", _show_settings)
+	_button(_page, "Logout", _logout)
+	_button(_page, "Quit", _quit)
+
+
+func _show_settings() -> void:
+	if _busy:
+		return
+	_new_page("Settings")
+	var details := Label.new()
+	details.text = "Network configuration is loaded at startup.\nAccount: " + Config.account_url() + "\nOfficial server: " + Config.official_server()
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_page.add_child(details)
+	_button(_page, "Back", _show_main)
+
+
+func _show_new_game() -> void:
+	if _busy:
+		return
+	_new_page("New Game")
+	_manual = _field("World name", "My World")
+	_button(_page, "Create and play", _create_local)
+	_button(_page, "Back", _show_main)
+
+
+func _create_local() -> void:
+	if _busy:
+		return
+	var result := _hosting.create(_account_id, _manual.text)
+	if result.has("error"):
+		_status.text = result["error"]
+		return
+	await _start_local(result["id"])
+
+
+func _show_saves(message: String = "") -> void:
+	if _busy:
+		return
+	_new_page("Continue Game")
+	_status.text = message
+	_saves = _hosting.saves(_account_id)
 	_list = ItemList.new()
 	_list.custom_minimum_size = Vector2(560, 250)
-	_list.item_activated.connect(func(index: int) -> void: _join(index))
+	_list.item_activated.connect(_continue)
 	_page.add_child(_list)
-	_manual = _field("Private server address", "127.0.0.1:8766 or wss://host:443")
-	var buttons := HBoxContainer.new()
-	_page.add_child(buttons)
-	_button(buttons, "Add server", _add_server)
-	_button(buttons, "Refresh", _refresh)
-	_button(buttons, "Join server", _join_selected)
-	_button(_page, "Logout", _logout)
-	_render_servers()
+	for save in _saves:
+		_list.add_item(save["name"])
+	if _saves.is_empty():
+		_status.text = "No local worlds yet."
+	_button(_page, "Play", _continue_selected)
+	_button(_page, "Back", _show_main)
 
 
-func _render_servers() -> void:
-	_list.clear()
-	for server in _servers:
-		_list.add_item("%s  |  %s  |  %s" % [server["name"], server["visibility"], server["endpoint"]])
-
-
-func _refresh() -> void:
-	if _busy:
-		return
-	_busy = true
-	var result := await Accounts.post(self, "/servers", {}, _session)
-	_busy = false
-	if result.has("error"):
-		_handle_error(result)
-		return
-	var private_servers: Array[Dictionary] = []
-	for server in _servers:
-		if server["visibility"] == "private":
-			private_servers.append(server)
-	_servers.clear()
-	for server in result.get("servers", []):
-		_servers.append(server)
-	for server in private_servers:
-		_servers.append(server)
-	_render_servers()
-
-
-func _add_server() -> void:
-	if _busy:
-		return
-	var address := _manual.text.strip_edges()
-	if not address.contains("://"):
-		address = ("ws://" if address.begins_with("127.0.0.1:") else "wss://") + address
-	_busy = true
-	var result := await Accounts.post(self, "/resolve", {"endpoint": address}, _session)
-	_busy = false
-	if result.has("error"):
-		_handle_error(result)
-		return
-	for index in range(_servers.size()):
-		if _servers[index]["id"] == result["id"]:
-			_list.select(index)
-			return
-	_servers.append(result)
-	_render_servers()
-	_list.select(_servers.size() - 1)
-	_manual.clear()
-
-
-func _join_selected() -> void:
+func _continue_selected() -> void:
 	var selected := _list.get_selected_items()
 	if selected.is_empty():
-		_status.text = "Select a server first."
+		_status.text = "Select a world first."
 		return
-	_join(selected[0])
+	await _continue(selected[0])
+
+
+func _continue(index: int) -> void:
+	if not _busy and index >= 0 and index < _saves.size():
+		await _start_local(_saves[index]["id"])
+
+
+func _refresh_identity() -> bool:
+	if _oidc.active():
+		if not await _oidc.refresh(self):
+			_clear_identity()
+			_show_login("Session expired. Sign in again.")
+			return false
+		_session = _oidc.access_token
+	return not _session.is_empty()
+
+
+func _start_local(id: String) -> void:
+	_busy = true
+	if not await _refresh_identity():
+		_busy = false
+		return
+	_status.text = "Starting local server..."
+	var started := await _hosting.start(get_tree(), _account_id, id)
+	_busy = false
+	if started.has("error"):
+		_status.text = started["error"]
+		return
+	_play(started["endpoint"], false, true)
+
+
+func _show_online(message: String = "") -> void:
+	if _busy:
+		return
+	_new_page("Online")
+	_status.text = message
+	_button(_page, "Join Official Server", _join_official)
+	_button(_page, "Connect to Private Server", _show_private)
+	_button(_page, "Back", _show_main)
+
+
+func _join_official() -> void:
+	await _join_endpoint(Config.official_server(), false)
+
+
+func _show_private(message: String = "") -> void:
+	if _busy:
+		return
+	_new_page("Private Servers")
+	_status.text = message
+	_servers = _history.read(_account_id, Config.official_server())
+	_list = ItemList.new()
+	_list.custom_minimum_size = Vector2(560, 250)
+	_list.item_activated.connect(_join)
+	_list.item_selected.connect(func(index: int) -> void: _manual.text = _servers[index])
+	_page.add_child(_list)
+	for endpoint in _servers:
+		_list.add_item(endpoint)
+	_manual = _field("IP address or hostname and port", "127.0.0.1:8765 or wss://host:443")
+	_button(_page, "Connect", _join_manual)
+	_button(_page, "Update selected address", _edit_server)
+	_button(_page, "Remove selected server", _remove_server)
+	_button(_page, "Back", _show_online)
+
+
+func _address() -> String:
+	var address := _manual.text.strip_edges().trim_suffix("/")
+	if not address.contains("://"):
+		address = ("ws://" if address.begins_with("127.0.0.1:") else "wss://") + address
+	return address
+
+
+func _join_manual() -> void:
+	await _join_endpoint(_address(), true)
 
 
 func _join(index: int) -> void:
-	if _busy or index < 0 or index >= _servers.size():
+	if index >= 0 and index < _servers.size():
+		await _join_endpoint(_servers[index], true)
+
+
+func _edit_server() -> void:
+	if _busy:
 		return
-	var server := _servers[index]
-	if not Accounts.secure_game_endpoint(server["endpoint"]):
-		_status.text = "A secure server endpoint is required."
+	var selected := _list.get_selected_items()
+	var endpoint := _address()
+	if selected.is_empty() or not Accounts.secure_game_endpoint(endpoint) or endpoint == Config.official_server():
+		_status.text = "Select a private server and enter a valid address."
+		return
+	_servers[selected[0]] = endpoint
+	var error := _history.write(_account_id, _servers, Config.official_server())
+	_show_private(error)
+
+
+func _remove_server() -> void:
+	if _busy:
+		return
+	var selected := _list.get_selected_items()
+	if selected.is_empty():
+		return
+	_servers.remove_at(selected[0])
+	var error := _history.write(_account_id, _servers, Config.official_server())
+	_show_private(error)
+
+
+func _join_endpoint(endpoint: String, private: bool) -> void:
+	if _busy:
+		return
+	if not Accounts.secure_game_endpoint(endpoint):
+		_status.text = "A valid secure server endpoint is required."
 		return
 	_busy = true
-	_status.text = "Requesting server ticket..."
-	var result := await Accounts.post(self, "/ticket", {"server_id": server["id"]}, _session)
+	var valid := await _refresh_identity()
 	_busy = false
-	if result.has("error") or not result.get("ticket") is String:
-		_handle_error(result)
-		return
+	if valid:
+		_play(endpoint, private, false)
+
+
+func _play(endpoint: String, private: bool, local: bool) -> void:
 	_clear_page()
 	var chat := ChatView.new()
-	chat.configure(server["endpoint"], result["ticket"])
-	chat.left.connect(_show_servers)
+	chat.configure_direct(endpoint, _session)
+	chat.left.connect(_left.bind(private, local))
+	if private:
+		chat.joined.connect(_remember.bind(endpoint))
 	add_child(chat)
+
+
+func _remember(endpoint: String) -> void:
+	var saved := _history.read(_account_id, Config.official_server())
+	saved.erase(endpoint)
+	saved.push_front(endpoint)
+	var error := _history.write(_account_id, saved, Config.official_server())
+	if not error.is_empty():
+		push_warning(error)
+
+
+func _left(reason: String, private: bool, local: bool) -> void:
+	_busy = true
+	if local and not await _hosting.stop(get_tree()):
+		reason += " | Local server did not confirm a clean shutdown."
+	_busy = false
+	if reason.contains("invalid_session"):
+		_clear_identity()
+		_show_login("Session expired. Sign in again.")
+	elif local:
+		_show_main(reason)
+	elif private:
+		_show_private(reason)
+	else:
+		_show_online(reason)
 
 
 func _logout() -> void:
 	if _busy:
 		return
 	_busy = true
-	await Accounts.post(self, "/logout", {}, _session)
+	await _oidc.sign_out(self)
+	_clear_identity()
 	_busy = false
-	_session = ""
-	_name = ""
-	_servers.clear()
 	_show_login()
 
 
-func _handle_error(result: Dictionary) -> void:
-	if result.get("error") == "invalid_session":
-		_session = ""
-		_servers.clear()
-		_show_login("Session expired. Log in again.")
-	else:
-		_status.text = _error(result)
+func _clear_identity() -> void:
+	_session = ""
+	_name = ""
+	_account_id = ""
+	_servers.clear()
+	_saves.clear()
+
+
+func _quit() -> void:
+	_oidc.cancel()
+	if _hosting.active():
+		await _hosting.stop(get_tree())
+	get_tree().quit()
 
 
 func _error(result: Dictionary) -> String:

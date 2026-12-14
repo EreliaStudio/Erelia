@@ -18,6 +18,8 @@ TICKET_TTL = 30
 MAX_BODY = 8192
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 HASH_SLOTS = threading.BoundedSemaphore(2)
+CHALLENGE = re.compile(r"[0-9a-f]{64}")
+PROOF = re.compile(r"[0-9a-f]{64}")
 
 
 class ApiError(Exception):
@@ -79,6 +81,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS tickets (
                     token TEXT PRIMARY KEY, account TEXT NOT NULL, server TEXT NOT NULL,
                     session TEXT NOT NULL, expires REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS direct_tickets (
+                    token TEXT PRIMARY KEY, account TEXT NOT NULL, challenge TEXT NOT NULL,
+                    session TEXT NOT NULL, expires REAL NOT NULL);
             """)
 
     @contextmanager
@@ -128,9 +133,10 @@ class Store:
             now = time.time()
             conn.execute("DELETE FROM sessions WHERE expires<=?", (now,))
             conn.execute("DELETE FROM tickets WHERE expires<=?", (now,))
+            conn.execute("DELETE FROM direct_tickets WHERE expires<=?", (now,))
             conn.execute("INSERT INTO sessions VALUES (?, ?, ?)",
                          (digest(session), account, now + SESSION_TTL))
-        return {"session": session, "name": name}
+        return {"session": session, "name": name, "account_id": account}
 
     @staticmethod
     def account(conn, session):
@@ -140,10 +146,46 @@ class Store:
             raise ApiError(401, "invalid_session")
         return row["account"]
 
+    def direct_ticket(self, conn, data, bearer):
+        account = self.account(conn, bearer)
+        challenge = field(data, "challenge", 64)
+        if set(data) != {"challenge"} or not CHALLENGE.fullmatch(challenge):
+            raise ApiError(400, "invalid_challenge")
+        now = time.time()
+        conn.execute("DELETE FROM direct_tickets WHERE expires<=?", (now,))
+        value = token()
+        conn.execute("INSERT INTO direct_tickets VALUES (?, ?, ?, ?, ?)",
+                     (digest(value), account, challenge, digest(bearer), now + TICKET_TTL))
+        return {"ticket": value}
+
+    def direct_redeem(self, conn, data):
+        # The game server proves knowledge of the secret committed to by its
+        # per-connection challenge. The client never receives that secret.
+        proof = field(data, "proof", 64)
+        value = field(data, "ticket", 43)
+        if set(data) != {"proof", "ticket"} or not PROOF.fullmatch(proof):
+            raise ApiError(400, "invalid_proof")
+        conn.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        row = conn.execute("""
+            SELECT t.account, a.name FROM direct_tickets t
+            JOIN accounts a ON a.id=t.account
+            JOIN sessions s ON s.token=t.session AND s.expires>?
+            WHERE t.token=? AND t.challenge=? AND t.expires>?
+        """, (now, digest(value), digest(proof), now)).fetchone()
+        if not row:
+            raise ApiError(403, "invalid_ticket")
+        conn.execute("DELETE FROM direct_tickets WHERE token=?", (digest(value),))
+        return {"account_id": row["account"], "name": row["name"]}
+
     def dispatch(self, path, data, bearer):
         if path in ("/register", "/login"):
             return self.authenticate(data, path == "/register")
         with self.db() as conn:
+            if path == "/direct-ticket":
+                return self.direct_ticket(conn, data, bearer)
+            if path == "/direct-redeem":
+                return self.direct_redeem(conn, data)
             if path == "/redeem":
                 server_id = field(data, "server_id")
                 server = conn.execute("SELECT * FROM servers WHERE id=?", (server_id,)).fetchone()
@@ -182,6 +224,7 @@ class Store:
                 return {"ticket": value}
             if path == "/logout":
                 conn.execute("DELETE FROM tickets WHERE session=?", (digest(bearer),))
+                conn.execute("DELETE FROM direct_tickets WHERE session=?", (digest(bearer),))
                 conn.execute("DELETE FROM sessions WHERE token=?", (digest(bearer),))
                 return {}
             raise ApiError(404, "unknown_route")

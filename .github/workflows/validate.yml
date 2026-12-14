@@ -10,6 +10,8 @@ jobs:
       GODOT_VERSION: 4.5.1
     steps:
       - uses: actions/checkout@v4
+      - name: Test direct account tickets
+        run: python3 tests/direct_ticket_test.py
       - name: Install pinned Godot and templates
         shell: bash
         run: |
@@ -39,6 +41,31 @@ jobs:
           # Let the editor finish scanning and generating help before a normal exit.
           "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Test runtime endpoint configuration
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/runtime_config_test.gd 2>&1 | tee runtime-config.log
+          grep -q RUNTIME_CONFIG_TEST_PASSED runtime-config.log
+          if grep -E "SCRIPT ERROR|Parse Error" runtime-config.log; then exit 1; fi
+      - name: Test OIDC browser callback validation
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/oidc_callback_test.gd 2>&1 | tee oidc-callback.log
+          grep -q OIDC_CALLBACK_TEST_PASSED oidc-callback.log
+          if grep -E "SCRIPT ERROR|Parse Error" oidc-callback.log; then exit 1; fi
+      - name: Test local hosting and direct joins before world generation
+        run: python3 tests/run_network.py "$GODOT" --hosting-only
+      - name: Capture actual hosting menus
+        run: |
+          mkdir -p build/evidence
+          touch build/.gdignore
+          python3 tests/run_network.py "$GODOT" --hosting-only --visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Hosting-Menus
+          path: build/evidence/
+          if-no-files-found: warn
       - name: Test natural terrace ramps
         run: |
           set -o pipefail
