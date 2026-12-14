@@ -46,3 +46,8 @@ if __name__ == "__main__":
     install("server-linux", "server", SERVER)
     for directory, role in (("client", "client"), ("server-windows", "server"), ("server-linux", "server")):
         shutil.copyfile(ROOT / "config" / (role + ".json"), ROOT / "build" / directory / "config.json")
+    # Keep server-side content, binary and native libraries separate from client content.
+    server_bundle = ROOT / "build" / "client" / "server"
+    if server_bundle.exists():
+        shutil.rmtree(server_bundle)
+    shutil.copytree(ROOT / "build" / "server-windows", server_bundle)

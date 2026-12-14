@@ -38,4 +38,5 @@ static func post(parent: Node, path: String, data: Dictionary, bearer: String = 
 
 
 static func secure_game_endpoint(url: String) -> bool:
-	return Config.valid_url(url, Config.development(), true)
+	# A local game always uses loopback, even with a production HTTPS authority.
+	return Config.valid_url(url, true, true)
