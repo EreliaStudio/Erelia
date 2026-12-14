@@ -119,7 +119,7 @@ static func server_bind() -> String:
 static func valid_issuer(value: Variant, development: bool) -> bool:
 	if not value is String:
 		return false
-	var parts := value.split("/realms/", true)
+	var parts: PackedStringArray = value.split("/realms/", true)
 	if parts.size() != 2 or not valid_url(parts[0], development, false):
 		return false
 	var realm := RegEx.new()

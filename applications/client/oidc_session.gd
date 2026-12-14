@@ -175,7 +175,7 @@ func _await_callback(parent: Node, listener: TCPServer, state: String, issuer: S
 			var result := {"error": "invalid_callback"}
 			if bytes.size() <= 8192 and "\r\n\r\n" in bytes.get_string_from_utf8():
 				result = parse_callback(bytes.get_string_from_utf8(), state, issuer)
-			var accepted := result.get("error") != "invalid_callback"
+			var accepted: bool = result.get("error") != "invalid_callback"
 			var body := "Return to Erelia to continue." if accepted else "Invalid login callback."
 			var status := "200 OK" if accepted else "400 Bad Request"
 			peer.put_data(("HTTP/1.1 " + status + "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: " + str(body.to_utf8_buffer().size()) + "\r\n\r\n" + body).to_utf8_buffer())

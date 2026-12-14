@@ -14,7 +14,8 @@ import urllib.request
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
 town_only = "--town-only" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only")] or [godot, "--headless", "--", "--server"]
+hosting_only = "--hosting-only" in sys.argv[2:]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -177,6 +178,8 @@ with tempfile.TemporaryDirectory() as temp:
                     with sqlite3.connect(path) as state:
                         assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                         assert state.execute("SELECT account_id FROM players").fetchall() == [(env["TEST_ACCOUNT_0"],)]
+        if hosting_only and not visual:
+            sys.exit(0)
         if town_only:
             env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
             env["ERELIA_STREAM_RADIUS_XZ"] = "4"
@@ -205,6 +208,8 @@ with tempfile.TemporaryDirectory() as temp:
         if visual:
             (root / "build/evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env, graphical=True)
+            if hosting_only:
+                sys.exit(0)
             check_script("tests/exploration_test.gd", "EXPLORATION_TEST_PASSED", env, graphical=True)
         else:
             check_script("tests/protocol_test.gd", "PROTOCOL_TESTS_PASSED", env)

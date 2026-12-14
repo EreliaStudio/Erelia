@@ -53,6 +53,19 @@ jobs:
           "$GODOT" --headless --script tests/oidc_callback_test.gd 2>&1 | tee oidc-callback.log
           grep -q OIDC_CALLBACK_TEST_PASSED oidc-callback.log
           if grep -E "SCRIPT ERROR|Parse Error" oidc-callback.log; then exit 1; fi
+      - name: Test local hosting and direct joins before world generation
+        run: python3 tests/run_network.py "$GODOT" --hosting-only
+      - name: Capture actual hosting menus
+        run: |
+          mkdir -p build/evidence
+          touch build/.gdignore
+          python3 tests/run_network.py "$GODOT" --hosting-only --visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Hosting-Menus
+          path: build/evidence/
+          if-no-files-found: warn
       - name: Test natural terrace ramps
         run: |
           set -o pipefail

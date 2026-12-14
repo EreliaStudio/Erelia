@@ -39,7 +39,7 @@ func _open(endpoint: String, index: int, expected: String) -> bool:
 		return false
 	var response := _response(connection, id)
 	var accepted := bool(response.get("ok", false))
-	var correct := (accepted and await _wait(func() -> bool: return not _event(connection, "session.welcome").is_empty())) if expected.is_empty() else (not accepted and response.get("error", {}).get("code") == expected)
+	var correct: bool = (accepted and await _wait(func() -> bool: return not _event(connection, "session.welcome").is_empty())) if expected.is_empty() else (not accepted and response.get("error", {}).get("code") == expected)
 	connection.disconnect_from_server()
 	await _wait(func() -> bool: return connection.socket.get_ready_state() == WebSocketPeer.STATE_CLOSED)
 	connection.queue_free()
