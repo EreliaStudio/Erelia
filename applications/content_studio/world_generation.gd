@@ -496,25 +496,32 @@ func _clear_models() -> void:
 		child.queue_free()
 
 
-# Fit all land (not an arbitrary amount of surrounding void) using a
-# conservative projected bound of each island's maximum noisy ellipse.
+# Fit the archive to generated geometry, including authored decorations.
 func _world_frame(terrain: Terrain, origin: Vector3, resolution: Vector2i = WORLD_RESOLUTION) -> Dictionary:
 	var basis := Basis.looking_at(-Vector3.ONE.normalized())
 	var right := basis.x
 	var up := basis.y
 	var low := Vector2(INF, INF)
 	var high := Vector2(-INF, -INF)
-	if terrain.floating:
-		for i in range(terrain.layout.centers.size()):
-			var center: Vector2 = terrain.layout.centers[i]
-			var radius: Vector2 = terrain.layout.radii[i] * (1.0 + float(terrain.layout.settings["roughness"]))
-			var point := Vector3(center.x, 0, center.y) - origin
-			var x_radius := Vector2(right.x * radius.x, right.z * radius.y).length()
-			var y_radius := Vector2(up.x * radius.x, up.z * radius.y).length()
+	# Geometry is already expressed relative to the world origin. Project
+	# each visible mesh bound separately to avoid fitting empty world height
+	# or the empty corners of a single merged bounding box.
+	var pending: Array[Node] = [_models]
+	while not pending.is_empty():
+		var node: Node = pending.pop_back()
+		pending.append_array(node.get_children())
+		if not node is GeometryInstance3D or not node.visible:
+			continue
+		var bounds: AABB = node.get_aabb()
+		if not bounds.has_surface():
+			continue
+		for i in range(8):
+			var point: Vector3 = node.transform * bounds.get_endpoint(i)
 			var projected := Vector2(point.dot(right), point.dot(up))
-			low = low.min(projected - Vector2(x_radius, y_radius))
-			high = high.max(projected + Vector2(x_radius, y_radius + up.y * terrain.dimensions.y))
-	else:
+			low = low.min(projected)
+			high = high.max(projected)
+	if low.x == INF:
+		# A valid but empty terrain must still produce a finite camera frame.
 		for x in [0, terrain.dimensions.x]:
 			for y in [0, terrain.dimensions.y]:
 				for z in [0, terrain.dimensions.z]:
@@ -525,7 +532,7 @@ func _world_frame(terrain: Terrain, origin: Vector3, resolution: Vector2i = WORL
 	var center := (low + high) * 0.5
 	var span := high - low
 	var aspect := float(resolution.x) / resolution.y
-	return {"target": right * center.x + up * center.y, "extent": maxf(span.y, span.x / aspect) * 1.06}
+	return {"target": right * center.x + up * center.y, "extent": maxf(span.y, span.x / aspect) * 1.10}
 
 
 # Render an exact orthographic sub-frustum per tile. All tiles share the
