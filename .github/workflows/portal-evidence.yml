@@ -1,0 +1,71 @@
+name: Portal gameplay evidence
+on:
+  push:
+    branches:
+      - 'dev/v0.0.13-portal-traversal'
+  pull_request:
+    paths:
+      - 'shared/voxel/portal*'
+      - 'tests/portal*'
+      - 'applications/server/world/exploration*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GODOT_VERSION: 4.5.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="$GODOT_VERSION"
+          base="https://github.com/godotengine/godot-builds/releases/download/$v-stable"
+          cd "$RUNNER_TEMP"
+          editor="Godot_v$v-stable_linux.x86_64.zip"
+          curl -fsSL --retry 3 "$base/$editor" -o "$editor"
+          curl -fsSL --retry 3 "$base/SHA512-SUMS.txt" -o SHA512-SUMS.txt
+          grep -F "$editor" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q "$editor"
+          chmod +x "Godot_v$v-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/Godot_v$v-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Install pinned SQLite extension
+        run: python3 tools/install_sqlite.py
+      - name: Import source
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
+          if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Capture actual prefab meshes
+        run: |
+          set -o pipefail
+          mkdir -p build/portal-evidence/frames
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --audio-driver Dummy --script tests/portal_prefab_capture.gd 2>&1 | tee portal-prefabs.log
+          grep -q PORTAL_PREFAB_CAPTURES_PASSED portal-prefabs.log
+          if grep -E 'SCRIPT ERROR|Parse Error' portal-prefabs.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Portal-Prefab-Captures
+          path: build/portal-evidence/world-portal-*.png
+          if-no-files-found: warn
+      - name: Walk through locked and unlocked portals in the real client
+        run: python3 tests/run_network.py "$GODOT" --portal-only --visual
+      - name: Assemble captured Godot frames into GIF
+        run: |
+          set -euo pipefail
+          ffmpeg -y -framerate 8 -i build/portal-evidence/frames/%05d.png -vf "scale=960:-1:flags=lanczos,palettegen" build/portal-evidence/palette.png
+          ffmpeg -y -framerate 8 -i build/portal-evidence/frames/%05d.png -i build/portal-evidence/palette.png -lavfi "scale=960:-1:flags=lanczos[x];[x][1:v]paletteuse" -loop 0 build/portal-evidence/portal-traversal.gif
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Portal-Traversal
+          path: |
+            build/portal-evidence/portal-traversal.gif
+            build/portal-evidence/frames/
+          if-no-files-found: warn

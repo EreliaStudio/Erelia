@@ -14,7 +14,8 @@ import urllib.request
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
 town_only = "--town-only" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only")] or [godot, "--headless", "--", "--server"]
+portal_only = "--portal-only" in sys.argv[2:]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--portal-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -35,12 +36,12 @@ def wait_for(process, path, marker, seconds=20):
 def check_script(script, marker, env, graphical=False):
     command = [godot] + ([] if graphical else ["--headless"]) + ["--script", script]
     if graphical:
-        if town_only:
+        if town_only or portal_only:
             command[1:1] = ["--max-fps", "30", "--audio-driver", "Dummy"]
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only else 90)
+                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only or portal_only else 90)
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise
@@ -89,6 +90,11 @@ with tempfile.TemporaryDirectory() as temp:
     packaged = pathlib.Path(server_command[0]).resolve() != pathlib.Path(godot).resolve()
     if not packaged:
         env["ERELIA_SERVER_CONFIG"] = "res://content/servers/official.json"
+    if portal_only:
+        flat_path = temp / "portal-worlds.json"
+        flat_path.write_text(json.dumps([{"id": "world-1", "name": "Portal origin"},
+                                        {"id": "world-2", "name": "Portal destination"}]))
+        env["ERELIA_SERVER_CONFIG"] = str(flat_path)
     server_envs = {}
     server_commands = {}
 
@@ -163,9 +169,15 @@ with tempfile.TemporaryDirectory() as temp:
             command.append(f"--port={port}")
             server_envs[key] = server_env
             server_commands[key] = command
+            if portal_only and key == "A":
+                command = [godot, "--headless", "--script", "tests/world_server_fixture.gd"]
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
+        if portal_only:
+            (root / "build/portal-evidence/frames").mkdir(parents=True, exist_ok=True)
+            check_script("tests/portal_story_test.gd", "PORTAL_STORY_TEST_PASSED", env, graphical=visual)
+            sys.exit(0)
         if town_only:
             (root / "build/town-evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/town_story_test.gd", "TOWN_STORY_TEST_PASSED", env, graphical=visual)

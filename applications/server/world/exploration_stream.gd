@@ -117,7 +117,7 @@ func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, 
 	# Feet are on a collision boundary. Test the interior of the Hero instead.
 	var offset := Vector3.UP * 0.8
 	var link: Dictionary = world.portal_table.entry(previous + offset, observer.position + offset)
-	if link.is_empty() or not worlds.is_unlocked(link["world_id"]):
+	if link.is_empty():
 		return
 	observer.portal_pending = true
 	observer.direction = Vector2.ZERO

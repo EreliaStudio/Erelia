@@ -280,7 +280,7 @@ func _travel_portal(session: Session, link: Dictionary) -> void:
 	var destination: String = link["world_id"]
 	var failure := await _worlds.travel(session.account_id, destination, link["position"])
 	if not failure.is_empty():
-		_send(session, Protocol.make_notification("exploration.error", {"message": failure}))
+		_send(session, Protocol.make_notification("portal.failed", {"world_id": previous, "code": failure}))
 		return
 	_send_current_world(session)
 	_broadcast_presence(previous)
