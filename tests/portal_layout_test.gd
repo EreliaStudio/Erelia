@@ -27,9 +27,9 @@ func _run() -> void:
 		return
 	var sample := terrain.column_sampler()
 	var reserved: Array[Rect2i] = [Rect2i(44, 44, 40, 40)]
-	var first := Portal.plan(dimensions, "seed", sample, "", "world-2", prefab, reserved, 40.0)
-	var middle := Portal.plan(dimensions, "seed", sample, "world-1", "world-3", prefab, reserved, 40.0)
-	var last := Portal.plan(dimensions, "seed", sample, "world-2", "", prefab, reserved, 40.0)
+	var first := Portal.plan(dimensions, "flat", sample, "", "world-2", prefab, reserved, 40.0)
+	var middle := Portal.plan(dimensions, "flat", sample, "world-1", "world-3", prefab, reserved, 40.0)
+	var last := Portal.plan(dimensions, "flat", sample, "world-2", "", prefab, reserved, 40.0)
 	var single := Portal.plan(dimensions, "seed", sample, "", "", prefab, reserved, 40.0)
 	if first.has("error") or middle.has("error") or last.has("error") or single.has("error"):
 		_fail("portal layout failed")
@@ -40,7 +40,7 @@ func _run() -> void:
 	if first["portals"][0]["id"] != "forward" or first["portals"][0]["destination"] != "world-2" or last["portals"][0]["id"] != "backward" or middle["portals"][0]["destination"] != "world-1" or middle["portals"][1]["destination"] != "world-3":
 		_fail("portal direction and destination")
 		return
-	if middle != Portal.plan(dimensions, "seed", sample, "world-1", "world-3", prefab, reserved, 40.0) or middle == Portal.plan(dimensions, "another-seed", sample, "world-1", "world-3", prefab, reserved, 40.0):
+	if middle != Portal.plan(dimensions, "flat", sample, "world-1", "world-3", prefab, reserved, 40.0) or middle == Portal.plan(dimensions, "another-seed", sample, "world-1", "world-3", prefab, reserved, 40.0):
 		_fail("determinism and seed variation")
 		return
 	var portals: Array[Dictionary] = middle["portals"]
@@ -90,6 +90,46 @@ func _run() -> void:
 			if (y == -1 and code == 0) or (y >= 0 and code != 0):
 				_fail("arrival support and clearance")
 				return
+	if not terrain.configure_portals("res://content", "world-1", "world-3", reserved, 40.0).is_empty() or terrain.portals != portals:
+		_fail("shared terrain portal composition")
+		return
+	var plain := Terrain.new()
+	if not plain.configure("res://content", config, "flat", catalog).is_empty():
+		_fail("baseline terrain")
+		return
+	for coordinate: Vector3i in patch:
+		var expected := Portal.apply(plain.generate(coordinate), patch[coordinate])
+		if terrain.generate(coordinate) != expected or terrain.generate(coordinate) != expected:
+			_fail("actual terrain chunk overlay determinism")
+			return
+	var floating := Config.create("floating-portals", "Floating portals")
+	floating["size"] = [256, 96, 256]
+	floating["generator"] = "floating"
+	floating["biomes"] = ["biomes/forest-region.json"]
+	floating["islands"] = {"count": 2, "altitude": 36, "depth": 20, "relief": 0, "roughness": 0.10}
+	var island := Terrain.new()
+	if not island.configure("res://content", floating, "floating-portals", catalog).is_empty():
+		_fail("floating terrain configuration")
+		return
+	var initial := island.spawn()
+	var clearing := Vector2i(floori(initial.x), floori(initial.z))
+	var islands_reserved: Array[Rect2i] = [Rect2i(clearing - Vector2i(12, 12), Vector2i(24, 24))]
+	var error := island.configure_portals("res://content", "world-1", "world-3", islands_reserved, 35.0)
+	if not error.is_empty() or island.portals.size() != 2:
+		_fail("floating portal placement: " + error)
+		return
+	for portal in island.portals:
+		var arrival: Vector3 = portal["arrival"]
+		var point := Vector3i(floori(arrival.x), floori(arrival.y), floori(arrival.z))
+		var floor_point := point - Vector3i.UP
+		var chunk := Chunk.coordinate(Vector3(floor_point))
+		if Chunk.cell(island.generate(chunk), floor_point - chunk * Chunk.SIDE) != int(catalog["codes"]["voxels/stone-block.json"]):
+			_fail("floating portal floor missing in actual terrain")
+			return
+		var arrival_chunk := Chunk.coordinate(Vector3(point))
+		if Chunk.cell(island.generate(arrival_chunk), point - arrival_chunk * Chunk.SIDE) != 0:
+			_fail("floating portal arrival obstructed")
+			return
 	print("PORTAL_LAYOUT_TEST_PASSED")
 	quit()
 

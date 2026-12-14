@@ -9,7 +9,7 @@ const CLEARANCE := 2
 
 # The caller supplies immutable terrain sampling and reserved city/spawn areas.
 # Layout is independent of unlocked state, chunk order, and city progression.
-static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float) -> Dictionary:
+static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable()) -> Dictionary:
 	var portals: Array[Dictionary] = []
 	if previous.is_empty() and following.is_empty():
 		return {"portals": portals}
@@ -38,34 +38,43 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	var random := RandomNumberGenerator.new()
 	random.seed = (seed + ":portals").hash()
 	var candidates: Array[Dictionary] = []
+	var first: Dictionary = {}
+	var second: Dictionary = {}
+	var greatest_distance := -1.0
 	for attempt in range(SAMPLE_COUNT):
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
 		var footprint := Rect2i(origin, Vector2i(size.x, size.z))
 		if _intersects(footprint, reserved):
 			continue
+		# Reject rough or empty sites before evaluating natural passages.
+		if base_sample.is_valid() and _stable_height(footprint, base_sample, dimensions.y, size.y) < 0:
+			continue
 		var height := _stable_height(footprint, sample, dimensions.y, size.y)
 		if height < 0:
 			continue
-		candidates.append({"footprint": footprint, "origin": Vector3i(origin.x + anchor.x, height, origin.y + anchor.z)})
-	if candidates.is_empty():
-		return {"error": "No supported portal footprint found within the placement search budget."}
-	var first: Dictionary = candidates[0]
-	var second: Dictionary = {}
-	if not previous.is_empty() and not following.is_empty():
-		var greatest_distance := -1.0
-		for candidate: Dictionary in candidates:
-			var footprint: Rect2i = candidate["footprint"]
-			var first_footprint: Rect2i = first["footprint"]
-			if footprint.grow(1).intersects(first_footprint):
-				continue
-			var distance := Vector2(footprint.get_center()).distance_to(Vector2(first_footprint.get_center()))
-			if distance > greatest_distance:
-				second = candidate
-				greatest_distance = distance
-			if distance >= separation and distance > 0.0:
+		var site := {"footprint": footprint, "origin": Vector3i(origin.x + anchor.x, height, origin.y + anchor.z)}
+		if first.is_empty():
+			first = site
+			if previous.is_empty() or following.is_empty():
 				break
-		if second.is_empty():
-			return {"error": "No second disjoint supported portal footprint found within the placement search budget."}
+		for candidate in candidates:
+			var candidate_footprint: Rect2i = candidate["footprint"]
+			if footprint.grow(1).intersects(candidate_footprint):
+				continue
+			var distance := Vector2(footprint.get_center()).distance_to(Vector2(candidate_footprint.get_center()))
+			if distance > greatest_distance:
+				first = candidate
+				second = site
+				greatest_distance = distance
+			if greatest_distance >= separation:
+				break
+		candidates.append(site)
+		if not second.is_empty() and greatest_distance >= separation:
+			break
+	if first.is_empty():
+		return {"error": "No supported portal footprint found within the placement search budget."}
+	if not previous.is_empty() and not following.is_empty() and second.is_empty():
+		return {"error": "No second disjoint supported portal footprint found within the placement search budget."}
 	if not previous.is_empty():
 		portals.append(_portal("backward", previous, first, prefab))
 	if not following.is_empty():

@@ -10,7 +10,7 @@ static func create(id: String, label: String) -> Dictionary:
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10) + int(data.has("city_prefabs")) + int(data.has("city_definition")):
+	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10) + int(data.has("city_prefabs")) + int(data.has("city_definition")) + int(data.has("portal_prefab")):
 		return "Invalid World configuration schema."
 	if not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_name(data.get("name")):
 		return "Invalid World ID or name."
@@ -41,6 +41,8 @@ static func validate(data: Variant) -> String:
 		return "Invalid Grand Dungeon reference."
 	if data.has("city_definition") and not JsonFile.valid_reference(data["city_definition"], "cities"):
 		return "Invalid city definition reference."
+	if data.has("portal_prefab") and not JsonFile.valid_reference(data["portal_prefab"], "prefabs"):
+		return "Invalid portal prefab reference."
 	if data.has("city_prefabs"):
 		return validate_city_prefabs(data["city_prefabs"])
 	return ""

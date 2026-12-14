@@ -146,7 +146,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 				_send(send, session, "exploration.error", {"message": str(result["error"])})
 				leave(session, worlds)
 				continue
-			_reset(session, observer, result["store"], member.world_id, send)
+			_reset(session, observer, result["store"], member.world_id, send, member.saved_position)
 		var store: Store = _stores[observer.world_id]
 		observer.interest(store, _radius)
 		if not interests.has(observer.world_id):
