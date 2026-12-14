@@ -34,6 +34,22 @@ func _traverse(probe: Probe, destination: String, expected_error: String = "") -
 
 
 func _run() -> void:
+	# A second portal behind the reciprocal arrival must not cause an
+	# immediate unintended return through the first portal.
+	var obstacles: Array[Rect2] = [PortalDriver.exclusion(Vector2(114.5, 35.5)),
+		PortalDriver.exclusion(Vector2(16.5, 223.5))]
+	var start := Vector2(114.5, 33.5)
+	var target := Vector2(16.5, 221.5)
+	var path := PortalDriver.route(start, target, Rect2(0.5, 0.5, 255, 255), obstacles)
+	if path.size() < 3 or path[0] != start or path[path.size() - 1] != target:
+		push_error("Portal fixture path must avoid the reciprocal trigger")
+		quit(1)
+		return
+	for index in range(1, path.size()):
+		if not PortalDriver._clear_segment(path[index - 1], path[index], obstacles):
+			push_error("Portal fixture path intersects a trigger or frame")
+			quit(1)
+			return
 	var a := Probe.new(root)
 	var b := Probe.new(root)
 	var other := Probe.new(root)

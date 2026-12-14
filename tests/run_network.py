@@ -41,7 +41,7 @@ def check_script(script, marker, env, graphical=False):
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only or portal_only or script in ("tests/world_network_test.gd", "tests/world_visual_test.gd") else 90)
+                                stderr=subprocess.STDOUT, text=True, timeout=600 if script == "tests/world_network_test.gd" else (480 if town_only or portal_only or script == "tests/world_visual_test.gd" else 90))
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise

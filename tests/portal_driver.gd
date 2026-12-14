@@ -9,6 +9,7 @@ var world := ""
 var ready := false
 var position := Vector3.ZERO
 var portals: Array = []
+var dimensions := Vector2.ZERO
 var last_error := ""
 var _tree: SceneTree
 
@@ -39,6 +40,7 @@ func _record(message: Dictionary) -> void:
 		"exploration.reset":
 			ready = false
 			position = point(data["position"])
+			dimensions = Vector2(data["size"][0], data["size"][2])
 		"exploration.portals":
 			if data["world_id"] == world:
 				portals = data["portals"]
@@ -91,38 +93,82 @@ func move_to(target: Vector3) -> bool:
 			input(horizontal.limit_length(1.0))
 		await _tree.create_timer(0.10).timeout
 	input(Vector2.ZERO)
-	push_error("Portal driver move failed: " + str(position) + " -> " + str(target))
+	push_error("Portal driver move failed: %s -> %s; source=%s current=%s ready=%s portal_error=%s" % [position, target, source, world, ready, last_error])
 	return false
 
 
-# The authored rectangular fixtures open along Z. Approach the front,
-# circling the frame when necessary instead of walking into its pillars.
+# These are test-fixture clearances for the authored rectangular frame,
+# including the capsule radius. This is not the procedural road planner.
+static func exclusion(entry: Vector2) -> Rect2:
+	return Rect2(entry - Vector2(3.5, 1.25), Vector2(7.0, 2.5))
+
+
+static func _clear_segment(from: Vector2, to: Vector2, obstacles: Array[Rect2]) -> bool:
+	for rect in obstacles:
+		if rect.has_point(from) or rect.has_point(to):
+			return false
+		var corners: Array[Vector2] = [rect.position, Vector2(rect.end.x, rect.position.y),
+			rect.end, Vector2(rect.position.x, rect.end.y)]
+		for i in range(4):
+			if Geometry2D.segment_intersects_segment(from, to, corners[i], corners[(i + 1) % 4]) != null:
+				return false
+	return true
+
+
+# Visibility graph over the corners of every portal's exclusion rectangle.
+# The path deliberately cannot enter any portal until traverse() requests it.
+static func route(from: Vector2, to: Vector2, bounds: Rect2, obstacles: Array[Rect2]) -> PackedVector2Array:
+	var graph := AStar2D.new()
+	graph.add_point(0, from)
+	graph.add_point(1, to)
+	var next_id := 2
+	for obstacle in obstacles:
+		var outer := obstacle.grow(0.35)
+		var corners: Array[Vector2] = [outer.position, Vector2(outer.end.x, outer.position.y),
+			outer.end, Vector2(outer.position.x, outer.end.y)]
+		for corner in corners:
+			if bounds.has_point(corner):
+				graph.add_point(next_id, corner)
+				next_id += 1
+	for i in range(next_id):
+		for j in range(i + 1, next_id):
+			if _clear_segment(graph.get_point_position(i), graph.get_point_position(j), obstacles):
+				graph.connect_points(i, j)
+	return graph.get_point_path(0, 1)
+
+
 func approach(destination: String) -> bool:
 	if not await wait_for(func() -> bool: return ready and not portal(destination).is_empty()):
 		return false
 	var item := portal(destination)
-	var entry := point(item["entry"])
 	var arrival := point(item["arrival"])
-	var normal := (entry - arrival).normalized()
-	var outside := arrival - normal * 3.0
+	# Back out of a rejected trigger along its opening, not into a pillar.
+	# Also handles a previously rejected *different* portal.
+	var obstacles: Array[Rect2] = []
+	for placed: Dictionary in portals:
+		var entry := point(placed["entry"])
+		var rect := exclusion(Vector2(entry.x, entry.z))
+		obstacles.append(rect)
+		if rect.has_point(Vector2(position.x, position.z)):
+			var exit_point := point(placed["arrival"])
+			# From the rear of a frame, retreat to the rear rather than
+			# cross its trigger a second time.
+			if position.z > entry.z + 0.5:
+				exit_point = entry + Vector3(0, 0, 2)
+			if not await move_to(exit_point):
+				return false
 	if position.distance_to(arrival) < 0.4:
 		return true
-	var side := Vector3(normal.z, 0, -normal.x)
-	# A rejected transfer leaves us inside the opening. Back out before
-	# approaching it again; moving sideways here would hit the frame.
-	if absf((position - entry).dot(side)) < 0.8 and absf((position - entry).dot(normal)) < 1.0:
-		return await move_to(arrival)
-	if (position - entry).dot(normal) >= -0.5:
-		if (position - entry).dot(side) < 0:
-			side = -side
-		var bypass := entry + side * 6.0
-		if not await move_to(bypass + normal * (position - entry).dot(normal)):
-			return false
-		if not await move_to(bypass + normal * (outside - entry).dot(normal)):
-			return false
-	if not await move_to(outside):
+	var bounds := Rect2(Vector2(0.5, 0.5), dimensions - Vector2.ONE)
+	var path := route(Vector2(position.x, position.z), Vector2(arrival.x, arrival.z), bounds, obstacles)
+	if path.is_empty():
+		push_error("No clear fixture route to " + destination + " from " + str(position))
 		return false
-	return await move_to(arrival)
+	print("PORTAL_ROUTE world=", world, " destination=", destination, " path=", path)
+	for index in range(1, path.size()):
+		if not await move_to(Vector3(path[index].x, arrival.y, path[index].y)):
+			return false
+	return true
 
 
 func traverse(destination: String, expected_error: String = "") -> bool:
