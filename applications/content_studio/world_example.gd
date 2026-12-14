@@ -15,6 +15,20 @@ const COLORS := [Color("#80ae67"), Color("#b1c47b"), Color("#73899c"), Color("#6
 const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 
 
+const PREVIEW_HEIGHT := 256
+
+
+static func preview_config(template: Dictionary, width_chunks: int, depth_chunks: int, relief: int = 120) -> Dictionary:
+	var data := template.duplicate(true)
+	data["size"] = [width_chunks * Chunk.SIDE, PREVIEW_HEIGHT, depth_chunks * Chunk.SIDE]
+	if data["generator"] == "floating":
+		data["islands"]["altitude"] = 100
+		data["islands"]["depth"] = 64
+		data["islands"]["relief"] = clampi(relief, 0, 128)
+		data["islands"]["roughness"] = 0.30
+	return data
+
+
 # This scenario uses the actual game rules and never opens a server database.
 static func compose(root: String, config: Dictionary, server_seed: String, levels: Dictionary) -> Dictionary:
 	var catalog := Chunk.catalog(root)
@@ -92,12 +106,13 @@ static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles:
 	return samples
 
 
-static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples: Dictionary, origin: Vector3, exclude: Rect2i = Rect2i()) -> ArrayMesh:
+static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples: Dictionary, origin: Vector3, exclude: Rect2i = Rect2i(), clip: Rect2i = Rect2i()) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces := 0
 	for point: Vector2i in samples:
 		var p := region.position + point * stride
-		if exclude.has_area() and exclude.has_point(p):
+		if (exclude.has_area() and exclude.has_point(p)) or (clip.has_area() and not clip.has_point(p)):
 			continue
 		var column: Dictionary = samples[point]
 		var x := float(p.x)
@@ -106,13 +121,14 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 		var back := minf(z + stride, region.end.y)
 		var h := float(column["height"])
 		var b := float(column["bottom"])
-		var color: Color = COLORS[absi(str(column.get("dominant", "")).hash()) % COLORS.size()]
+		var color := _terrain_color(str(column.get("dominant", "")), h, terrain.dimensions.y)
 		if column.has("code"):
 			color = Color("#ad8d65") if int(column["code"]) == int(terrain.codes["voxels/dirt-block.json"]) else Color("#80ae67")
 			if int(column["code"]) not in [int(terrain.codes["voxels/dirt-block.json"]), int(terrain.codes["voxels/grass-block.json"])]:
 				color = Color("#96999d")
 		var corners := [Vector3(x, h, z), Vector3(right, h, z), Vector3(right, h, back), Vector3(x, h, back)]
 		_quad(surface, corners, Vector3.UP, color, origin)
+		faces += 1
 		for i in range(4):
 			var neighbor: Dictionary = samples.get(point + DIRECTIONS[i], {})
 			var low := b if neighbor.is_empty() else maxf(b, float(neighbor["height"]))
@@ -122,7 +138,7 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 			var c: Vector3 = corners[(i + 1) % 4]
 			var normal := Vector3(DIRECTIONS[i].x, 0, DIRECTIONS[i].y)
 			_quad(surface, [a, c, Vector3(c.x, low, c.z), Vector3(a.x, low, a.z)], normal, Color("#897865"), origin)
-	if samples.is_empty():
+	if faces == 0:
 		return ArrayMesh.new()
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
@@ -130,6 +146,18 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	surface.set_material(material)
 	return surface.commit()
+
+
+static func _terrain_color(biome: String, height: float, ceiling: int) -> Color:
+	var color: Color = COLORS[absi(biome.hash()) % COLORS.size()]
+	if biome.begins_with("forest"):
+		color = Color("#477650")
+	elif biome.begins_with("meadow"):
+		color = Color("#a1ba6d")
+	elif biome.begins_with("highlands"):
+		color = Color("#849198")
+	# Altitude is actual generated height, not a geometric exaggeration.
+	return color.darkened(0.24).lerp(color.lightened(0.34), clampf(height / ceiling, 0.0, 1.0))
 
 
 static func _quad(surface: SurfaceTool, points: Array, normal: Vector3, color: Color, origin: Vector3) -> void:

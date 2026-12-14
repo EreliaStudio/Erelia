@@ -34,10 +34,9 @@ func _run() -> void:
 	for file in names:
 		if not file.ends_with(".json"):
 			continue
-		var data: Dictionary = template["data"].duplicate(true)
+		var data := Example.preview_config(template["data"], 1024, 1024)
 		# Preserve the same world ID, seed and island settings so the
 		# authored biome is the only changed input in this comparison.
-		data["size"] = [16384, 128, 16384]
 		data["biomes"] = ["biomes/" + file]
 		var scenario := Example.compose("res://content", data, SEED, LEVELS)
 		if scenario.has("error"):
@@ -62,7 +61,7 @@ func _run() -> void:
 		if colors.size() < 5:
 			_fail("Empty or invalid terrain rendering " + file)
 			return
-		manifest.append({"file": filename, "biome": data["biomes"][0], "world": data, "server_seed": SEED, "world_seed": scenario["seed"], "building_levels": LEVELS, "sample_stride": panel._scenario["stride"]})
+		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "biome": data["biomes"][0], "world": data, "server_seed": SEED, "world_seed": scenario["seed"], "building_levels": LEVELS, "sample_stride": panel._scenario["stride"]})
 		count += 1
 		print("BIOME_EXPORT ", filename)
 		await process_frame

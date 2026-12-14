@@ -76,6 +76,8 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 		if not choices.is_empty():
 			graph["definitions"][id]["prefabs"].append({"choices": choices, "spacing": 12, "jitter": 2, "probability": 0.7, "rotations": [0, 1, 2, 3]})
 	prepared = Generator.prepare_graph(root, graph)
+	if floating:
+		prepared["patch_scale"] = maxf(1.0, float(mini(dimensions.x, dimensions.z)) / 512.0)
 	return str(prepared.get("error", ""))
 
 

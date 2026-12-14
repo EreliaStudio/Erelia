@@ -87,7 +87,7 @@ static func _influences(graph: Dictionary, contexts: Dictionary, x: int, z: int)
 	return result
 
 
-static func _context(data: Dictionary, stream: String) -> Dictionary:
+static func _context(data: Dictionary, stream: String, patch_scale: float = 1.0) -> Dictionary:
 	var height: Dictionary = data["height"]
 	var thickness: Array[FastNoiseLite] = []
 	var material: Array[FastNoiseLite] = []
@@ -98,7 +98,7 @@ static func _context(data: Dictionary, stream: String) -> Dictionary:
 	var patches: Dictionary = {}
 	for rule in data.get("sub_biomes", []):
 		var child: String = rule["biome"].get_file().get_basename()
-		patches[child] = _noise(stream + ":patch:" + child, rule["frequency"], 2)
+		patches[child] = _noise(stream + ":patch:" + child, float(rule["frequency"]) / patch_scale, 2)
 	return {"data": data, "stream": stream,
 		"height": _noise(stream + ":height", height["frequency"], int(height["octaves"])),
 		"thickness": thickness, "material": material, "patches": patches}
@@ -138,7 +138,7 @@ static func contexts_for(prepared: Dictionary, seed: String) -> Dictionary:
 	var order: Array = graph["order"]
 	for id in order:
 		var stream: String = seed if id == order[0] else seed + ":biome:" + str(id)
-		contexts[id] = _context(graph["definitions"][id], stream)
+		contexts[id] = _context(graph["definitions"][id], stream, float(prepared.get("patch_scale", 1.0)))
 	return contexts
 
 

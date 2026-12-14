@@ -47,7 +47,7 @@ func _run() -> void:
 	if panel._scenario.is_empty() or panel._scenario["parcels"].size() != 4 or panel._scenario["world"]["size"][0] != 16384:
 		_fail("large world and four buildings: " + panel._description.text)
 		return
-	if panel._scenario["stride"] != 32:
+	if panel._scenario["stride"] != 8 or panel._scenario["world"]["size"][1] != 256:
 		_fail("bounded overview sampling")
 		return
 	if DisplayServer.get_name() != "headless":
@@ -58,6 +58,9 @@ func _run() -> void:
 				return
 			var image := Image.load_from_file(path)
 			var expected := panel.WORLD_RESOLUTION if key == "world" else panel.CITY_RESOLUTION
+			if key == "world" and (panel._world_image.texture.get_width() != 2048 or expected != Vector2i(16384, 9216)):
+				_fail("high-resolution archive and bounded GPU preview")
+				return
 			if image == null or image.get_size() != expected or image.get_pixelv(image.get_size() / 2) == image.get_pixel(0, 0):
 				# The world center can be void for multi-island templates;
 				# this test uses the first, single-island template.

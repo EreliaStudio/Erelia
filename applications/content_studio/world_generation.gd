@@ -8,9 +8,11 @@ const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
 const Flight = preload("res://applications/content_studio/world_flight.gd")
 
-const WORLD_RESOLUTION := Vector2i(4096, 3072)
+const WORLD_RESOLUTION := Vector2i(16384, 9216)
+const WORLD_TILE_GRID := Vector2i(8, 8)
+const ARCHIVE_BLOCK := 128
 const CITY_RESOLUTION := Vector2i(2048, 1536)
-const SAMPLE_LIMIT := 512
+const SAMPLE_LIMIT := 2048
 
 var _root := ""
 var _status: Label
@@ -21,6 +23,7 @@ var _building_fields := VBoxContainer.new()
 var _seed := LineEdit.new()
 var _size_x := SpinBox.new()
 var _size_z := SpinBox.new()
+var _relief := SpinBox.new()
 var _levels: Dictionary = {}
 var _portal := OptionButton.new()
 var _camps := SpinBox.new()
@@ -52,9 +55,12 @@ func _ready() -> void:
 	name = "World Generation"
 	_tabs.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(_tabs)
+	var scroll := ScrollContainer.new()
+	scroll.name = "Configuration"
+	_tabs.add_child(scroll)
 	var settings := VBoxContainer.new()
-	settings.name = "Configuration"
-	_tabs.add_child(settings)
+	settings.size_flags_horizontal = SIZE_EXPAND_FILL
+	scroll.add_child(settings)
 	_field(settings, "World template", _templates)
 	_templates.item_selected.connect(func(_index: int) -> void: _refresh_levels())
 	_field(settings, "City catalog override", _city_catalog)
@@ -65,6 +71,8 @@ func _ready() -> void:
 	_spin(_size_z, 4, 4096, 1024)
 	_field(settings, "Width (chunks)", _size_x)
 	_field(settings, "Depth (chunks)", _size_z)
+	_spin(_relief, 0, 128, 120)
+	_field(settings, "Island relief (256-voxel world)", _relief)
 	settings.add_child(_building_fields)
 	_portal.add_item("Closed")
 	_portal.add_item("Open")
@@ -113,6 +121,7 @@ func _ready() -> void:
 	_viewport.add_child(light)
 	_viewport.add_child(_camera)
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	_camera.current = true
 
 
@@ -248,9 +257,7 @@ func _compose_selected() -> Dictionary:
 	var loaded := _selected_world()
 	if loaded.has("error"):
 		return loaded
-	var data: Dictionary = loaded["data"].duplicate(true)
-	data["size"][0] = int(_size_x.value) * Chunk.SIDE
-	data["size"][2] = int(_size_z.value) * Chunk.SIDE
+	var data := Example.preview_config(loaded["data"], int(_size_x.value), int(_size_z.value), int(_relief.value))
 	var configuration := _configuration()
 	var key := JSON.stringify([_root, data, _seed.text, configuration], "", true)
 	if key == _composition_key and not _composed.is_empty():
@@ -331,16 +338,32 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 	var end := Vector2i(ceili(float(region.end.x) / stride), ceili(float(region.end.y) / stride)) * stride
 	var fine := Rect2i(start, end - start).intersection(bounds)
 	var origin := Vector3(bounds.get_center().x, 0, bounds.get_center().y)
-	var coarse_samples := Example.sample_grid(terrain, bounds, stride, {})
+	_clear_models()
+	await get_tree().process_frame
+	var coarse_node := Node3D.new()
+	_models.add_child(coarse_node)
+	var block_size := ARCHIVE_BLOCK * stride
+	for z in range(0, bounds.size.y, block_size):
+		for x in range(0, bounds.size.x, block_size):
+			var block := Rect2i(x, z, block_size, block_size).intersection(bounds)
+			if fine.encloses(block):
+				continue
+			var halo := block.grow(stride).intersection(bounds)
+			var samples := Example.sample_grid(terrain, halo, stride, {})
+			if samples.is_empty():
+				continue
+			var mesh := Example.terrain_mesh(terrain, halo, stride, samples, origin, fine, block)
+			if mesh != null and mesh.get_surface_count() > 0:
+				var node := MeshInstance3D.new()
+				node.mesh = mesh
+				coarse_node.add_child(node)
+		await get_tree().process_frame
 	var fine_samples := Example.sample_grid(terrain, fine, 1, profiles)
-	var coarse := Example.terrain_mesh(terrain, bounds, stride, coarse_samples, origin, fine)
 	var detail := Example.terrain_mesh(terrain, fine, 1, fine_samples, origin)
 	var city := Example.city_meshes(_root, overlay, scenario["catalog"]["references"], origin)
 	if city.has("error"):
 		_finish(str(city["error"]))
 		return
-	_clear_models()
-	var coarse_node := _mesh(coarse)
 	_mesh(detail)
 	for group in city["groups"].values():
 		var mesh := MultiMesh.new()
@@ -354,15 +377,19 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 		_models.add_child(node)
 	_scenario = {"configuration": configuration, "world": data, "seed": scenario["seed"], "parcels": overlay.parcels.duplicate(true), "stride": stride}
 	if DisplayServer.get_name() != "headless":
-		var world_target := Vector3(bounds.get_center().x, terrain.dimensions.y * 0.4, bounds.get_center().y) - origin
-		await _capture("world", WORLD_RESOLUTION, world_target, float(bounds.size.x + bounds.size.y) * 0.58 + terrain.dimensions.y)
+		var frame := _world_frame(terrain, origin)
+		await _capture("world", WORLD_RESOLUTION, frame["target"], frame["extent"])
+		if not _images.has("world"):
+			return
 		if include_city:
 			coarse_node.hide()
 			var city_target := Vector3(region.get_center().x, overlay.elevation + 4, region.get_center().y) - origin
 			await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.55 + 12.0)
 			coarse_node.show()
+			if not _images.has("city"):
+				return
 		_tabs.current_tab = 2
-	_finish("%d × %d chunks | world sample stride %d voxels | %d buildings | %d gates. Natural passage details are omitted at overview scale; city structures use the generated voxel assets. Planned features are not rendered." % [int(_size_x.value), int(_size_z.value), stride, overlay.parcels.size(), overlay.exits.size()])
+	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates. Natural passage details are omitted at overview scale; city structures use the generated voxel assets. Planned features are not rendered." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, WORLD_RESOLUTION.x, WORLD_RESOLUTION.y, stride, overlay.parcels.size(), overlay.exits.size()])
 
 
 func _mesh(mesh: ArrayMesh) -> MeshInstance3D:
@@ -378,21 +405,79 @@ func _clear_models() -> void:
 		child.queue_free()
 
 
+# Fit all land (not an arbitrary amount of surrounding void) using a
+# conservative projected bound of each island's maximum noisy ellipse.
+func _world_frame(terrain: Terrain, origin: Vector3) -> Dictionary:
+	var basis := Basis.looking_at(-Vector3.ONE.normalized())
+	var right := basis.x
+	var up := basis.y
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	if terrain.floating:
+		for i in range(terrain.layout.centers.size()):
+			var center: Vector2 = terrain.layout.centers[i]
+			var radius: Vector2 = terrain.layout.radii[i] * (1.0 + float(terrain.layout.settings["roughness"]))
+			var point := Vector3(center.x, 0, center.y) - origin
+			var x_radius := Vector2(right.x * radius.x, right.z * radius.y).length()
+			var y_radius := Vector2(up.x * radius.x, up.z * radius.y).length()
+			var projected := Vector2(point.dot(right), point.dot(up))
+			low = low.min(projected - Vector2(x_radius, y_radius))
+			high = high.max(projected + Vector2(x_radius, y_radius + up.y * terrain.dimensions.y))
+	else:
+		for x in [0, terrain.dimensions.x]:
+			for y in [0, terrain.dimensions.y]:
+				for z in [0, terrain.dimensions.z]:
+					var point := Vector3(x, y, z) - origin
+					var projected := Vector2(point.dot(right), point.dot(up))
+					low = low.min(projected)
+					high = high.max(projected)
+	var center := (low + high) * 0.5
+	var span := high - low
+	var aspect := float(WORLD_RESOLUTION.x) / WORLD_RESOLUTION.y
+	return {"target": right * center.x + up * center.y, "extent": maxf(span.y, span.x / aspect) * 1.06}
+
+
+# Render an exact orthographic sub-frustum per tile. All tiles share the
+# camera basis and pixel density. The assembled RGB image remains on the
+# CPU; only the 2048-pixel-wide preview becomes a GPU texture.
 func _capture(key: String, resolution: Vector2i, target: Vector3, extent: float) -> void:
-	_viewport.size = resolution
-	_camera.size = maxf(8.0, extent)
+	var grid := WORLD_TILE_GRID if key == "world" else Vector2i.ONE
+	var tile_size := resolution / grid
+	var tile_preview_size := tile_size / (8 if key == "world" else 1)
+	var result := Image.create_empty(resolution.x, resolution.y, false, Image.FORMAT_RGB8)
+	var preview := Image.create_empty(tile_preview_size.x * grid.x, tile_preview_size.y * grid.y, false, Image.FORMAT_RGB8)
+	_viewport.size = tile_size
 	var distance := maxf(100.0, extent * 2.0)
 	_camera.near = maxf(0.1, distance / 10000.0)
 	_camera.far = distance * 3.0
-	_camera.position = target + Vector3(1, 1, 1).normalized() * distance
+	_camera.position = target + Vector3.ONE.normalized() * distance
 	_camera.look_at(target)
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-	await RenderingServer.frame_post_draw
-	var image := _viewport.get_texture().get_image()
-	if image != null and not image.is_empty():
-		_images[key] = image
-		var control := _world_image if key == "world" else _city_image
-		control.texture = ImageTexture.create_from_image(image)
+	var base := _camera.position
+	var right := _camera.basis.x
+	var up := _camera.basis.y
+	var height := maxf(8.0, extent)
+	var width := height * float(resolution.x) / resolution.y
+	_camera.size = height / grid.y
+	for y in range(grid.y):
+		for x in range(grid.x):
+			var offset_x := (float(x) + 0.5) / grid.x - 0.5
+			var offset_y := 0.5 - (float(y) + 0.5) / grid.y
+			_camera.position = base + right * offset_x * width + up * offset_y * height
+			_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+			await RenderingServer.frame_post_draw
+			var tile := _viewport.get_texture().get_image()
+			if tile == null or tile.is_empty() or tile.get_size() != tile_size:
+				_finish("Archive tile capture failed.")
+				return
+			tile.convert(Image.FORMAT_RGB8)
+			result.blit_rect(tile, Rect2i(Vector2i.ZERO, tile_size), Vector2i(x, y) * tile_size)
+			if tile.get_size() != tile_preview_size:
+				tile.resize(tile_preview_size.x, tile_preview_size.y, Image.INTERPOLATE_LANCZOS)
+			preview.blit_rect(tile, Rect2i(Vector2i.ZERO, tile_preview_size), Vector2i(x, y) * tile_preview_size)
+		_description.text = "Rendering archive tiles: %d / %d" % [(y + 1) * grid.x, grid.x * grid.y]
+	_images[key] = result
+	var control := _world_image if key == "world" else _city_image
+	control.texture = ImageTexture.create_from_image(preview)
 
 
 func _finish(message: String) -> void:
