@@ -30,10 +30,11 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 	elevation = clampi(terrain.surface_at(center.x, center.y), 4, _dimensions.y - 1)
 	var buildings: Dictionary = state.get("buildings", {})
 	var definition: Dictionary = content["data"]
+	var interactions: Dictionary = definition.get("interactions", {})
 	if buildings.is_empty():
 		var cart := Rect2i(center - Vector2i(5, 5), Vector2i(11, 11))
 		_ground(cart, "voxels/grass-block.json")
-		_place(content["prefabs"]["cart"], hall, {"construction": "construction"})
+		_place(content["prefabs"]["cart"], hall, "cart", interactions.get("cart", {}))
 	else:
 		var lots: Array[Rect2i] = []
 		for id in buildings:
@@ -48,8 +49,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 		for id in buildings:
 			var lot := State.rectangle(buildings[id], Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE)
 			var reference: String = definition["buildings"][id][State.level(state, id) - 1]["prefab"]
-			var bindings := {"guild-desk": "construction"} if id == Definition.HALL else {}
-			_place(content["prefabs"][reference], lot, bindings)
+			_place(content["prefabs"][reference], lot, id, interactions.get(id, {}))
 		if lots.size() > 1:
 			_walls(lots, State.level(state, Definition.HALL), center)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
@@ -89,7 +89,7 @@ func _walls(lots: Array[Rect2i], level: int, center: Vector2i) -> void:
 			_cell(Vector3i(point.x, elevation + y, point.y), _codes[reference])
 
 
-func _place(prefab: Dictionary, lot: Rect2i, bindings: Dictionary) -> void:
+func _place(prefab: Dictionary, lot: Rect2i, owner: String, bindings: Dictionary) -> void:
 	var center := lot.get_center()
 	var origin := Vector3i(center.x, elevation, center.y)
 	for cell in Prefab.placement(prefab, origin, 0):
@@ -99,7 +99,7 @@ func _place(prefab: Dictionary, lot: Rect2i, bindings: Dictionary) -> void:
 	for id in prefab.get("markers", {}):
 		var position := origin + Prefab.coordinate(prefab["markers"][id]) - anchor
 		if Prefab.in_bounds(position, _dimensions):
-			markers[id] = {"position": Vector3(position) + Vector3(0.5, 0, 0.5), "service": bindings.get(id, "")}
+			markers[owner + ":" + id] = {"position": Vector3(position) + Vector3(0.5, 0, 0.5), "service": bindings.get(id, ""), "name": id.replace("-", " ").capitalize()}
 
 
 func _patch(coordinate: Vector3i) -> Dictionary:

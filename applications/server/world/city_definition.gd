@@ -20,6 +20,18 @@ static func load_file(root: String) -> Dictionary:
 	if cart.has("error") or not Layout.fits_prefab(Layout.HALL_SIZE, cart.get("data", {})):
 		return {"error": "Invalid installation cart."}
 	var assets: Dictionary = {"cart": cart["data"]}
+	var interactions: Variant = data.get("interactions", {})
+	if not interactions is Dictionary:
+		return {"error": "Invalid city interaction bindings."}
+	for id in interactions:
+		if (id != "cart" and not buildings.has(id)) or not interactions[id] is Dictionary:
+			return {"error": "Invalid interaction owner."}
+		for marker in interactions[id]:
+			if not JsonFile.valid_id(marker) or not JsonFile.valid_id(interactions[id][marker]):
+				return {"error": "Invalid marker or service ID."}
+	for marker in interactions.get("cart", {}):
+		if not cart["data"].get("markers", {}).has(marker):
+			return {"error": "Missing cart interaction marker."}
 	for id in buildings:
 		var levels: Variant = buildings[id]
 		if not JsonFile.valid_id(id) or not levels is Array or levels.is_empty() or levels.size() > 16:
@@ -35,6 +47,9 @@ static func load_file(root: String) -> Dictionary:
 			var prefab := Prefab.load_file(root, reference)
 			if prefab.has("error") or not Layout.fits_prefab(parcel, prefab.get("data", {})):
 				return {"error": "Prefab exceeds parcel: " + reference}
+			for marker in interactions.get(id, {}):
+				if not prefab["data"].get("markers", {}).has(marker):
+					return {"error": "Missing building interaction marker: " + reference}
 			assets[reference] = prefab["data"]
 	for id in buildings:
 		var levels: Array = buildings[id]

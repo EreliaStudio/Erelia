@@ -169,6 +169,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 					if observer.sent.has(coordinate):
 						_send(send, session, "exploration.unload", {"world_id": id, "coordinate": Chunk.components(coordinate)})
 						observer.sent.erase(coordinate)
+				observer.recover_after_edit = true
 				_publish_city(session, store, id, send)
 		store.collect(wanted)
 		in_flight += store.pending.size()
@@ -219,7 +220,7 @@ func _publish_city(session: RefCounted, store: Store, id: String, send: Callable
 	var markers: Dictionary = {}
 	for key in store.city.markers:
 		var marker: Dictionary = store.city.markers[key]
-		markers[key] = {"position": _position(marker["position"]), "service": marker["service"]}
+		markers[key] = {"position": _position(marker["position"]), "service": marker["service"], "name": marker["name"]}
 	_send(send, session, "city.changed", {"world_id": id, "markers": markers, "parcels": store.city.parcels})
 
 
@@ -230,7 +231,9 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	if not observer.ready or observer.world_id != world.definition.id:
 		return {"error": "not_exploring"}
 	var store: Store = _stores[observer.world_id]
-	if store.city == null or store.city_state != world.city_state:
+	if store.city == null:
+		return {"error": "unknown_city"}
+	if store.city_state != world.city_state:
 		return {"error": "city_update_pending"}
 	var marker := store.city.nearest(observer.position)
 	if marker.is_empty():
@@ -241,9 +244,11 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 		if not params.is_empty():
 			return {"error": "invalid_arguments"}
 		return {"entries": _entries(state, definition)}
-	if params.size() != 2 or not params.get("building_id") is String or not params.get("level") is int and not params.get("level") is float:
+	if params.size() != 2 or not params.get("building_id") is String or not (params.get("level") is int or params.get("level") is float):
 		return {"error": "invalid_arguments"}
 	var id: String = params["building_id"]
+	if not definition["buildings"].has(id):
+		return {"error": "unknown_building"}
 	if float(params["level"]) != CityState.level(state, id) + 1:
 		return {"error": "stale_construction"}
 	var dimensions: Vector3i = store.terrain.dimensions

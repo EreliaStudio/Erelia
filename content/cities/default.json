@@ -54,5 +54,17 @@
         "requires": {}
       }
     ]
+  },
+  "interactions": {
+    "cart": {
+      "construction": "construction"
+    },
+    "guild-hall": {
+      "guild-desk": "construction"
+    },
+    "forge": {
+      "anvil": "smithing",
+      "smelter": "smelting"
+    }
   }
 }

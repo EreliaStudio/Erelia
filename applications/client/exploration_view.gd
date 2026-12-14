@@ -6,6 +6,8 @@ const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Body = preload("res://shared/character_geometry.gd")
 const Connection = preload("res://applications/client/connection.gd")
+const ConstructionPanel = preload("res://applications/client/ui/construction_panel.gd")
+const Palette = preload("res://applications/client/ui/game_theme.gd")
 
 var _connection: Connection
 var _catalog: Dictionary = {}
@@ -36,6 +38,12 @@ var _view := SubViewportContainer.new()
 var _scene := Node3D.new()
 var _camera := Camera3D.new()
 var _status := Label.new()
+var _construction := ConstructionPanel.new()
+var _city_prompt := Label.new()
+var _city_markers: Dictionary = {}
+var _city_parcels: Dictionary = {}
+var _city_request := ""
+var _building_request := false
 
 
 func configure(connection: Connection) -> void:
@@ -63,6 +71,7 @@ func _ready() -> void:
 	_viewport.world_3d = World3D.new()
 	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	_viewport.add_child(_scene)
+	_create_city_hud()
 	var environment := WorldEnvironment.new()
 	environment.environment = Environment.new()
 	environment.environment.background_mode = Environment.BG_COLOR
@@ -84,7 +93,7 @@ func _ready() -> void:
 	_camera.far = 150
 	_view.gui_input.connect(_camera_input)
 	var controls := Label.new()
-	controls.text = "Click view · ZQSD / WASD · Space: jump · MMB: orbit · Wheel: zoom · F5: camera · F7: colliders"
+	controls.text = "Click view · ZQSD / WASD · Space: jump · MMB: orbit · Wheel: zoom · F5: camera · F7: colliders · F: interact"
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(controls)
 	add_child(_mode)
@@ -110,6 +119,10 @@ func show_error(message: String) -> void:
 
 func change_world(id: String) -> void:
 	_world_id = id
+	_city_markers.clear()
+	_city_parcels.clear()
+	_city_request = ""
+	_close_construction()
 	_ready_to_move = false
 	_jump_pending = false
 	for node in _chunks.values():
@@ -142,6 +155,11 @@ func apply_event(event: String, data: Dictionary) -> void:
 	if data.get("world_id") != _world_id:
 		return
 	match event:
+		"city.changed":
+			_city_markers = data.get("markers", {})
+			_city_parcels = data.get("parcels", {})
+			if _city_request.is_empty() and _construction.visible:
+				_close_construction()
 		"exploration.reset":
 			if not _vector(data.get("position")):
 				return
@@ -196,6 +214,92 @@ func apply_event(event: String, data: Dictionary) -> void:
 				maxi(0, _avatars.size() - int(_ready_to_move)), _position.x, _position.y, _position.z]
 
 
+func _create_city_hud() -> void:
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_view.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.add_child(_construction)
+	_construction.hide()
+	_construction.closed.connect(_close_construction)
+	_construction.construction_requested.connect(_build)
+	_city_prompt.theme = Palette.create()
+	_city_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_city_prompt.add_theme_color_override("font_shadow_color", Color.BLACK)
+	_city_prompt.add_theme_constant_override("shadow_offset_x", 1)
+	_city_prompt.add_theme_constant_override("shadow_offset_y", 1)
+	_city_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_view.add_child(_city_prompt)
+	_city_prompt.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_city_prompt.offset_top = -55
+	_city_prompt.offset_bottom = -18
+	_city_prompt.hide()
+
+
+func _nearby_marker() -> String:
+	if not _ready_to_move:
+		return ""
+	var best := ""
+	var distance := 4.0
+	for key in _city_markers:
+		var marker: Dictionary = _city_markers[key]
+		if marker.get("service") != "construction" or not _vector(marker.get("position")):
+			continue
+		var point: Array = marker["position"]
+		var current := _position.distance_to(Vector3(point[0], point[1], point[2]))
+		if current <= distance:
+			distance = current
+			best = key
+	return best
+
+
+func _update_city_prompt() -> void:
+	var marker := _nearby_marker()
+	_city_prompt.visible = not marker.is_empty() and not _construction.visible
+	if _city_prompt.visible:
+		_city_prompt.text = "F — " + ("Installation cart" if marker.begins_with("cart:") else "Guild desk")
+
+
+func _interact() -> void:
+	if _nearby_marker().is_empty() or not _city_request.is_empty() or _connection == null:
+		return
+	_building_request = false
+	_city_request = _connection.send_request("city.open", {})
+
+
+func _build(id: String, level: int) -> void:
+	if not _city_request.is_empty() or _connection == null:
+		return
+	_building_request = true
+	_city_request = _connection.send_request("city.build", {"building_id": id, "level": level})
+	if not _city_request.is_empty():
+		_construction.set_pending()
+
+
+func _close_construction() -> void:
+	_construction.hide()
+	if is_visible_in_tree():
+		_view.grab_focus()
+
+
+func apply_response(message: Dictionary) -> void:
+	if _city_request.is_empty() or message.get("id") != _city_request:
+		return
+	_city_request = ""
+	if not message.get("ok", false):
+		var error: String = message.get("error", {}).get("message", "Construction unavailable.")
+		if _construction.visible:
+			_construction.show_failure(error)
+		else:
+			_status.text = error
+		return
+	if _building_request:
+		_close_construction()
+	elif message.get("result", {}).get("entries") is Array:
+		_construction.display(message["result"]["entries"])
+		_construction.show()
+
+
 func _avatar(label: String, at: Vector3) -> Node3D:
 	var node := Node3D.new()
 	_scene.add_child(node)
@@ -237,7 +341,11 @@ func _update_mode() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if event.keycode == KEY_F7:
+	if event.keycode == KEY_F and _view.has_focus() and not _construction.visible:
+		_interact()
+	elif event.keycode == KEY_ESCAPE and _construction.visible:
+		_close_construction()
+	elif event.keycode == KEY_F7:
 		_colliders_only = not _colliders_only
 	elif event.keycode == KEY_F5:
 		_first_person = not _first_person
@@ -264,6 +372,7 @@ func _camera_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_city_prompt()
 	_triangle_clock += delta
 	if _triangle_clock >= 0.25:
 		_triangle_clock = 0.0
@@ -279,13 +388,13 @@ func _process(delta: float) -> void:
 		return
 	_clock = 0.0
 	var direction := Vector2.ZERO
-	if is_visible_in_tree() and _view.has_focus():
+	if is_visible_in_tree() and _view.has_focus() and not _construction.visible:
 		var forward := Vector2(-sin(_yaw), -cos(_yaw))
 		var right := Vector2(cos(_yaw), -sin(_yaw))
 		var f := int(Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
 		var r := int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_A))
 		direction = (forward * f + right * r).limit_length(1.0)
-	var jumping := _jump_pending and _view.has_focus()
+	var jumping := _jump_pending and _view.has_focus() and not _construction.visible
 	if direction != Vector2.ZERO or _last_direction != Vector2.ZERO or jumping:
 		_connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": jumping})
 	_last_direction = direction

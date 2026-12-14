@@ -2,7 +2,7 @@ extends PanelContainer
 
 const Palette = preload("res://applications/client/ui/game_theme.gd")
 
-signal construction_requested(building_id: String)
+signal construction_requested(building_id: String, level: int)
 signal closed
 
 var _list := ItemList.new()
@@ -66,13 +66,23 @@ func _update_selection() -> void:
 	var error := str(entry.get("error", ""))
 	_action.text = "Build" if level == 0 else "Upgrade"
 	_action.disabled = not error.is_empty()
-	_detail.text = "%s — Level %d" % [str(entry.get("name", entry["id"])), level + 1]
+	_detail.text = "%s — Level %d" % [str(entry.get("name", entry["id"])), level if error == "maximum_level" else level + 1]
 	if not error.is_empty():
 		_detail.text += "\n" + error.replace("_", " ").capitalize()
+
+
+func set_pending() -> void:
+	_action.disabled = true
+
+
+func show_failure(message: String) -> void:
+	_update_selection()
+	_detail.text += "\n" + message
 
 
 func _request() -> void:
 	var selected := _list.get_selected_items()
 	if _action.disabled or selected.is_empty():
 		return
-	construction_requested.emit(str(_entries[selected[0]]["id"]))
+	var entry: Dictionary = _entries[selected[0]]
+	construction_requested.emit(str(entry["id"]), int(entry.get("level", 0)) + 1)

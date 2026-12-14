@@ -11,7 +11,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var panel := ConstructionPanel.new()
 	root.add_child(panel)
-	panel.construction_requested.connect(func(id: String) -> void: _requested = id)
+	panel.construction_requested.connect(func(id: String, _level: int) -> void: _requested = id)
 	panel.display([{"id": "guild-hall", "name": "Guild Hall", "level": 0, "error": ""}])
 	if panel._list.visible or panel._action.disabled or panel._action.text != "Build":
 		_fail("cart single action")

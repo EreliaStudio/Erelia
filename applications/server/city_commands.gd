@@ -103,7 +103,7 @@ func _set_level(world: RefCounted, state: Dictionary, id: String, target: int) -
 	if State.level(state, Definition.HALL) > 0:
 		hall = State.rectangle(state["buildings"][Definition.HALL], Layout.HALL_SIZE)
 	var sample := terrain.column_sampler()
-	var elevation := int(sample.call(hall.get_center().x, hall.get_center().y)["height"])
+	var elevation := clampi(int(sample.call(hall.get_center().x, hall.get_center().y)["height"]), 4, terrain.dimensions.y - 1)
 	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
 	return State.set_level(state, _definition, hall, bounds, id, target, cost)
 
