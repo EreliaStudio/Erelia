@@ -310,6 +310,14 @@ func _generate_example() -> void:
 	if scenario.has("error"):
 		_finish(str(scenario["error"]))
 		return
+	await render_archive(scenario)
+
+
+# Shared archive renderer, also used for repeatable batch exports.
+func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
+	_images.clear()
+	_world_image.texture = null
+	_city_image.texture = null
 	var data: Dictionary = scenario["world"]
 	var configuration: Dictionary = scenario["configuration"]
 	var terrain: Terrain = scenario["terrain"]
@@ -348,10 +356,11 @@ func _generate_example() -> void:
 	if DisplayServer.get_name() != "headless":
 		var world_target := Vector3(bounds.get_center().x, terrain.dimensions.y * 0.4, bounds.get_center().y) - origin
 		await _capture("world", WORLD_RESOLUTION, world_target, float(bounds.size.x + bounds.size.y) * 0.58 + terrain.dimensions.y)
-		coarse_node.hide()
-		var city_target := Vector3(region.get_center().x, overlay.elevation + 4, region.get_center().y) - origin
-		await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.55 + 12.0)
-		coarse_node.show()
+		if include_city:
+			coarse_node.hide()
+			var city_target := Vector3(region.get_center().x, overlay.elevation + 4, region.get_center().y) - origin
+			await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.55 + 12.0)
+			coarse_node.show()
 		_tabs.current_tab = 2
 	_finish("%d × %d chunks | world sample stride %d voxels | %d buildings | %d gates. Natural passage details are omitted at overview scale; city structures use the generated voxel assets. Planned features are not rendered." % [int(_size_x.value), int(_size_z.value), stride, overlay.parcels.size(), overlay.exits.size()])
 

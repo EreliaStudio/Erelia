@@ -39,6 +39,20 @@ jobs:
           # Let the editor finish scanning and generating help before a normal exit.
           "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Export comparable worlds for all bundled biomes
+        run: |
+          set -o pipefail
+          mkdir -p build/world-biome-exports
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_biome_exports.gd 2>&1 | tee biome-exports.log
+          grep -q WORLD_BIOME_EXPORTS_PASSED biome-exports.log
+          if grep -E "SCRIPT ERROR|Parse Error" biome-exports.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-World-Biome-PNG
+          path: build/world-biome-exports/
+          if-no-files-found: warn
       - name: Test progressive town voxel overlays
         run: |
           set -o pipefail
