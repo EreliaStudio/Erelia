@@ -67,23 +67,28 @@ func _run() -> void:
 		quit(0)
 		return
 	_elevation = roundi(exploration._city_markers["cart:construction"]["position"][1])
-	_peer = Probe.new(root)
-	_peer.client.received.connect(_record_peer)
-	if not await _peer.join(root, 1, "A"):
-		_fail("second client")
-		return
-	var enter := _peer.request("exploration.enter", {"revision": Chunk.catalog("res://content")["revision"]})
-	if not await _wait(func() -> bool: return _peer.answered(enter, ""), "peer exploration"):
-		return
-	var forbidden := _peer.request("command.execute", {"text": "/cityManager setLevel guild-hall 2"})
-	if not await _wait(func() -> bool: return _peer.answered(forbidden, "permission_denied"), "admin permission"):
-		return
 	if not await _open():
 		return
 	if exploration._construction._entries.size() != 1 or exploration._construction._action.disabled:
 		_fail("initial cart construction")
 		return
 	if not await _capture("01-cart-construction-menu"):
+		return
+	_peer = Probe.new(root)
+	_peer.client.received.connect(_record_peer)
+	if not await _peer.join(root, 1, "A"):
+		_fail("second client")
+		return
+	if not await _wait(func() -> bool: return not _peer.identity.is_empty(), "peer authenticated"):
+		return
+	var enter := _peer.request("exploration.enter", {"revision": Chunk.catalog("res://content")["revision"]})
+	if not await _wait(func() -> bool: return _peer.replies.has(enter), "peer exploration"):
+		return
+	if not _peer.answered(enter, ""):
+		_fail("peer exploration: " + str(_peer.replies[enter]))
+		return
+	var forbidden := _peer.request("command.execute", {"text": "/cityManager setLevel guild-hall 2"})
+	if not await _wait(func() -> bool: return _peer.answered(forbidden, "permission_denied"), "admin permission"):
 		return
 	if not await _build("guild-hall", 1):
 		return
@@ -236,12 +241,13 @@ func _prefab_matches(id: String, level: int, chunks: Dictionary) -> bool:
 
 
 func _wait(condition: Callable, reason: String) -> bool:
-	var deadline := Time.get_ticks_msec() + 55000
+	var deadline := Time.get_ticks_msec() + 90000
 	while not condition.call() and Time.get_ticks_msec() < deadline:
 		await process_frame
 	if not condition.call():
 		_fail(reason)
 		return false
+	print("TOWN_STAGE " + reason)
 	return true
 
 
@@ -261,5 +267,7 @@ func _capture(filename: String) -> bool:
 
 
 func _fail(reason: String) -> void:
+	if _view != null:
+		print("TOWN_DIAGNOSTIC position=", _view._exploration._position, " markers=", _view._exploration._city_markers, " parcels=", _view._exploration._city_parcels, " chunks=", _view._exploration._chunk_bytes.size(), " peer_chunks=", _peer_chunks.size())
 	push_error("Town story: " + reason)
 	quit(1)

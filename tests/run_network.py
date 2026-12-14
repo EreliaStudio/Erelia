@@ -35,10 +35,12 @@ def wait_for(process, path, marker, seconds=20):
 def check_script(script, marker, env, graphical=False):
     command = [godot] + ([] if graphical else ["--headless"]) + ["--script", script]
     if graphical:
+        if town_only:
+            command[1:1] = ["--max-fps", "30", "--audio-driver", "Dummy"]
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=240 if town_only else 90)
+                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only else 90)
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise

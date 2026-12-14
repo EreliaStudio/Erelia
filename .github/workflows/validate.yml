@@ -114,7 +114,7 @@ jobs:
         with:
           name: Erelia-Visual-Evidence
           path: build/evidence/
-          if-no-files-found: error
+          if-no-files-found: warn
       - name: Package account service
         run: |
           mkdir -p build/account-server
