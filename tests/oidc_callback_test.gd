@@ -7,7 +7,7 @@ func _initialize() -> void:
 	var issuer := "https://identity.example.test/realms/erelia"
 	var state := "valid-state"
 	var good := "GET /callback?code=some%2Bcode&state=valid-state&iss=" + issuer.uri_encode() + " HTTP/1.1\r\n\r\n"
-	var success := OIDC.parse_callback(good, state, issuer).get("code") == "some+code"
+	var success: bool = OIDC.parse_callback(good, state, issuer).get("code") == "some+code"
 	for request in [
 		"GET /callback?code=x&state=wrong HTTP/1.1",
 		"GET /callback?code=x&state=valid-state&state=wrong HTTP/1.1",
