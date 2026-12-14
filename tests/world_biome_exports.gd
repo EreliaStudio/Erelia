@@ -17,6 +17,32 @@ func _run() -> void:
 	if DisplayServer.get_name() == "headless":
 		_fail("Graphical rendering is required.")
 		return
+	var chunks := 1024
+	var selected_biome := ""
+	var decorated := false
+	var independent_seeds := false
+	var city_closeup := false
+	var base_seed := SEED
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--chunks="):
+			var value := argument.get_slice("=", 1)
+			if not value.is_valid_int() or int(value) < 16 or int(value) > 4096:
+				_fail("Expected 16–4096 chunks per side for complete town archives.")
+				return
+			chunks = int(value)
+		elif argument.begins_with("--biome="):
+			selected_biome = argument.get_slice("=", 1)
+		elif argument.begins_with("--seed="):
+			base_seed = argument.substr(7)
+		elif argument == "--decorated":
+			decorated = true
+		elif argument == "--independent-seeds":
+			independent_seeds = true
+		elif argument == "--city-closeup":
+			city_closeup = true
+		else:
+			_fail("Unknown archive argument: " + argument)
+			return
 	root.size = Vector2i(1440, 900)
 	var studio := Studio.new()
 	root.add_child(studio)
@@ -32,25 +58,33 @@ func _run() -> void:
 	var count := 0
 	var manifest: Array = []
 	for file in names:
-		if not file.ends_with(".json"):
+		if not file.ends_with(".json") or (not selected_biome.is_empty() and file.get_basename() != selected_biome):
 			continue
-		var data := Example.preview_config(template["data"], 1024, 1024)
-		# Preserve the same world ID, seed and island settings so the
-		# authored biome is the only changed input in this comparison.
+		var data := Example.preview_config(template["data"], chunks, chunks)
+		var world_seed := base_seed + ":" + file.get_basename() if independent_seeds else base_seed
+		# Shared seeds preserve a baseline comparison; independent seeds
+		# exercise distinct coastlines and terrain layouts.
 		data["biomes"] = ["biomes/" + file]
-		var options := {"vegetation": false, "natural_prefabs": false, "city": true, "walls": true}
-		var scenario := Example.compose("res://content", data, SEED, LEVELS, options)
+		var options := {"vegetation": decorated, "natural_prefabs": decorated, "city": true, "walls": true}
+		var scenario := Example.compose("res://content", data, world_seed, LEVELS, options)
 		if scenario.has("error"):
 			_fail(file + ": " + str(scenario["error"]))
 			return
 		scenario["world"] = data
-		scenario["configuration"] = {"levels": LEVELS, "vegetation": false, "natural_prefabs": false, "city": true, "walls": true}
-		await panel.render_archive(scenario, false)
+		scenario["configuration"] = options.duplicate(true)
+		scenario["configuration"]["levels"] = LEVELS
+		await panel.render_archive(scenario, city_closeup)
 		var filename := file.get_basename() + ".png"
 		var path := OUTPUT + filename
 		if panel.export_png("world", path) != OK:
 			_fail("PNG export " + file)
 			return
+		var city_file := ""
+		if city_closeup:
+			city_file = file.get_basename() + "-city.png"
+			if panel.export_png("city", OUTPUT + city_file) != OK:
+				_fail("City PNG export " + file)
+				return
 		var image := Image.load_from_file(path)
 		if image == null or image.get_size() != panel.WORLD_RESOLUTION or panel._scenario["parcels"].size() != 4:
 			_fail("Incomplete export " + file)
@@ -62,14 +96,18 @@ func _run() -> void:
 		if colors.size() < 5:
 			_fail("Empty or invalid terrain rendering " + file)
 			return
-		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "biome": data["biomes"][0], "world": data, "server_seed": SEED, "world_seed": scenario["seed"], "building_levels": LEVELS, "options": options, "sample_stride": panel._scenario["stride"]})
+		if decorated and int(panel._scenario["decoration_count"]) <= 0:
+			_fail("Decorated archive has no natural prefabs: " + file)
+			return
+		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "city_file": city_file, "biome": data["biomes"][0], "world": data, "server_seed": world_seed, "world_seed": scenario["seed"], "building_levels": LEVELS, "options": options, "sample_stride": panel._scenario["stride"], "decoration_count": panel._scenario["decoration_count"], "sha256": FileAccess.get_sha256(path)})
 		count += 1
 		print("BIOME_EXPORT ", filename)
 		await process_frame
-	if count != 6:
-		_fail("Expected all six bundled biome definitions.")
+	if count != (6 if selected_biome.is_empty() else 1):
+		_fail("Expected requested biome definitions.")
 		return
-	var output := FileAccess.open(OUTPUT + "manifest.json", FileAccess.WRITE)
+	var manifest_name := "manifest.json" if selected_biome.is_empty() else selected_biome + "-manifest.json"
+	var output := FileAccess.open(OUTPUT + manifest_name, FileAccess.WRITE)
 	if output == null:
 		_fail("Cannot write export manifest.")
 		return
