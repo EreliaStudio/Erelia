@@ -5,6 +5,7 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Overview = preload("res://applications/content_studio/world_overview.gd")
+const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 
 var _policy: Dictionary = {}
 var _city_interval := SpinBox.new()
@@ -130,6 +131,7 @@ func _ready() -> void:
 	_city_prefabs.custom_minimum_size.y = 96
 	_city_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_city_prefabs)
+	_button(right, "Load default city prefab lists", _default_city_prefabs)
 	_label(right, "Preview server seed")
 	_preview_seed.text = "preview-seed"
 	right.add_child(_preview_seed)
@@ -276,6 +278,22 @@ func _split(text: String) -> Array[String]:
 	return result
 
 
+func _default_city_prefabs() -> void:
+	var loaded := CityDefinition.load_file(_root)
+	if loaded.has("error"):
+		_status.text = str(loaded["error"])
+		return
+	var definition: Dictionary = loaded["data"]
+	var buildings: Dictionary = {}
+	for id in definition["buildings"]:
+		var levels: Array = []
+		for rule in definition["buildings"][id]:
+			levels.append(rule.get("prefabs", [rule["prefab"]]))
+		buildings[id] = levels
+	_city_prefabs.text = JSON.stringify({"buildings": buildings, "walls": definition["walls"]}, "  ")
+	_changed()
+
+
 func _collect_world() -> Dictionary:
 	var data := WorldConfig.create(_world_id.text, _world_name.text)
 	data["seed"] = _world_seed.text
@@ -305,6 +323,11 @@ func _save_world() -> void:
 	if not error.is_empty():
 		_status.text = error
 		return
+	if data.has("city_prefabs"):
+		var content := CityDefinition.load_file(_root, data["city_prefabs"])
+		if content.has("error"):
+			_status.text = str(content["error"])
+			return
 	var filename: String = data["id"] + ".json"
 	var path := _root.path_join("worlds").path_join(filename)
 	if filename != _world_file and FileAccess.file_exists(path):

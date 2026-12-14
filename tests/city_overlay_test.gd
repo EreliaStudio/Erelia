@@ -12,6 +12,9 @@ const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _modular_perimeter():
+		_fail("wall modules cover the rectangular perimeter")
+		return
 	if not _distributed_access():
 		_fail("multiple distributed gates and non-overlapping routes")
 		return
@@ -29,6 +32,10 @@ func _initialize() -> void:
 	var custom := Definition.load_file("res://content", override)
 	if custom.has("error") or custom["data"]["walls"][0]["straight"] != override["walls"][0]["straight"]:
 		_fail("per-world wall overrides")
+		return
+	var invalid := Definition.load_file("res://content", {"walls": [{"straight": [content["data"]["walls"][0]["corner"][0]]}]})
+	if not invalid.has("error"):
+		_fail("wrong wall dimensions rejected")
 		return
 	var initial := Overlay.new()
 	initial.compose(terrain, content, State.initial())
@@ -114,6 +121,31 @@ func _initialize() -> void:
 		return
 	print("CITY_OVERLAY_TEST_PASSED")
 	quit(0)
+
+
+func _modular_perimeter() -> bool:
+	var footprint: Dictionary = {}
+	for z in range(10, 40):
+		for x in range(10, 48):
+			footprint[Vector2i(x, z)] = true
+	var bounds := Rect2i(0, 0, 64, 64)
+	var modules := Walls.plan(footprint, [], bounds)
+	var covered: Dictionary = {}
+	var kinds: Dictionary = {}
+	for module in modules:
+		var kind: String = module["kind"]
+		kinds[kind] = int(kinds.get(kind, 0)) + 1
+		var pivot: Vector2i = module["pivot"]
+		for p in Walls._core(kind):
+			var point := pivot + Walls._rotate(p, int(module["turns"]))
+			if covered.has(point):
+				return false
+			covered[point] = true
+	for p: Vector2i in footprint:
+		for direction: Vector2i in Walls.DIRECTIONS:
+			if not footprint.has(p + direction) and not covered.has(p):
+				return false
+	return kinds.get("corner", 0) == 4 and kinds.get("straight", 0) > 0 and kinds.get("joint", 0) > 0
 
 
 func _distributed_access() -> bool:
