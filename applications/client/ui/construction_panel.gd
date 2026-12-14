@@ -49,6 +49,7 @@ func display(entries: Array) -> void:
 		var level: int = int(entry.get("level", 0))
 		_list.add_item(str(entry.get("name", entry["id"])) + " — Level " + str(level))
 	_list.visible = _entries.size() > 1
+	_list.custom_minimum_size.y = minf(240.0, maxf(96.0, _entries.size() * 30.0 + 8.0))
 	if not _entries.is_empty():
 		_list.select(0)
 	_update_selection()

@@ -78,7 +78,7 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return exploration._ready_to_move and not exploration._city_markers.is_empty(), "city spawn"):
 		return
 	if restarting:
-		if _level("forge") != 2 or _level("guild-hall") != 2 or _level("workshop") != 1 or _level("mage-tower") != 1:
+		if _level("forge") != 2 or _level("guild-hall") != 2 or _level("workshop") != 2 or _level("mage-tower") != 2:
 			_fail("persisted city levels")
 			return
 		_elevation = roundi(exploration._city_markers["guild-hall:guild-desk"]["position"][1])
@@ -107,8 +107,18 @@ func _run() -> void:
 	if hall["id"] != "guild-hall" or hall["error"] != "missing_prerequisite":
 		_fail("Hall requires other buildings")
 		return
+	var previous_yaw: float = exploration._yaw
+	var previous_pitch: float = exploration._pitch
+	exploration._first_person = true
+	exploration._yaw = 0.0
+	exploration._pitch = 0.15
+	exploration._update_mode()
 	if not await _capture("02-guild-desk-construction-menu"):
 		return
+	exploration._first_person = false
+	exploration._yaw = previous_yaw
+	exploration._pitch = previous_pitch
+	exploration._update_mode()
 	if not await _build("forge", 1):
 		return
 	var lot: Dictionary = exploration._city_parcels["forge"].duplicate(true)
@@ -158,14 +168,22 @@ func _run() -> void:
 			return
 	if not await _open() or not await _build("guild-hall", 2):
 		return
-	if not await _open() or not await _build("forge", 2):
-		return
-	if not await _wait(func() -> bool: return _prefab_matches("guild-hall", 2, exploration._chunk_bytes) and _prefab_matches("forge", 2, exploration._chunk_bytes), "final town geometry"):
-		return
+	for building in ["forge", "workshop", "mage-tower"]:
+		if not await _open() or not await _build(building, 2):
+			return
+	for building in ["guild-hall", "forge", "workshop", "mage-tower"]:
+		if not await _wait(func() -> bool: return _prefab_matches(building, 2, exploration._chunk_bytes), "final geometry " + building):
+			return
 	exploration.set_physics_process(false)
-	var hall_lot: Dictionary = exploration._city_parcels["guild-hall"]
-	var town_center := Vector3(hall_lot["position"][0] + 32, _elevation + 3, hall_lot["position"][1] + 16)
-	exploration._camera.position = town_center + Vector3(55, 62, 65)
+	var town := Rect2i()
+	for building in exploration._city_parcels:
+		var plot: Dictionary = exploration._city_parcels[building]
+		var rect := Rect2i(int(plot["position"][0]), int(plot["position"][1]), int(plot["size"][0]), int(plot["size"][1]))
+		town = rect if not town.has_area() else town.merge(rect)
+	var center_point := town.get_center()
+	var town_center := Vector3(center_point.x, _elevation + 3, center_point.y)
+	var span := float(maxi(town.size.x, town.size.y))
+	exploration._camera.position = town_center + Vector3(0.47, 0.73, 0.5) * span
 	exploration._camera.look_at(town_center)
 	if not await _capture("06-progressive-town-level-2"):
 		return

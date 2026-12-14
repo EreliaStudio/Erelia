@@ -4,6 +4,7 @@ const Registry = preload("res://applications/server/world/world_registry.gd")
 const CityCommands = preload("res://applications/server/city_commands.gd")
 const Commands = preload("res://applications/server/commands.gd")
 const State = preload("res://applications/server/world/city_state.gd")
+const Layout = preload("res://applications/server/world/city_layout.gd")
 const CONFIG := "res://content/servers/official.json"
 
 var _commands: Commands
@@ -44,7 +45,7 @@ func _run() -> void:
 	if not (await _command("admin", "setLevel forge 2 world-1"))["ok"]:
 		_fail("explicit city and administrative level")
 		return
-	var position: Array = worlds.world("world-1").city_state["buildings"]["forge"]["position"].duplicate()
+	var parcel := State.rectangle(worlds.world("world-1").city_state["buildings"]["forge"], Layout.BUILDING_SIZE)
 	if not (await _command("admin", "setLevel forge 1"))["ok"]:
 		_fail("downgrade")
 		return
@@ -53,7 +54,7 @@ func _run() -> void:
 		_fail("restart")
 		return
 	var state: Dictionary = restored.world("world-1").city_state
-	if State.level(state, "forge") != 1 or state["buildings"]["forge"]["position"] != position:
+	if State.level(state, "forge") != 1 or State.rectangle(state["buildings"]["forge"], Layout.BUILDING_SIZE) != parcel:
 		_fail("persisted level and parcel")
 		return
 	if not (await _command("admin", "destroy forge"))["ok"] or State.level(worlds.world("world-1").city_state, "forge") != 0:

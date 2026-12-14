@@ -54,7 +54,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 				_entry_path(prefab, lot)
 			_place(prefab, lot, id, interactions.get(id, {}))
 		if lots.size() > 1:
-			_walls(lots, State.level(state, Definition.HALL), center)
+			_walls(State.level(state, Definition.HALL), center)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
 	_compile_columns()
 
@@ -70,6 +70,35 @@ func _ground(rect: Rect2i, reference: String) -> void:
 func _streets(lots: Array[Rect2i]) -> void:
 	for lot in lots:
 		_ground(lot.grow(3), "voxels/dirt-block.json")
+	# Normally the frontier policy already guarantees an adjacent parcel.
+	# Demolition can disconnect a district; keep the remaining lots connected.
+	var remaining := lots.duplicate()
+	remaining.sort_custom(func(a: Rect2i, b: Rect2i) -> bool:
+		return a.position.y < b.position.y or (a.position.y == b.position.y and a.position.x < b.position.x))
+	var connected: Array[Rect2i] = [remaining.pop_front()]
+	while not remaining.is_empty():
+		var best_index := 0
+		var best_origin := connected[0]
+		var best_distance := 2147483647
+		for origin in connected:
+			for i in range(remaining.size()):
+				var target: Rect2i = remaining[i]
+				var dx := maxi(0, maxi(origin.position.x - target.end.x, target.position.x - origin.end.x))
+				var dz := maxi(0, maxi(origin.position.y - target.end.y, target.position.y - origin.end.y))
+				if dx + dz < best_distance:
+					best_index = i
+					best_origin = origin
+					best_distance = dx + dz
+		var target: Rect2i = remaining.pop_at(best_index)
+		if not best_origin.grow(3).intersects(target.grow(3)):
+			_link(best_origin.get_center(), target.get_center())
+		connected.append(target)
+
+
+func _link(a: Vector2i, b: Vector2i) -> void:
+	var road := "voxels/dirt-block.json"
+	_ground(Rect2i(mini(a.x, b.x) - 3, a.y - 3, absi(a.x - b.x) + 7, 7), road)
+	_ground(Rect2i(b.x - 3, mini(a.y, b.y) - 3, 7, absi(a.y - b.y) + 7), road)
 
 
 func _entry_path(prefab: Dictionary, lot: Rect2i) -> void:
@@ -81,17 +110,11 @@ func _entry_path(prefab: Dictionary, lot: Rect2i) -> void:
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json")
 
 
-func _walls(lots: Array[Rect2i], level: int, center: Vector2i) -> void:
-	var footprint: Dictionary = {}
-	for lot in lots:
-		var expanded := lot.grow(3).intersection(_bounds)
-		for z in range(expanded.position.y, expanded.end.y):
-			for x in range(expanded.position.x, expanded.end.x):
-				footprint[Vector2i(x, z)] = true
-	for point: Vector2i in footprint:
+func _walls(level: int, center: Vector2i) -> void:
+	for point: Vector2i in _columns:
 		var boundary := false
 		for side in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-			if not footprint.has(point + side):
+			if not _columns.has(point + side):
 				boundary = true
 				break
 		if not boundary or absi(point.x - center.x) <= 1 or absi(point.y - center.y) <= 1:

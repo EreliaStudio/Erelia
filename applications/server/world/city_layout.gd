@@ -43,9 +43,7 @@ static func find_site(hall: Rect2i, occupied: Array[Rect2i], bounds: Rect2i, str
 	for parcel in existing:
 		_frontier(parcel, street_width, candidates)
 	var best := Rect2i()
-	var best_cost := 0
-	var best_contact := 0
-	var best_distance := 0
+	var best_score: Array[int] = []
 	for position in candidates:
 		var candidate := Rect2i(position, BUILDING_SIZE)
 		if not bounds.encloses(candidate):
@@ -63,11 +61,10 @@ static func find_site(hall: Rect2i, occupied: Array[Rect2i], bounds: Rect2i, str
 		var cost := int(terrain_cost.call(candidate)) if terrain_cost.is_valid() else 0
 		var offset := candidate.get_center() - hall.get_center()
 		var distance := absi(offset.x) + absi(offset.y)
-		if not best.has_area() or cost < best_cost or (cost == best_cost and (contact > best_contact or (contact == best_contact and (distance < best_distance or (distance == best_distance and _before(candidate.position, best.position)))))):
+		var score: Array[int] = [cost, -contact, distance, candidate.position.y, candidate.position.x]
+		if best_score.is_empty() or _better(score, best_score):
 			best = candidate
-			best_cost = cost
-			best_contact = contact
-			best_distance = distance
+			best_score = score
 	return best
 
 
@@ -102,5 +99,8 @@ static func _contact(a: Rect2i, b: Rect2i, gap: int) -> int:
 	return 0
 
 
-static func _before(a: Vector2i, b: Vector2i) -> bool:
-	return a.y < b.y or (a.y == b.y and a.x < b.x)
+static func _better(a: Array[int], b: Array[int]) -> bool:
+	for i in range(a.size()):
+		if a[i] != b[i]:
+			return a[i] < b[i]
+	return false

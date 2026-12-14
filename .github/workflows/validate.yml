@@ -39,6 +39,12 @@ jobs:
           # Let the editor finish scanning and generating help before a normal exit.
           "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Test progressive town voxel overlays
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/city_overlay_test.gd 2>&1 | tee town-overlay.log
+          grep -q CITY_OVERLAY_TEST_PASSED town-overlay.log
+          if grep -E "SCRIPT ERROR|Parse Error" town-overlay.log; then exit 1; fi
       - name: Test progressive town story in the real client
         run: |
           mkdir -p build/town-evidence
