@@ -9,6 +9,7 @@ const Overlay = preload("res://applications/server/world/city_overlay.gd")
 const Flight = preload("res://applications/content_studio/world_flight.gd")
 
 const WORLD_RESOLUTION := Vector2i(16384, 9216)
+const QUICK_RESOLUTION := Vector2i(2048, 1152)
 const WORLD_TILE_GRID := Vector2i(8, 8)
 const ARCHIVE_BLOCK := 128
 const CITY_RESOLUTION := Vector2i(2048, 1536)
@@ -21,9 +22,12 @@ var _templates := OptionButton.new()
 var _city_catalog := OptionButton.new()
 var _building_fields := VBoxContainer.new()
 var _seed := LineEdit.new()
+var _size_preset := OptionButton.new()
 var _size_x := SpinBox.new()
 var _size_z := SpinBox.new()
 var _relief := SpinBox.new()
+var _archive_resolution := OptionButton.new()
+var _size_label := Label.new()
 var _vegetation := CheckBox.new()
 var _natural_prefabs := CheckBox.new()
 var _city_enabled := CheckBox.new()
@@ -71,10 +75,23 @@ func _ready() -> void:
 	_city_catalog.item_selected.connect(func(_index: int) -> void: _refresh_levels())
 	_seed.text = "preview-seed"
 	_field(settings, "Server seed", _seed)
-	_spin(_size_x, 4, 4096, 1024)
-	_spin(_size_z, 4, 4096, 1024)
+	_size_preset.add_item("Custom", 0)
+	for side in [4, 8, 16, 32, 64, 128, 256, 512, 1024]:
+		_size_preset.add_item("%d × %d chunks" % [side, side], side)
+	_field(settings, "World size preset", _size_preset)
+	_spin(_size_x, 2, 4096, 1024)
+	_spin(_size_z, 2, 4096, 1024)
 	_field(settings, "Width (chunks)", _size_x)
 	_field(settings, "Depth (chunks)", _size_z)
+	settings.add_child(_size_label)
+	_archive_resolution.add_item("Quick (2048 × 1152)", 0)
+	_archive_resolution.add_item("HD (16384 × 9216)", 1)
+	_archive_resolution.select(1)
+	_field(settings, "World PNG resolution", _archive_resolution)
+	_size_preset.item_selected.connect(_apply_size_preset)
+	_size_x.value_changed.connect(_dimensions_changed)
+	_size_z.value_changed.connect(_dimensions_changed)
+	_dimensions_changed(0)
 	_spin(_relief, 0, 128, 120)
 	_field(settings, "Island relief (256-voxel world)", _relief)
 	var features := VBoxContainer.new()
@@ -135,6 +152,28 @@ func _ready() -> void:
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	_camera.current = true
+
+
+func _apply_size_preset(index: int) -> void:
+	var side := _size_preset.get_item_id(index)
+	if side <= 0:
+		return
+	_size_x.set_value_no_signal(side)
+	_size_z.set_value_no_signal(side)
+	_dimensions_changed(0)
+	_archive_resolution.select(0 if side <= 128 else 1)
+
+
+func _dimensions_changed(_value: float) -> void:
+	var width := int(_size_x.value)
+	var depth := int(_size_z.value)
+	var index := _size_preset.get_item_index(width) if width == depth else -1
+	_size_preset.select(index if index >= 0 else 0)
+	_size_label.text = "%d × %d × 256 voxels | %d horizontal chunks" % [width * Chunk.SIDE, depth * Chunk.SIDE, width * depth]
+
+
+func _selected_resolution() -> Vector2i:
+	return QUICK_RESOLUTION if _archive_resolution.get_selected_id() == 0 else WORLD_RESOLUTION
 
 
 func _spin(field: SpinBox, minimum: int, maximum: int, value: int) -> void:
@@ -277,6 +316,10 @@ func _compose_selected() -> Dictionary:
 		return loaded
 	var data := Example.preview_config(loaded["data"], int(_size_x.value), int(_size_z.value), int(_relief.value))
 	var configuration := _configuration()
+	if data["generator"] == "floating":
+		var island_error := WorldConfig.validate_islands(data["islands"], data["size"])
+		if not island_error.is_empty():
+			return {"error": island_error + " Increase the world dimensions or select a smaller island count."}
 	var key := JSON.stringify([_root, data, _seed.text, configuration], "", true)
 	if key == _composition_key and not _composed.is_empty():
 		return _composed
@@ -335,7 +378,7 @@ func _generate_example() -> void:
 	if scenario.has("error"):
 		_finish(str(scenario["error"]))
 		return
-	await render_archive(scenario)
+	await render_archive(scenario, true, _selected_resolution())
 
 
 # Shared archive renderer, also used for repeatable batch exports.
@@ -405,7 +448,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 	_scenario = {"configuration": configuration, "world": data, "seed": scenario["seed"], "parcels": overlay.parcels.duplicate(true), "stride": stride, "decoration_count": decoration_count}
 	_tabs.set_tab_disabled(3, not region.has_area())
 	if DisplayServer.get_name() != "headless":
-		var frame := _world_frame(terrain, origin)
+		var frame := _world_frame(terrain, origin, resolution)
 		await _capture("world", resolution, frame["target"], frame["extent"])
 		if not _images.has("world"):
 			return
@@ -455,7 +498,7 @@ func _clear_models() -> void:
 
 # Fit all land (not an arbitrary amount of surrounding void) using a
 # conservative projected bound of each island's maximum noisy ellipse.
-func _world_frame(terrain: Terrain, origin: Vector3) -> Dictionary:
+func _world_frame(terrain: Terrain, origin: Vector3, resolution: Vector2i = WORLD_RESOLUTION) -> Dictionary:
 	var basis := Basis.looking_at(-Vector3.ONE.normalized())
 	var right := basis.x
 	var up := basis.y
@@ -481,7 +524,7 @@ func _world_frame(terrain: Terrain, origin: Vector3) -> Dictionary:
 					high = high.max(projected)
 	var center := (low + high) * 0.5
 	var span := high - low
-	var aspect := float(WORLD_RESOLUTION.x) / WORLD_RESOLUTION.y
+	var aspect := float(resolution.x) / resolution.y
 	return {"target": right * center.x + up * center.y, "extent": maxf(span.y, span.x / aspect) * 1.06}
 
 
@@ -489,9 +532,10 @@ func _world_frame(terrain: Terrain, origin: Vector3) -> Dictionary:
 # camera basis and pixel density. The assembled RGB image remains on the
 # CPU; only the 2048-pixel-wide preview becomes a GPU texture.
 func _capture(key: String, resolution: Vector2i, target: Vector3, extent: float) -> void:
-	var grid := WORLD_TILE_GRID if key == "world" else Vector2i.ONE
+	var grid := WORLD_TILE_GRID if key == "world" and resolution == WORLD_RESOLUTION else Vector2i.ONE
 	var tile_size := resolution / grid
-	var tile_preview_size := tile_size / (8 if key == "world" else 1)
+	var preview_divisor := 8 if grid == WORLD_TILE_GRID else 1
+	var tile_preview_size := tile_size / preview_divisor
 	var result := Image.create_empty(resolution.x, resolution.y, false, Image.FORMAT_RGB8)
 	var preview := Image.create_empty(tile_preview_size.x * grid.x, tile_preview_size.y * grid.y, false, Image.FORMAT_RGB8)
 	_viewport.size = tile_size
@@ -541,7 +585,8 @@ func _choose_export(key: String) -> void:
 		_status.text = "Generate an example first."
 		return
 	_export_key = key
-	_export.current_file = "erelia-" + key + ".png"
+	var size: Array = _scenario["world"]["size"]
+	_export.current_file = "erelia-%s-%dx%d-chunks.png" % [key, int(size[0]) / Chunk.SIDE, int(size[2]) / Chunk.SIDE]
 	_export.popup_centered_ratio(0.6)
 
 
