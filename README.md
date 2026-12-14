@@ -2,11 +2,11 @@
 
 For local Windows operation, see the [HOWTO guides](docs/how-to/README.md) for copyable startup, restart and diagnostic commands.
 
-See [Account Server setup](applications/account_server/README.md) to start the account authority and provision game servers. The client starts with Login/Register; select an official server or add a registered private endpoint, then double-click or Join server. Leave server returns to selection without logging out. After authentication, the World panel shows the current World, the portal chain and local players. Global chat and commands remain server-wide.
+See [OIDC account gateway setup](applications/account_server/OIDC.md) for the standalone account service and identity provider. The client signs in through the browser, then offers New Game, Continue Game and Online. Local games start a separate server process with an isolated save. Online provides a configured official endpoint and locally remembered private endpoints. There is no client-side server directory. The World panel shows the current World, the portal chain and local players; physical entry into portal voxels is the only progression travel mechanism. Global chat and commands remain server-wide.
 
 ## Tests
 
-Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise registration, login and private/official joins. The CI also validates the packaged Linux game server.
+Run `python3 tools/install_sqlite.py` before importing with Godot 4.5.1, then run `python3 tests/run_network.py /path/to/godot`. The test runner launches a temporary account service and two actual game servers, tests accounts, session/ticket boundaries, authenticated multiplayer and shutdown. Use `--visual` on Linux with xvfb to capture real menus and exercise private/official joins and local hosting with the test account authority. Use `--portal-only --visual` to capture physical portal traversal. The real Keycloak deployment requires separate end-to-end validation. The CI also validates the packaged Linux game server.
 
 No public hosting readiness, email verification, account recovery, production readiness, terrain exploration is claimed.
 

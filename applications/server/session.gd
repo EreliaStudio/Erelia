@@ -1,6 +1,8 @@
 extends RefCounted
 
 var socket: WebSocketPeer
+var proof := Crypto.new().generate_random_bytes(32).hex_encode()
+var challenge_sent := false
 var name: String
 var account_id: String
 var authenticating := false

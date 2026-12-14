@@ -1,16 +1,20 @@
 extends Control
 
 const Connection = preload("res://applications/client/connection.gd")
+const Accounts = preload("res://shared/account_api.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Exploration = preload("res://applications/client/exploration_view.gd")
 const WorldPanel = preload("res://applications/client/world_panel.gd")
 
 var _connection := Connection.new()
 signal left(reason: String)
+signal joined
 
 var _address := LineEdit.new()
 var _endpoint := ""
 var _ticket := ""
+var _account_session := ""
+var _challenge_pending := false
 var _join_id := ""
 var _leaving := false
 var _connect := Button.new()
@@ -111,6 +115,11 @@ func configure(endpoint: String, ticket: String) -> void:
 	_ticket = ticket
 
 
+func configure_direct(endpoint: String, account_session: String) -> void:
+	_endpoint = endpoint
+	_account_session = account_session
+
+
 func _toggle_connection() -> void:
 	_leave("Disconnected")
 
@@ -120,6 +129,7 @@ func _leave(reason: String) -> void:
 		return
 	_leaving = true
 	_ticket = ""
+	_account_session = ""
 	_connection.disconnect_from_server()
 	call_deferred("_emit_left", reason)
 
@@ -133,12 +143,32 @@ func _on_status(status: String) -> void:
 	_append(_console, status)
 	if status == "Connected":
 		_status.text = "Authenticating"
-		_join_id = _connection.send_request("session.join", {"ticket": _ticket})
-		_ticket = ""
-		if _join_id.is_empty():
-			_leave("Unable to authenticate")
+		if _account_session.is_empty():
+			_join_id = _connection.send_request("session.join", {"ticket": _ticket})
+			_ticket = ""
+			if _join_id.is_empty():
+				_leave("Unable to authenticate")
 	elif status in ["Disconnected", "Connection failed"]:
 		_leave("Server disconnected or unavailable")
+
+
+func _join_direct(challenge: Variant) -> void:
+	if _account_session.is_empty() or _challenge_pending or _leaving:
+		return
+	if not challenge is String or challenge.length() != 64:
+		_leave("Invalid server challenge")
+		return
+	_challenge_pending = true
+	var result := await Accounts.post(self, "/direct-ticket", {"challenge": challenge}, _account_session)
+	_account_session = ""
+	if _leaving:
+		return
+	if result.has("error") or not result.get("ticket") is String:
+		_leave(str(result.get("error", "Unable to authenticate")))
+		return
+	_join_id = _connection.send_request("session.join", {"ticket": result["ticket"], "direct": true})
+	if _join_id.is_empty():
+		_leave("Unable to authenticate")
 
 
 func _submit() -> void:
@@ -163,8 +193,11 @@ func _on_message(message: Dictionary) -> void:
 	if message.get("type") == "notification":
 		var data: Dictionary = message["data"]
 		match message.get("event"):
+			"session.challenge":
+				_join_direct(data.get("challenge"))
 			"session.welcome":
 				_identity = data["name"]
+				joined.emit()
 				_input.editable = true
 				_send.disabled = false
 				_append(_console, "Assigned identity: " + _identity)

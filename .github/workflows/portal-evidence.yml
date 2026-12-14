@@ -4,11 +4,17 @@ on:
     branches:
       - 'dev/v0.0.13-portal-traversal'
       - 'dev/v0.0.13-portal-cleanup'
+      - 'feat/v0.0.13-portals-and-roads'
+      - 'dev/v0.0.13-road-network'
   pull_request:
     paths:
       - 'shared/voxel/portal*'
       - 'tests/portal*'
       - 'applications/server/world/exploration*'
+      - 'applications/server/server.gd'
+      - 'applications/client/chat_view.gd'
+      - 'tests/run_network.py'
+      - '.github/workflows/portal-evidence.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,27 +26,7 @@ jobs:
       GODOT_VERSION: 4.5.1
     steps:
       - uses: actions/checkout@v4
-      - name: Install pinned Godot
-        shell: bash
-        run: |
-          set -euo pipefail
-          v="$GODOT_VERSION"
-          base="https://github.com/godotengine/godot-builds/releases/download/$v-stable"
-          cd "$RUNNER_TEMP"
-          editor="Godot_v$v-stable_linux.x86_64.zip"
-          curl -fsSL --retry 3 "$base/$editor" -o "$editor"
-          curl -fsSL --retry 3 "$base/SHA512-SUMS.txt" -o SHA512-SUMS.txt
-          grep -F "$editor" SHA512-SUMS.txt | sha512sum -c -
-          unzip -q "$editor"
-          chmod +x "Godot_v$v-stable_linux.x86_64"
-          echo "GODOT=$RUNNER_TEMP/Godot_v$v-stable_linux.x86_64" >> "$GITHUB_ENV"
-      - name: Install pinned SQLite extension
-        run: python3 tools/install_sqlite.py
-      - name: Import source
-        run: |
-          set -o pipefail
-          "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
-          if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - uses: ./.github/actions/setup-godot
       - name: Capture actual prefab meshes
         run: |
           set -o pipefail
