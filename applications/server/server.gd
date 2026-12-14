@@ -54,7 +54,6 @@ func start(port: int, address: String) -> Error:
 	_commands.register("cityManager", _city_commands.execute)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
-	_router.register("world.travel", _travel)
 	_router.register("exploration.enter", _enter_exploration)
 	_router.register("exploration.input", _exploration_input)
 	_router.register("city.open", _city_open)
@@ -252,22 +251,6 @@ func _chat(account_id: String, id: String, params: Dictionary) -> Dictionary:
 	if text.begins_with("/"):
 		return Protocol.failure(id, "invalid_arguments", "Use command.execute for commands.")
 	_broadcast(Protocol.make_notification("chat.message", {"sender": _worlds.player(account_id).display_name, "text": text}))
-	return Protocol.response(id, {})
-
-
-func _travel(account_id: String, id: String, params: Dictionary) -> Dictionary:
-	if params.size() != 1 or not params.get("world_id") is String:
-		return Protocol.failure(id, "invalid_arguments", "Expected one destination World ID.")
-	var previous := _worlds.player(account_id).world_id
-	var destination: String = params["world_id"]
-	var failure := await _worlds.travel(account_id, destination)
-	if not failure.is_empty():
-		return Protocol.failure(id, failure, failure.replace("_", " ").capitalize())
-	for session in _sessions:
-		if session.opened and session.account_id == account_id:
-			_send_current_world(session)
-	_broadcast_presence(previous)
-	_broadcast_presence(destination)
 	return Protocol.response(id, {})
 
 

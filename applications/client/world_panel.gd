@@ -1,13 +1,10 @@
 extends VBoxContainer
 
-signal travel_requested(world_id: String)
-
 var _catalog: Array = []
 var _current := ""
 var _world_list := ItemList.new()
 var _current_label := Label.new()
 var _members := ItemList.new()
-var _travel := Button.new()
 
 
 func _ready() -> void:
@@ -17,13 +14,11 @@ func _ready() -> void:
 	heading.text = "WORLDS"
 	add_child(heading)
 	_world_list.custom_minimum_size.y = 130
-	_world_list.item_selected.connect(func(_index: int) -> void: _update_button())
-	_world_list.item_activated.connect(func(_index: int) -> void: _request_travel())
 	add_child(_world_list)
-	_travel.text = "Travel (development)"
-	_travel.disabled = true
-	_travel.pressed.connect(_request_travel)
-	add_child(_travel)
+	var hint := Label.new()
+	hint.text = "Walk through a World portal to travel."
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(hint)
 	_current_label.text = "Waiting for World"
 	add_child(_current_label)
 	var member_label := Label.new()
@@ -64,24 +59,7 @@ func _render() -> void:
 		elif not entry["unlocked"]:
 			text += " (Locked)"
 		_world_list.add_item(text)
-	_update_button()
 
 
-func _available(index: int) -> bool:
-	if index < 0 or index >= _catalog.size() or not _catalog[index]["unlocked"]:
-		return false
-	for i in range(_catalog.size()):
-		if _catalog[i]["id"] == _current:
-			return absi(i - index) == 1
-	return false
-
-
-func _update_button() -> void:
-	var selected := _world_list.get_selected_items()
-	_travel.disabled = selected.is_empty() or not _available(selected[0])
-
-
-func _request_travel() -> void:
-	var selected := _world_list.get_selected_items()
-	if not selected.is_empty() and _available(selected[0]):
-		travel_requested.emit(_catalog[selected[0]]["id"])
+func unlocked(index: int) -> bool:
+	return index >= 0 and index < _catalog.size() and _catalog[index]["unlocked"]

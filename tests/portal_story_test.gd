@@ -71,7 +71,7 @@ func _run() -> void:
 	if Fixture.complete("world-1") != OK:
 		_fail("authoritative completion fixture")
 		return
-	if not await _wait(func() -> bool: return _client._world_panel._available(1), "forward unlock"):
+	if not await _wait(func() -> bool: return _client._world_panel.unlocked(1), "forward unlock"):
 		return
 	_recording = true
 	await _hold(0.4)

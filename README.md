@@ -20,7 +20,7 @@ Godot SQLite v4.6 is pinned to the Godot 4.5 compatible upstream release. The in
 
 New accounts enter World 1. A returning account restores its last unlocked World. The development travel button requests an adjacent unlocked destination; actual portals and spatial validation are future work. No client command can unlock a World. The server's internal `complete_grand_dungeon(world_id)` method is reserved for authoritative dungeon completion. A test-only source harness exercises it without adding a production bypass. There is deliberately no playable way to unlock Worlds until the dungeon system exists.
 
-Network: `world.travel` takes only world_id. `world.catalog` broadcasts the configured chain and unlocked flags, `world.changed` goes to the affected player and `world.presence` only to members of that World. Existing chat and /players are global.
+Network: World travel is triggered exclusively by entering a registered non-blocking portal voxel during authoritative character movement. There is no client travel request or menu shortcut; every transfer persists a reciprocal arrival position. `world.catalog` broadcasts the configured chain and unlocked flags, `world.changed` goes to the affected player and `world.presence` only to members of that World. Existing chat and /players are global.
 
 ## Content Studio
 

@@ -116,7 +116,7 @@ func seed_for(world_id: String) -> String:
 	return _worlds[world_id].definition.seed
 
 
-func travel(account_id: String, destination: String, arrival: Variant = null) -> String:
+func travel(account_id: String, destination: String, arrival: Vector3) -> String:
 	var member := player(account_id)
 	if member == null:
 		return "unknown_player"

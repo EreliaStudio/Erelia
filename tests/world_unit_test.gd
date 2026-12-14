@@ -22,13 +22,13 @@ func _run() -> void:
 	if await registry.join("account", "Player") != OK or registry.player("account").world_id != "world-1":
 		_fail("initial membership")
 		return
-	if await registry.travel("account", "world-2") != "world_locked" or (await registry.complete_grand_dungeon("world-2")).get("error") != "world_locked":
+	if await registry.travel("account", "world-2", Vector3(100.5, 8.0, 100.5)) != "world_locked" or (await registry.complete_grand_dungeon("world-2")).get("error") != "world_locked":
 		_fail("locked World")
 		return
 	if (await registry.complete_grand_dungeon("world-1")).get("unlocked") != "world-2" or not (await registry.complete_grand_dungeon("world-1")).is_empty():
 		_fail("unlock idempotence")
 		return
-	if await registry.travel("account", "world-2") != "" or registry.presence("world-1").size() != 0 or registry.presence("world-2") != ["Player"]:
+	if await registry.travel("account", "world-2", Vector3(100.5, 8.0, 100.5)) != "" or registry.presence("world-1").size() != 0 or registry.presence("world-2") != ["Player"]:
 		_fail("transfer membership")
 		return
 	registry.checkpoint("account", "world-2", Vector3(130.5, 9.0, 131.5))
@@ -41,12 +41,13 @@ func _run() -> void:
 	if restored.player("account").saved_position != Vector3(130.5, 9.0, 131.5):
 		_fail("restore position checkpoint")
 		return
-	if await restored.travel("account", "world-1") != "" or await restored.travel("account", "world-2") != "":
+	var new_checkpoint := Vector3(101.5, 8.0, 102.5)
+	if await restored.travel("account", "world-1", Vector3(10.5, 8.0, 10.5)) != "" or await restored.travel("account", "world-2", new_checkpoint) != "":
 		_fail("checkpoint travel fixture")
 		return
 	restored.leave("account")
-	if await restored.join("account", "Player") != OK or restored.player("account").saved_position != null:
-		_fail("travel clears old checkpoint")
+	if await restored.join("account", "Player") != OK or restored.player("account").saved_position != new_checkpoint:
+		_fail("travel replaces the old checkpoint with a required arrival")
 		return
 	var arrival := Vector3(12.5, 15.0, 27.5)
 	if await restored.travel("account", "world-1", Vector3(INF, 0.0, 0.0)) != "invalid_arrival" or restored.player("account").world_id != "world-2":
