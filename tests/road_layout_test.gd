@@ -74,7 +74,11 @@ func _run() -> void:
 	if roads.corridor(Vector2i(100, 100), Vector2i(4600, 4600)).has("error"):
 		_fail("large world candidate")
 		return
-	print("ROAD_LAYOUT_TEST_PASSED samples=", calls[0], " stride=", roads.stride)
+	var sampled_stride := roads.stride
+	if roads.configure(Vector3i.ZERO, large).is_empty() or roads.height_at(Vector2i.ZERO) != 0 or not roads.corridor(start, finish).has("error"):
+		_fail("invalid reconfiguration must clear prior graph")
+		return
+	print("ROAD_LAYOUT_TEST_PASSED samples=", calls[0], " stride=", sampled_stride)
 	quit()
 
 

@@ -18,6 +18,8 @@ var _graph := AStar2D.new()
 func configure(size: Vector3i, sample: Callable) -> String:
 	_graph.clear()
 	heights.clear()
+	stride = 0
+	grid = Vector2i.ZERO
 	dimensions = Vector2i(size.x, size.z)
 	if size.x <= 0 or size.y <= 0 or size.z <= 0 or not sample.is_valid():
 		return "Invalid road terrain dimensions or sampler."
