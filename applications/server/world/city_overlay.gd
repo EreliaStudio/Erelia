@@ -2,6 +2,7 @@ extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
@@ -13,6 +14,8 @@ var markers: Dictionary = {}
 var parcels: Dictionary = {}
 var exits: Array[Dictionary] = []
 var wall_modules: Array[Dictionary] = []
+var street_links: Array[Dictionary] = []
+var unconnected_lots := 0
 var _access_columns: Dictionary = {}
 var _sample: Callable
 var _parcel_levels: Dictionary = {}
@@ -30,6 +33,8 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	parcels.clear()
 	exits.clear()
 	wall_modules.clear()
+	street_links.clear()
+	unconnected_lots = 0
 	_columns.clear()
 	_access_columns.clear()
 	_parcel_levels.clear()
@@ -75,7 +80,6 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_place(prefab, lot, id, interactions.get(id, {}), int(_parcel_levels[lot]))
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
-			_connect_lots(lots)
 			var routes := Access.plan(_columns, _bounds, elevation, _sample, _road_height)
 			if include_walls:
 				_walls(content, level, routes, terrain.seed)
@@ -121,37 +125,17 @@ func _road_height(point: Vector2i) -> int:
 
 
 func _streets(lots: Array[Rect2i]) -> void:
-	for lot in lots:
-		_ground(lot.grow(3), "voxels/dirt-block.json")
-	# Normally the frontier policy already guarantees an adjacent parcel.
-	# Demolition can disconnect a district; keep the remaining lots connected.
-	var remaining := lots.duplicate()
-	remaining.sort_custom(func(a: Rect2i, b: Rect2i) -> bool:
-		return a.position.y < b.position.y or (a.position.y == b.position.y and a.position.x < b.position.x))
-	var connected: Array[Rect2i] = [remaining.pop_front()]
-	while not remaining.is_empty():
-		var best_index := 0
-		var best_origin := connected[0]
-		var best_distance := 2147483647
-		for origin in connected:
-			for i in range(remaining.size()):
-				var target: Rect2i = remaining[i]
-				var dx := maxi(0, maxi(origin.position.x - target.end.x, target.position.x - origin.end.x))
-				var dz := maxi(0, maxi(origin.position.y - target.end.y, target.position.y - origin.end.y))
-				if dx + dz < best_distance:
-					best_index = i
-					best_origin = origin
-					best_distance = dx + dz
-		var target: Rect2i = remaining.pop_at(best_index)
-		if not best_origin.grow(3).intersects(target.grow(3)):
-			_link(best_origin.get_center(), target.get_center())
-		connected.append(target)
-
-
-func _link(a: Vector2i, b: Vector2i) -> void:
-	var road := "voxels/dirt-block.json"
-	_ground(Rect2i(mini(a.x, b.x) - 3, a.y - 3, absi(a.x - b.x) + 7, 7), road)
-	_ground(Rect2i(b.x - 3, mini(a.y, b.y) - 3, 7, absi(a.y - b.y) + 7), road)
+	var plan := Streets.plan(lots, _parcel_levels, _bounds, _sample)
+	street_links.assign(plan["links"])
+	unconnected_lots = int(plan["unconnected"])
+	for point: Vector2i in plan["columns"]:
+		var road: Dictionary = plan["columns"][point]
+		var code: int = _codes["voxels/dirt-block.json"]
+		if road["shape"] == "stair":
+			code = int(_codes["voxels/stone-stair.json"]) + int(road["orientation"])
+		var profile := _profile(point, int(road["height"]), code)
+		profile["shape"] = road["shape"]
+		_columns[point] = profile
 
 
 func _entry_path(prefab: Dictionary, lot: Rect2i, height: int) -> void:
@@ -161,57 +145,6 @@ func _entry_path(prefab: Dictionary, lot: Rect2i, height: int) -> void:
 	var point := Prefab.coordinate(prefab["markers"]["entrance"]) - anchor
 	var door := lot.get_center() + Vector2i(point.x, point.z)
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json", height)
-
-
-# Join facing parcels with two-wide stairs when the available street
-# length and local earthwork budget permit. Otherwise retain natural relief.
-func _connect_lots(lots: Array[Rect2i]) -> void:
-	for i in range(lots.size()):
-		for j in range(i + 1, lots.size()):
-			var a := lots[i]
-			var b := lots[j]
-			if a.end.x <= b.position.x or b.end.x <= a.position.x:
-				var left := a if a.end.x <= b.position.x else b
-				var right := b if left == a else a
-				var first := maxi(left.position.y, right.position.y) + 2
-				var last := mini(left.end.y, right.end.y) - 2
-				if last > first:
-					_connect_gap(Vector2i(left.end.x - 1, (first + last) / 2), Vector2i(right.position.x, (first + last) / 2), int(_parcel_levels[left]), int(_parcel_levels[right]))
-			elif a.end.y <= b.position.y or b.end.y <= a.position.y:
-				var top := a if a.end.y <= b.position.y else b
-				var bottom := b if top == a else a
-				var first := maxi(top.position.x, bottom.position.x) + 2
-				var last := mini(top.end.x, bottom.end.x) - 2
-				if last > first:
-					_connect_gap(Vector2i((first + last) / 2, top.end.y - 1), Vector2i((first + last) / 2, bottom.position.y), int(_parcel_levels[top]), int(_parcel_levels[bottom]))
-
-
-func _connect_gap(a: Vector2i, b: Vector2i, start_height: int, end_height: int) -> void:
-	var distance := absi(b.x - a.x) + absi(b.y - a.y)
-	var delta := end_height - start_height
-	if distance < 2 or distance > 25 or absi(delta) >= distance:
-		return
-	var direction := Vector2i(signi(b.x - a.x), signi(b.y - a.y))
-	var side := Vector2i(-direction.y, direction.x)
-	var orientation := Access.DIRECTIONS.find(direction if delta >= 0 else -direction)
-	var changes: Dictionary = {}
-	for i in range(1, distance):
-		var previous := start_height + roundi(float(delta) * (i - 1) / (distance - 1))
-		var next := start_height + roundi(float(delta) * i / (distance - 1))
-		var height := maxi(previous, next)
-		var code: int = _codes["voxels/dirt-block.json"] if previous == next else int(_codes["voxels/stone-stair.json"]) + orientation
-		for offset in range(2):
-			var point := a + direction * i + side * offset
-			if not _columns.has(point):
-				return
-			var natural := int(_sample.call(point.x, point.y)["height"])
-			if natural <= 0 or absi(natural - height) > 3:
-				return
-			for lot in _parcel_levels:
-				if lot.has_point(point):
-					return
-			changes[point] = _profile(point, height, code)
-	_columns.merge(changes, true)
 
 
 func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String) -> void:
@@ -245,10 +178,12 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			if kind != "gate" and protected.has(column):
 				continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
-			if code != 0 and not protected.has(column) and point.y == height:
+			# Step the wall base with the local street, never overwrite a stair.
+			if kind != "gate":
 				var ground := _road_height(column)
-				if ground > 0:
-					_columns[column] = _profile(column, height, _codes["voxels/dirt-block.json"])
+				if ground <= 0:
+					continue
+				point.y += ground - height
 			_cell(point, code)
 
 

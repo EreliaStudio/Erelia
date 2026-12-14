@@ -6,6 +6,7 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const Definition = preload("res://applications/server/world/city_definition.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
 const State = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
@@ -13,6 +14,9 @@ const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _street_flights():
+		_fail("level streets and continuous stair flights")
+		return
 	if not _local_terraces():
 		_fail("local parcel levels and terrain-preserving roads")
 		return
@@ -140,20 +144,54 @@ class TerracedTerrain extends RefCounted:
 			return {"height": 40 if x < 146 else 46, "bottom": 8}
 
 
+func _street_flights() -> bool:
+	var sample := func(x: int, _z: int) -> Dictionary: return {"height": 40 if x < 20 else 46}
+	var bounds := Rect2i(0, 0, 64, 64)
+	var lots: Array[Rect2i] = [Rect2i(4, 8, 10, 12), Rect2i(26, 8, 10, 12)]
+	var levels := {lots[0]: 40, lots[1]: 46}
+	var plan := Streets.plan(lots, levels, bounds, sample)
+	if plan["unconnected"] != 0 or plan["links"].size() != 1 or plan["links"][0]["stairs"] != 6:
+		return false
+	var link: Dictionary = plan["links"][0]
+	var start: Vector2i = link["from"]
+	var finish: Vector2i = link["to"]
+	var stairs := 0
+	var previous := 40
+	for x in range(start.x + 1, finish.x):
+		var p := Vector2i(x, start.y)
+		var column: Dictionary = plan["columns"][p]
+		var height := int(column["height"])
+		for offset in range(-2, 3):
+			var other: Dictionary = plan["columns"][p + Vector2i(0, offset)]
+			if other["height"] != height or other["shape"] != column["shape"]:
+				return false
+		if column["shape"] == "stair":
+			if height != previous + 1 or column["orientation"] != 0:
+				return false
+			stairs += 1
+		elif height != previous:
+			return false
+		previous = height
+	if previous != 46 or stairs != 6:
+		return false
+	var reverse := Streets.flight(finish, start, 46, 40, lots, bounds, sample)
+	return not reverse.is_empty() and reverse["stairs"] == 6 and plan == Streets.plan(lots, levels, bounds, sample)
+
+
 func _local_terraces() -> bool:
 	var terrain := TerracedTerrain.new()
 	terrain.codes = Chunk.catalog("res://content")["codes"]
 	var content := Definition.load_file("res://content")
 	var state := State.initial()
-	state["buildings"] = {"guild-hall": {"level": 2, "position": [112, 112]}, "forge": {"level": 2, "position": [148, 120]}}
+	state["buildings"] = {"guild-hall": {"level": 2, "position": [112, 112]}, "forge": {"level": 2, "position": [156, 120]}}
 	var overlay := Overlay.new()
 	overlay.compose(terrain, content, state, false)
 	if overlay.parcels["guild-hall"]["elevation"] != 40 or overlay.parcels["forge"]["elevation"] != 46:
 		return false
-	if overlay.surface_at(150, 128, 46) != 46 or overlay.surface_at(146, 115, 46) != 46:
+	if overlay.surface_at(158, 128, 46) != 46 or overlay.unconnected_lots != 0 or overlay.street_links.size() != 1:
 		return false
 	var sample := terrain.column_sampler()
-	if Layout.preparation_cost(Rect2i(148, 120, 16, 16), sample, 40) != 0:
+	if Layout.preparation_cost(Rect2i(156, 120, 16, 16), sample, 40) != 0:
 		return false
 	if not overlay.markers.has("forge:anvil"):
 		return false
@@ -238,7 +276,7 @@ func _access_profiles() -> bool:
 			if column["shape"] == "flat":
 				continue
 			transitions += 1
-			if column["orientation"] != (0 if delta > 0 else 2) or column["shape"] != ("stair" if absi(delta) > 2 else "slope"):
+			if column["orientation"] != (0 if delta > 0 else 2) or column["shape"] != "stair":
 				return false
 		if transitions != absi(delta) * Access.WIDTH:
 			return false

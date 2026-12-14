@@ -3,6 +3,7 @@ extends RefCounted
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const State = preload("res://applications/server/world/city_state.gd")
 const Definition = preload("res://applications/server/world/city_definition.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
@@ -71,7 +72,7 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		var level := int(levels.get(id, 0))
 		if level == 0:
 			continue
-		var candidate := State.set_level(state, content["data"], hall, bounds, id, level, cost)
+		var candidate := State.set_level(state, content["data"], hall, bounds, id, level, cost, Streets.TERRACED_GAP if terrain.floating else 4)
 		if candidate.has("error"):
 			return {"error": "%s: %s" % [id, candidate["error"]]}
 		state = candidate["state"]
@@ -135,7 +136,7 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 		var z := float(p.y)
 		var right := minf(x + stride, region.end.x)
 		var back := minf(z + stride, region.end.y)
-		var h := float(column["height"])
+		var h := _archive_surface(terrain, column)
 		var b := float(column["bottom"])
 		var color := _terrain_color(str(column.get("dominant", "")), h, terrain.dimensions.y)
 		if column.has("code"):
@@ -147,7 +148,7 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 		faces += 1
 		for i in range(4):
 			var neighbor: Dictionary = samples.get(point + DIRECTIONS[i], {})
-			var low := b if neighbor.is_empty() else maxf(b, float(neighbor["height"]))
+			var low := b if neighbor.is_empty() else maxf(b, _archive_surface(terrain, neighbor))
 			if low >= h:
 				continue
 			var a: Vector3 = corners[i]
@@ -162,6 +163,12 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	surface.set_material(material)
 	return surface.commit()
+
+
+static func _archive_surface(terrain: Terrain, column: Dictionary) -> float:
+	var code := int(column.get("code", 0))
+	var stair := int(terrain.codes["voxels/stone-stair.json"])
+	return float(column["height"]) - (1.0 if code >= stair and code < stair + 8 else 0.0)
 
 
 static func _terrain_color(biome: String, height: float, ceiling: int) -> Color:
@@ -316,4 +323,23 @@ static func city_meshes(root: String, overlay: Overlay, references: Array, origi
 					return resolved
 				groups[code] = {"mesh": Builder.build(resolved["shape"], root, resolved["materials"], (code - 1) % 8), "positions": []}
 			groups[code]["positions"].append(point)
+	# Column overlays are not explicit prefab cells. Add their true stair
+	# meshes once per horizontal position, at the same height as live chunks.
+	var catalog := Chunk.catalog(root)
+	var stair: int = catalog["codes"]["voxels/stone-stair.json"]
+	var profiles := columns(overlay)
+	for point: Vector2i in profiles:
+		var profile: Dictionary = profiles[point]
+		var code := int(profile["code"])
+		if code < stair or code >= stair + 8:
+			continue
+		if not groups.has(code):
+			var loaded := JsonFile.read(root.path_join(references[(code - 1) / 8]))
+			if loaded.has("error"):
+				return loaded
+			var resolved := Voxel.resolve(root, loaded["data"])
+			if resolved.has("error"):
+				return resolved
+			groups[code] = {"mesh": Builder.build(resolved["shape"], root, resolved["materials"], (code - 1) % 8), "positions": []}
+		groups[code]["positions"].append(Vector3(point.x + 0.5, int(profile["height"]) - 0.5, point.y + 0.5) - origin)
 	return {"groups": groups}

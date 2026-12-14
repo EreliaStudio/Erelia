@@ -99,7 +99,7 @@ func _run() -> void:
 		if decorated and int(panel._scenario["decoration_count"]) <= 0:
 			_fail("Decorated archive has no natural prefabs: " + file)
 			return
-		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "city_file": city_file, "biome": data["biomes"][0], "world": data, "server_seed": world_seed, "world_seed": scenario["seed"], "building_levels": LEVELS, "options": options, "sample_stride": panel._scenario["stride"], "decoration_count": panel._scenario["decoration_count"], "sha256": FileAccess.get_sha256(path)})
+		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "city_file": city_file, "biome": data["biomes"][0], "world": data, "server_seed": world_seed, "world_seed": scenario["seed"], "building_levels": LEVELS, "options": options, "sample_stride": panel._scenario["stride"], "decoration_count": panel._scenario["decoration_count"], "street_links": scenario["overlay"].street_links, "unconnected_lots": scenario["overlay"].unconnected_lots, "sha256": FileAccess.get_sha256(path)})
 		count += 1
 		print("BIOME_EXPORT ", filename)
 		await process_frame

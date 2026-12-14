@@ -24,6 +24,8 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 			var height := int(local_height.call(point)) if local_height.is_valid() else elevation
 			if height <= 0:
 				continue
+			if local_height.is_valid() and not _flat_gate(footprint, point, direction, height, local_height):
+				continue
 			var candidate := _route(footprint, bounds, height, sample, point, direction)
 			if not candidate.is_empty():
 				candidate["elevation"] = height
@@ -42,6 +44,16 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 		if _available(candidate, result, occupied, EXTRA_GATE_SPACING):
 			_select(candidate, result, occupied)
 	return result
+
+
+static func _flat_gate(footprint: Dictionary, point: Vector2i, direction: Vector2i, height: int, local_height: Callable) -> bool:
+	var side := Vector2i(-direction.y, direction.x)
+	for depth in range(2):
+		for offset in range(-2, 3):
+			var p := point - direction * depth + side * offset
+			if not footprint.has(p) or int(local_height.call(p)) != height or footprint[p].get("shape", "flat") != "flat":
+				return false
+	return true
 
 
 static func _before(a: Dictionary, b: Dictionary) -> bool:
@@ -125,7 +137,7 @@ static func _profile(point: Vector2i, direction: Vector2i, rows: Array[Array], e
 	var length := rows.size()
 	var orientation := DIRECTIONS.find(direction if rise > 0 else -direction)
 	var score := length * 5 + absi(delta) * 4
-	var transition := "flat" if delta == 0 else ("slope" if absi(delta) <= 2 else "stair")
+	var transition := "flat" if delta == 0 else "stair"
 	for distance in range(1, length + 1):
 		var previous := elevation + rise * clampi(distance - 2, 0, absi(delta))
 		var next := elevation + rise * clampi(distance - 1, 0, absi(delta))
