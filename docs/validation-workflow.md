@@ -8,8 +8,18 @@ The Godot workflow runs independent jobs in parallel on the same commit:
 - World generation and biome exports: whole-world preview, small worlds, generation settings and comparable biome PNGs.
 - Build and test installed applications: existing packaging, exported client/server/studio applications, installed content and real exported Linux server tests.
 
-The original `validate` check is an aggregate gate. It fails unless all five jobs succeed, including packaging. Each job has its own bounded timeout; no test or evidence export is skipped. Packaged artifacts are CI evidence until the aggregate check succeeds. The Go account gateway workflow remains a separate required validation.
+The original `validate` check is an aggregate gate. It fails unless all five jobs succeed, including packaging. Each job has its own bounded timeout; no test or evidence export is skipped. Generated packages and evidence are temporary runner files unless explicitly requested. The Go account gateway workflow remains a separate required validation.
 
 All Godot jobs share the pinned setup action, including checksum verification, SQLite installation and project import. Only the packaging job downloads export templates. Each job has an isolated workspace; artifact names remain unchanged.
 
 This structure avoids a single long biome export delaying or preventing application packaging, while keeping all existing test commands. It may use more total runner time than a serial job, but shortens the critical path and makes regressions easier to locate.
+
+## Artifact publication and retention
+
+Ordinary pushes and pull requests run every existing test and compile/package validation step, including PNG generation and graphical checks. They do not upload downloadable artifacts. Temporary files disappear with the GitHub-hosted runner. This does not disable tests or reduce their assertions.
+
+To request downloadable output, open Actions → Validate and package Erelia → Run workflow, select the desired branch and enable `publish_evidence` and/or `publish_packages`. Both default to false. For the Go account executable, use Build and test Erelia Account Server with `publish_packages`. Manually run Export biome world PNGs for full-resolution biome archives (chunk count and seed remain configurable); that workflow has no automatic push trigger. The matrix's intermediate artifacts and collected archive all expire after one day.
+
+All requested CI artifacts expire after one day. Download useful review evidence promptly. Durable released binaries belong in GitHub Releases, not the Actions artifact store. Existing artifacts are not retroactively affected by retention settings. Do not treat skipped upload steps as skipped tests.
+
+The automatic test commands, job dependencies and aggregate check are unchanged. Standard CI still generates its existing PNG fixtures locally to validate actual output; no change to their rendering resolution or test coverage is made here.
