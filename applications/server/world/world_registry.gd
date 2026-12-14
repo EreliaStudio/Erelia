@@ -40,7 +40,11 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 		var definition := Definition.new(id, label, seed, config, flags)
 		_worlds[id] = World.new(definition)
 		fingerprints[id] = definition.fingerprint()
-	return _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
+	var error := _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
+	if error == OK:
+		for id in _worlds:
+			_worlds[id].city_state = _state.city_state(id)
+	return error
 
 
 func join(account_id: String, label: String) -> Error:
@@ -156,3 +160,10 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 	if result != OK:
 		return {"error": "storage_unavailable"}
 	return {"unlocked": next}
+
+
+func save_city(world_id: String, candidate: Dictionary) -> Error:
+	var error := await _state.save_city(world_id, candidate)
+	if error == OK:
+		_worlds[world_id].city_state = candidate
+	return error

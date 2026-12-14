@@ -3,6 +3,7 @@ extends RefCounted
 const Definition = preload("res://applications/server/world/world_definition.gd")
 const Player = preload("res://applications/server/world/player.gd")
 
+var city_state: Dictionary = {}
 var definition: Definition
 var members: Dictionary[String, Player] = {}
 

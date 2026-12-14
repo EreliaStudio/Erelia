@@ -5,16 +5,12 @@
     "guild-hall": [
       {
         "prefab": "prefabs/city-guild-hall-1.json",
-        "cost": {
-          "wood": 10
-        },
+        "cost": {},
         "requires": {}
       },
       {
         "prefab": "prefabs/city-guild-hall-2.json",
-        "cost": {
-          "wood": 20
-        },
+        "cost": {},
         "requires": {
           "forge": 1,
           "workshop": 1,
@@ -25,48 +21,36 @@
     "forge": [
       {
         "prefab": "prefabs/city-forge-1.json",
-        "cost": {
-          "wood": 10
-        },
+        "cost": {},
         "requires": {}
       },
       {
         "prefab": "prefabs/city-forge-2.json",
-        "cost": {
-          "wood": 20
-        },
+        "cost": {},
         "requires": {}
       }
     ],
     "workshop": [
       {
         "prefab": "prefabs/city-workshop-1.json",
-        "cost": {
-          "wood": 10
-        },
+        "cost": {},
         "requires": {}
       },
       {
         "prefab": "prefabs/city-workshop-2.json",
-        "cost": {
-          "wood": 20
-        },
+        "cost": {},
         "requires": {}
       }
     ],
     "mage-tower": [
       {
         "prefab": "prefabs/city-mage-tower-1.json",
-        "cost": {
-          "wood": 10
-        },
+        "cost": {},
         "requires": {}
       },
       {
         "prefab": "prefabs/city-mage-tower-2.json",
-        "cost": {
-          "wood": 20
-        },
+        "cost": {},
         "requires": {}
       }
     ]

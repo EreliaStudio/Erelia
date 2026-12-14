@@ -5,44 +5,40 @@ const Definition = preload("res://applications/server/world/city_definition.gd")
 
 
 static func initial() -> Dictionary:
-	return {"version": 1, "buildings": {}, "projects": {}}
+	return {"version": 1, "buildings": {}}
 
 
 static func level(state: Dictionary, id: String) -> int:
 	return int(state["buildings"].get(id, {}).get("level", 0))
 
 
-# Pure planning operation. The caller must debit actual inventory and persist
-# the candidate in one transaction before publishing it to observers.
-# Never expose this as a network endpoint accepting invented resources.
-static func contribute(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, resource: String, quantity: int) -> Dictionary:
+static func construction_error(state: Dictionary, definition: Dictionary, id: String) -> String:
 	var catalog: Dictionary = definition["buildings"]
-	if not catalog.has(id) or quantity <= 0:
-		return {"error": "invalid_contribution"}
+	if not catalog.has(id):
+		return "unknown_building"
 	var current := level(state, id)
-	var target := current + 1
 	var levels: Array = catalog[id]
-	if target > levels.size():
-		return {"error": "maximum_level"}
-	if id != Definition.HALL and target > level(state, Definition.HALL):
-		return {"error": "hall_level_required"}
+	if current >= levels.size():
+		return "maximum_level"
+	if id != Definition.HALL and current + 1 > level(state, Definition.HALL):
+		return "hall_level_required"
 	var rule: Dictionary = levels[current]
 	for prerequisite in rule["requires"]:
 		if level(state, prerequisite) < int(rule["requires"][prerequisite]):
-			return {"error": "missing_prerequisite"}
-	if not rule["cost"].has(resource):
-		return {"error": "unexpected_resource"}
+			return "missing_prerequisite"
+	if not rule["cost"].is_empty():
+		return "inventory_not_available"
+	return ""
+
+
+# Cost-free construction is an explicit content rule, not an inventory bypass.
+# Return a candidate; only publish after successful persistent storage.
+static func construct(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String) -> Dictionary:
+	var error := construction_error(state, definition, id)
+	if not error.is_empty():
+		return {"error": error}
+	var current := level(state, id)
 	var candidate := state.duplicate(true)
-	var projects: Dictionary = candidate["projects"]
-	var paid: Dictionary = projects.get(id, {})
-	var accepted := mini(quantity, int(rule["cost"][resource]) - int(paid.get(resource, 0)))
-	if accepted <= 0:
-		return {"error": "resource_already_funded"}
-	paid[resource] = int(paid.get(resource, 0)) + accepted
-	projects[id] = paid
-	for key in rule["cost"]:
-		if int(paid.get(key, 0)) < int(rule["cost"][key]):
-			return {"state": candidate, "accepted": accepted, "completed": false}
 	var buildings: Dictionary = candidate["buildings"]
 	if current == 0:
 		var parcel := hall
@@ -54,11 +50,10 @@ static func contribute(state: Dictionary, definition: Dictionary, hall: Rect2i, 
 			parcel = Layout.find_site(hall, occupied, bounds, 32)
 		if not parcel.has_area() or not bounds.encloses(parcel):
 			return {"error": "no_available_parcel"}
-		buildings[id] = {"level": target, "position": [parcel.position.x, parcel.position.y]}
+		buildings[id] = {"level": 1, "position": [parcel.position.x, parcel.position.y]}
 	else:
-		buildings[id]["level"] = target
-	projects.erase(id)
-	return {"state": candidate, "accepted": accepted, "completed": true}
+		buildings[id]["level"] = current + 1
+	return {"state": candidate}
 
 
 static func rectangle(building: Dictionary, size: Vector2i) -> Rect2i:
