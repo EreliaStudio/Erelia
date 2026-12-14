@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_evidence:
-        description: Publish graphical test evidence (expires after one day)
+        description: Generate and publish graphical test evidence (expires after one day)
         type: boolean
         default: false
       publish_packages:
@@ -43,6 +43,7 @@ jobs:
       - name: Test local hosting and direct joins before world generation
         run: python3 tests/run_network.py "$GODOT" --hosting-only
       - name: Capture actual hosting menus
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           mkdir -p build/evidence
           touch build/.gdignore
@@ -54,6 +55,18 @@ jobs:
           name: Erelia-Hosting-Menus
           path: build/evidence/
           if-no-files-found: warn
+      - name: Assert no automatic evidence images
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d build ]; then
+            images=$(find build -type f \( -iname '*.png' -o -iname '*.gif' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -print)
+            if [ -n "$images" ]; then
+              printf 'Unexpected generated evidence images:\n%s\n' "$images"
+              exit 1
+            fi
+          fi
   gameplay:
     name: Gameplay and network regressions
     runs-on: ubuntu-latest
@@ -74,6 +87,9 @@ jobs:
           grep -q CITY_OVERLAY_TEST_PASSED town-overlay.log
           if grep -E "SCRIPT ERROR|Parse Error" town-overlay.log; then exit 1; fi
       - name: Test progressive town story in the real client
+        run: python3 tests/run_network.py "$GODOT" --town-only
+      - name: Capture progressive town story
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           mkdir -p build/town-evidence
           touch build/.gdignore
@@ -150,16 +166,31 @@ jobs:
           "$GODOT" --headless --script tests/city_commands_test.gd 2>&1 | tee city-commands.log
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
+      - name: Test physical traversal through locked and unlocked portals
+        run: python3 tests/run_network.py "$GODOT" --portal-only
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
+      - name: Assert no automatic evidence images
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d build ]; then
+            images=$(find build -type f \( -iname '*.png' -o -iname '*.gif' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -print)
+            if [ -n "$images" ]; then
+              printf 'Unexpected generated evidence images:\n%s\n' "$images"
+              exit 1
+            fi
+          fi
   visuals:
-    name: Visual regression captures
+    name: Geometry and physics regressions
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-godot
-      - name: Test natural terrace ramps
+      - name: Capture natural terrace ramps
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           set -o pipefail
           mkdir -p build/evidence
@@ -183,6 +214,7 @@ jobs:
           grep TRIANGLE_COUNT physics.log > build/evidence/triangle-counts.txt
           if grep -E "SCRIPT ERROR|Parse Error" physics.log; then exit 1; fi
       - name: Capture account and server selection menus
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           mkdir -p build/evidence
           touch build/.gdignore
@@ -200,14 +232,33 @@ jobs:
           name: Erelia-Visual-Evidence
           path: build/evidence/
           if-no-files-found: warn
+      - name: Assert no automatic evidence images
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d build ]; then
+            images=$(find build -type f \( -iname '*.png' -o -iname '*.gif' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -print)
+            if [ -n "$images" ]; then
+              printf 'Unexpected generated evidence images:\n%s\n' "$images"
+              exit 1
+            fi
+          fi
   world_exports:
-    name: World generation and biome exports
+    name: World generation and optional biome exports
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-godot
+      - name: Test whole-world generation without images
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/world_generation_test.gd 2>&1 | tee world-generation.log
+          grep -q WORLD_GENERATION_TEST_PASSED world-generation.log
+          if grep -E "SCRIPT ERROR|Parse Error" world-generation.log; then exit 1; fi
       - name: Test whole-world example generation and PNG exports
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           set -o pipefail
           mkdir -p build/world-generation-evidence
@@ -222,7 +273,14 @@ jobs:
           name: Erelia-World-Generation-Evidence
           path: build/world-generation-evidence/
           if-no-files-found: warn
+      - name: Test small-world metadata with independent seeds and dimensions
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/small_world_exports.gd -- --metadata-only 2>&1 | tee small-world-metadata.log
+          grep -q SMALL_WORLD_METADATA_PASSED small-world-metadata.log
+          if grep -E "SCRIPT ERROR|Parse Error" small-world-metadata.log; then exit 1; fi
       - name: Export small worlds with independent seeds and dimensions
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           set -o pipefail
           mkdir -p build/small-world-exports
@@ -240,6 +298,13 @@ jobs:
       - name: Test world generation feature checkboxes
         run: |
           set -o pipefail
+          "$GODOT" --headless --script tests/world_generation_options_test.gd 2>&1 | tee world-generation-options.log
+          grep -q WORLD_GENERATION_OPTIONS_PASSED world-generation-options.log
+          if grep -E "SCRIPT ERROR|Parse Error" world-generation-options.log; then exit 1; fi
+      - name: Capture world generation feature options
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
+        run: |
+          set -o pipefail
           mkdir -p build/world-generation-options
           touch build/.gdignore
           xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_generation_options_test.gd 2>&1 | tee world-generation-options.log
@@ -252,7 +317,14 @@ jobs:
           name: Erelia-World-Generation-Options
           path: build/world-generation-options/
           if-no-files-found: warn
+      - name: Test world composition for all bundled biomes without images
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/world_biome_exports.gd -- --metadata-only 2>&1 | tee biome-metadata.log
+          grep -q WORLD_BIOME_METADATA_PASSED biome-metadata.log
+          if grep -E "SCRIPT ERROR|Parse Error" biome-metadata.log; then exit 1; fi
       - name: Export comparable worlds for all bundled biomes
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
           set -o pipefail
           mkdir -p build/world-biome-exports
@@ -267,6 +339,18 @@ jobs:
           name: Erelia-World-Biome-PNG
           path: build/world-biome-exports/
           if-no-files-found: warn
+      - name: Assert no automatic evidence images
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d build ]; then
+            images=$(find build -type f \( -iname '*.png' -o -iname '*.gif' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -print)
+            if [ -n "$images" ]; then
+              printf 'Unexpected generated evidence images:\n%s\n' "$images"
+              exit 1
+            fi
+          fi
   package:
     name: Build and test installed applications
     runs-on: ubuntu-latest

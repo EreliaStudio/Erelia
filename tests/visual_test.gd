@@ -118,6 +118,8 @@ func _chat_ready() -> bool:
 
 func _capture(name: String) -> void:
 	await process_frame
+	if DisplayServer.get_name() == "headless":
+		return
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	if image == null or image.save_png("res://build/evidence/" + name + ".png") != OK:

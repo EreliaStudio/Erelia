@@ -1,17 +1,5 @@
 name: Portal gameplay evidence
 on:
-  push:
-    branches:
-      - 'feat/v0.0.13-portals-and-roads'
-  pull_request:
-    paths:
-      - 'shared/voxel/portal*'
-      - 'tests/portal*'
-      - 'applications/server/world/exploration*'
-      - 'applications/server/server.gd'
-      - 'applications/client/chat_view.gd'
-      - 'tests/run_network.py'
-      - '.github/workflows/portal-evidence.yml'
   workflow_dispatch:
 permissions:
   contents: read

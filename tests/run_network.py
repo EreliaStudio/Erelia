@@ -184,8 +184,6 @@ with tempfile.TemporaryDirectory() as temp:
                     with sqlite3.connect(path) as state:
                         assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                         assert state.execute("SELECT account_id FROM players").fetchall() == [(env["TEST_ACCOUNT_0"],)]
-        if hosting_only and not visual:
-            sys.exit(0)
         if town_only:
             env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
             env["ERELIA_STREAM_RADIUS_XZ"] = "4"
@@ -206,12 +204,17 @@ with tempfile.TemporaryDirectory() as temp:
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
+        if hosting_only and not visual:
+            check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env)
+            sys.exit(0)
         if portal_only:
-            (root / "build/portal-evidence/frames").mkdir(parents=True, exist_ok=True)
+            if visual:
+                (root / "build/portal-evidence/frames").mkdir(parents=True, exist_ok=True)
             check_script("tests/portal_story_test.gd", "PORTAL_STORY_TEST_PASSED", env, graphical=visual)
             sys.exit(0)
         if town_only:
-            (root / "build/town-evidence").mkdir(parents=True, exist_ok=True)
+            if visual:
+                (root / "build/town-evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/town_story_test.gd", "TOWN_STORY_TEST_PASSED", env, graphical=visual)
             stop(server_a)
             start(server_commands["A"], "town-restart", "SERVER_READY", server_envs["A"])

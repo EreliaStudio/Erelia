@@ -11,6 +11,10 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	var metadata_only := "--metadata-only" in OS.get_cmdline_user_args()
+	if not metadata_only and DisplayServer.get_name() == "headless":
+		_fail("Graphical rendering is required for PNG exports.")
+		return
 	root.size = Vector2i(1440, 900)
 	var studio := Studio.new()
 	root.add_child(studio)
@@ -30,6 +34,7 @@ func _run() -> void:
 	]
 	var manifest: Array = []
 	var previous_meadow := ""
+	var previous_heights: Array[int] = []
 	for item in cases:
 		var size: Vector2i = item["size"]
 		var index := panel._size_preset.get_item_index(size.x)
@@ -60,6 +65,23 @@ func _run() -> void:
 		if scenario["overlay"].patches.is_empty() == bool(item["city"]):
 			_fail("city option mismatch")
 			return
+		if metadata_only:
+			var sampler := terrain.column_sampler(false)
+			var heights: Array[int] = []
+			for z in range(1, 16):
+				for x in range(1, 16):
+					var column: Dictionary = sampler.call(int(terrain.dimensions.x * x / 16), int(terrain.dimensions.z * z / 16))
+					heights.append(int(column["height"]))
+			if heights.max() <= 0:
+				_fail("empty world terrain metadata")
+				return
+			if item["id"] == "32x32-meadow-city":
+				previous_heights = heights
+			elif item["id"] == "32x32-meadow-other-seed" and heights == previous_heights:
+				_fail("independent seeds produced identical terrain metadata")
+				return
+			print("SMALL_WORLD_METADATA ", item["id"])
+			continue
 		var start := Time.get_ticks_msec()
 		await panel.render_archive(scenario, false, panel._selected_resolution())
 		var filename: String = item["id"] + ".png"
@@ -88,6 +110,10 @@ func _run() -> void:
 		manifest.append({"file": filename, "chunks": [size.x, size.y], "world": scenario["world"], "server_seed": item["seed"], "world_seed": scenario["seed"], "configuration": scenario["configuration"], "sample_stride": panel._scenario["stride"], "duration_ms": Time.get_ticks_msec() - start, "sha256": hash})
 		print("SMALL_WORLD_EXPORT ", filename)
 		await process_frame
+	if metadata_only:
+		print("SMALL_WORLD_METADATA_PASSED")
+		quit(0)
+		return
 	var file := FileAccess.open(OUTPUT + "manifest.json", FileAccess.WRITE)
 	if file == null:
 		_fail("manifest")
