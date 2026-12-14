@@ -3,6 +3,7 @@ extends RefCounted
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const DEFAULT_PREFAB := "prefabs/world-portal.json"
+const PORTAL_VOXEL := "voxels/portal.json"
 const SAMPLE_COUNT := 512
 const CLEARANCE := 2
 
@@ -31,8 +32,14 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			if point.x == marker.x and point.z == marker.z:
 				if point.y == marker.y - 1 and cell["voxel"] == Prefab.AIR:
 					return {"error": "Portal marker has no floor."}
-				if point.y >= marker.y and point.y < marker.y + CLEARANCE and cell["voxel"] != Prefab.AIR:
+				if point.y >= marker.y and point.y < marker.y + CLEARANCE and cell["voxel"] != Prefab.AIR and (name == "arrival" or cell["voxel"] != PORTAL_VOXEL):
 					return {"error": "Portal marker is obstructed."}
+	var trigger_count := 0
+	for cell: Dictionary in prefab["cells"]:
+		if cell["voxel"] == PORTAL_VOXEL:
+			trigger_count += 1
+	if trigger_count == 0:
+		return {"error": "Portal prefab requires at least one portal voxel."}
 	if dimensions.x < size.x or dimensions.z < size.z or dimensions.y < size.y:
 		return {"error": "World is too small for the portal prefab."}
 	var random := RandomNumberGenerator.new()
@@ -108,7 +115,12 @@ static func _portal(id: String, destination: String, site: Dictionary, prefab: D
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var arrival := origin + Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
 	var interaction := origin + Prefab.coordinate(prefab["markers"]["interaction"]) - anchor
+	var trigger_cells: Array[Vector3i] = []
+	for cell: Dictionary in Prefab.placement(prefab, origin, 0):
+		if cell["voxel"] == PORTAL_VOXEL:
+			trigger_cells.append(Prefab.coordinate(cell["position"]))
 	return {"id": id, "destination": destination, "origin": origin, "footprint": site["footprint"],
+		"trigger_cells": trigger_cells,
 		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5),
 		"interaction": Vector3(interaction) + Vector3(0.5, 0.0, 0.5)}
 

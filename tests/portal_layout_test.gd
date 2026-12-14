@@ -130,6 +130,10 @@ func _run() -> void:
 		if Chunk.cell(island.generate(arrival_chunk), point - arrival_chunk * Chunk.SIDE) != 0:
 			_fail("floating portal arrival obstructed")
 			return
+	for portal in portals:
+		if portal["trigger_cells"].size() != 15:
+			_fail("portal trigger cell count")
+			return
 	print("PORTAL_LAYOUT_TEST_PASSED")
 	quit()
 

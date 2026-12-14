@@ -6,8 +6,10 @@ const TextureAsset = preload("res://shared/voxel/texture.gd")
 
 
 static func resolve_geometry(root: String, data: Variant) -> Dictionary:
-	if not data is Dictionary or data.size() != 3 or not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_reference(data.get("shape"), "shapes") or not data.get("slots") is Dictionary:
+	if not data is Dictionary or data.size() != 3 + int(data.has("trigger")) or not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_reference(data.get("shape"), "shapes") or not data.get("slots") is Dictionary:
 		return {"error": "Invalid Voxel schema."}
+	if data.has("trigger") and data["trigger"] != "portal":
+		return {"error": "Unknown voxel trigger."}
 	var result := Shape.load_file(root.path_join(data["shape"]))
 	if result.has("error"):
 		return result
@@ -25,6 +27,8 @@ static func resolve_geometry(root: String, data: Variant) -> Dictionary:
 		if not JsonFile.valid_reference(binding.get("texture"), "textures"):
 			return {"error": "Missing texture."}
 		bindings[slot] = binding.duplicate()
+	if data.get("trigger", "") == "portal":
+		return {"shape": shape, "collision_shape": {"polygons": []}, "bindings": bindings}
 	var collider := Shape.collision(root, shape)
 	if collider.has("error"):
 		return collider

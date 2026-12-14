@@ -118,6 +118,12 @@ jobs:
           "$GODOT" --headless --script tests/portal_layout_test.gd 2>&1 | tee portals.log
           grep -q PORTAL_LAYOUT_TEST_PASSED portals.log
           if grep -E "SCRIPT ERROR|Parse Error" portals.log; then exit 1; fi
+      - name: Test reusable portal voxel and link table
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/portal_table_test.gd 2>&1 | tee portal-table.log
+          grep -q PORTAL_TABLE_TEST_PASSED portal-table.log
+          if grep -E "SCRIPT ERROR|Parse Error" portal-table.log; then exit 1; fi
       - name: Test progressive town footprint placement
         run: |
           set -o pipefail
