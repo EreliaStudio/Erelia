@@ -1,5 +1,13 @@
 name: Build and test Erelia Account Server
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_packages:
+        description: Publish account server binaries (expires after one day)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -28,12 +36,16 @@ jobs:
             cp -r ../deployment "$target/deployment"
           done
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: EreliaAccountServer-Windows-x64
           path: build/account-windows/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: EreliaAccountServer-Linux-x64
           path: build/account-linux/
           if-no-files-found: error

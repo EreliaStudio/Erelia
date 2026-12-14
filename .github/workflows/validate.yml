@@ -1,5 +1,17 @@
 name: Validate and package Erelia
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_evidence:
+        description: Publish graphical test evidence (expires after one day)
+        type: boolean
+        default: false
+      publish_packages:
+        description: Publish compiled applications (expires after one day)
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -34,8 +46,9 @@ jobs:
           touch build/.gdignore
           python3 tests/run_network.py "$GODOT" --hosting-only --visual
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-Hosting-Menus
           path: build/evidence/
           if-no-files-found: warn
@@ -64,14 +77,16 @@ jobs:
           touch build/.gdignore
           python3 tests/run_network.py "$GODOT" --town-only --visual
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-Progressive-Towns-Evidence
           path: build/town-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-Town-Access-Evidence
           path: |
             build/town-evidence/06-progressive-town-level-2.png
@@ -145,8 +160,9 @@ jobs:
           grep -q FLOATING_WORLD_TEST_PASSED natural-ramps.log
           if grep -E "SCRIPT ERROR|Parse Error" natural-ramps.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-Natural-Terrace-Ramps
           path: build/evidence/
           if-no-files-found: warn
@@ -170,8 +186,9 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --script tests/physics_course_test.gd
           xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --script tests/floating_world_test.gd
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-Visual-Evidence
           path: build/evidence/
           if-no-files-found: warn
@@ -191,8 +208,9 @@ jobs:
           grep -q WORLD_GENERATION_TEST_PASSED world-generation.log
           if grep -E "SCRIPT ERROR|Parse Error" world-generation.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-World-Generation-Evidence
           path: build/world-generation-evidence/
           if-no-files-found: warn
@@ -205,8 +223,9 @@ jobs:
           grep -q SMALL_WORLD_EXPORTS_PASSED small-world-exports.log
           if grep -E "SCRIPT ERROR|Parse Error" small-world-exports.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-Small-World-PNG
           path: build/small-world-exports/
           if-no-files-found: warn
@@ -219,8 +238,9 @@ jobs:
           grep -q WORLD_GENERATION_OPTIONS_PASSED world-generation-options.log
           if grep -E "SCRIPT ERROR|Parse Error" world-generation-options.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-World-Generation-Options
           path: build/world-generation-options/
           if-no-files-found: warn
@@ -233,8 +253,9 @@ jobs:
           grep -q WORLD_BIOME_EXPORTS_PASSED biome-exports.log
           if grep -E "SCRIPT ERROR|Parse Error" biome-exports.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         with:
+          retention-days: 1
           name: Erelia-World-Biome-PNG
           path: build/world-biome-exports/
           if-no-files-found: warn
@@ -253,7 +274,9 @@ jobs:
           cp applications/account_server/account_server.py build/account-server/
           cp applications/account_server/README.md build/account-server/
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: EreliaAccountServer-Python
           path: build/account-server/
           if-no-files-found: error
@@ -275,22 +298,30 @@ jobs:
       - name: Test packaged Linux server
         run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer.x86_64" --headless
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: Erelia-Windows-x64
           path: build/client/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: EreliaServer-Windows-x64
           path: build/server-windows/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: EreliaServer-Linux-x64
           path: build/server-linux/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
+          retention-days: 1
           name: EreliaContentStudio-Windows-x64
           path: build/content-studio/
           if-no-files-found: error

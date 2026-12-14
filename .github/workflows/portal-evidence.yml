@@ -36,8 +36,9 @@ jobs:
           grep -q PORTAL_PREFAB_CAPTURES_PASSED portal-prefabs.log
           if grep -E 'SCRIPT ERROR|Parse Error' portal-prefabs.log; then exit 1; fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
         with:
+          retention-days: 1
           name: Erelia-Portal-Prefab-Captures
           path: build/portal-evidence/world-portal-*.png
           if-no-files-found: warn
@@ -53,8 +54,9 @@ jobs:
           ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 8 -i build/portal-evidence/frames/%05d.png -filter_complex "scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 build/portal-evidence/portal-traversal.gif
           test -s build/portal-evidence/portal-traversal.gif
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
         with:
+          retention-days: 1
           name: Erelia-Portal-Traversal
           path: |
             build/portal-evidence/portal-traversal.gif
