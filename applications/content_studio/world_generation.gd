@@ -453,10 +453,8 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 		if not _images.has("world"):
 			return
 		if include_city and region.has_area():
-			coarse_node.hide()
 			var city_target := Vector3(region.get_center().x, overlay.elevation + 4, region.get_center().y) - origin
-			await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.55 + 12.0)
-			coarse_node.show()
+			await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.68 + 24.0)
 			if not _images.has("city"):
 				return
 		_tabs.current_tab = 2

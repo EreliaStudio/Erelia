@@ -13,6 +13,9 @@ const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _local_terraces():
+		_fail("local parcel levels and terrain-preserving roads")
+		return
 	if not _modular_perimeter():
 		_fail("wall modules cover the rectangular perimeter")
 		return
@@ -122,6 +125,40 @@ func _initialize() -> void:
 		return
 	print("CITY_OVERLAY_TEST_PASSED")
 	quit(0)
+
+
+class TerracedTerrain extends RefCounted:
+	var dimensions := Vector3i(256, 128, 256)
+	var seed := "terrace-test"
+	var codes: Dictionary
+
+	func spawn() -> Vector3:
+		return Vector3(128.5, 40, 128.5)
+
+	func column_sampler() -> Callable:
+		return func(x: int, _z: int) -> Dictionary:
+			return {"height": 40 if x < 146 else 46, "bottom": 8}
+
+
+func _local_terraces() -> bool:
+	var terrain := TerracedTerrain.new()
+	terrain.codes = Chunk.catalog("res://content")["codes"]
+	var content := Definition.load_file("res://content")
+	var state := State.initial()
+	state["buildings"] = {"guild-hall": {"level": 2, "position": [112, 112]}, "forge": {"level": 2, "position": [148, 120]}}
+	var overlay := Overlay.new()
+	overlay.compose(terrain, content, state, false)
+	if overlay.parcels["guild-hall"]["elevation"] != 40 or overlay.parcels["forge"]["elevation"] != 46:
+		return false
+	if overlay.surface_at(150, 128, 46) != 46 or overlay.surface_at(146, 115, 46) != 46:
+		return false
+	var sample := terrain.column_sampler()
+	if Layout.preparation_cost(Rect2i(148, 120, 16, 16), sample, 40) != 0:
+		return false
+	if not overlay.markers.has("forge:anvil"):
+		return false
+	var marker: Vector3 = overlay.markers["forge:anvil"]["position"]
+	return marker.y >= 46
 
 
 func _modular_perimeter() -> bool:

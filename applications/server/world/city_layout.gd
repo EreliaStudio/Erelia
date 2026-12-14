@@ -68,13 +68,30 @@ static func find_site(hall: Rect2i, occupied: Array[Rect2i], bounds: Rect2i, str
 	return best
 
 
-# Sample the parcel at four-voxel intervals. Void is expensive but not forbidden.
-static func preparation_cost(parcel: Rect2i, sample: Callable, elevation: int) -> int:
-	var cost := 0
-	for z in range(parcel.position.y + 2, parcel.end.y, 4):
-		for x in range(parcel.position.x + 2, parcel.end.x, 4):
+# The median of solid columns minimizes total cut and fill.
+static func parcel_elevation(parcel: Rect2i, sample: Callable, fallback: int, step: int = 1) -> int:
+	var heights: Array[int] = []
+	for z in range(parcel.position.y, parcel.end.y, step):
+		for x in range(parcel.position.x, parcel.end.x, step):
 			var height := int(sample.call(x, z)["height"])
-			cost += 128 if height <= 0 else absi(height - elevation)
+			if height > 0:
+				heights.append(height)
+	if heights.is_empty():
+		return fallback
+	heights.sort()
+	return heights[heights.size() / 2]
+
+
+# Score local earthwork, not the difference from the Hall's altitude.
+# Penalize cuts/fills exceeding one terrace, and strongly prefer solid land.
+static func preparation_cost(parcel: Rect2i, sample: Callable, elevation: int) -> int:
+	var level := parcel_elevation(parcel, sample, elevation, 2)
+	var cost := 0
+	for z in range(parcel.position.y, parcel.end.y, 2):
+		for x in range(parcel.position.x, parcel.end.x, 2):
+			var height := int(sample.call(x, z)["height"])
+			var delta := absi(height - level)
+			cost += 2048 if height <= 0 else delta + maxi(0, delta - 3) * 16
 	return cost
 
 

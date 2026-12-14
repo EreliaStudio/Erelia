@@ -11,7 +11,7 @@ const EXTRA_GATE_SPACING := 24
 
 # Give each viable side an access first, then fill long perimeter sections.
 # Gate count follows usable perimeter rather than the Guild Hall level.
-static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable) -> Array[Dictionary]:
+static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable, local_height: Callable = Callable()) -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
 	var points := footprint.keys()
 	for direction: Vector2i in DIRECTIONS:
@@ -21,8 +21,12 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 				continue
 			if not _edge(footprint, point, direction, side):
 				continue
-			var candidate := _route(footprint, bounds, elevation, sample, point, direction)
+			var height := int(local_height.call(point)) if local_height.is_valid() else elevation
+			if height <= 0:
+				continue
+			var candidate := _route(footprint, bounds, height, sample, point, direction)
 			if not candidate.is_empty():
+				candidate["elevation"] = height
 				candidates.append(candidate)
 	candidates.sort_custom(_before)
 	var result: Array[Dictionary] = []

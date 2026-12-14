@@ -115,7 +115,7 @@ static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles:
 				var profile: Dictionary = profiles[Vector2i(gx, gz)]
 				column = column.duplicate()
 				column["height"] = profile["height"]
-				column["bottom"] = mini(int(column["bottom"]), maxi(0, int(profile["height"]) - 4)) if int(column["height"]) > 0 and int(column["bottom"]) > 0 else maxi(0, int(profile["height"]) - 4)
+				column["bottom"] = mini(int(column["bottom"]), int(profile.get("base", maxi(0, int(profile["height"]) - 4)))) if int(column["bottom"]) > 0 else int(profile.get("base", maxi(0, int(profile["height"]) - 4)))
 				column["code"] = profile["code"]
 			if int(column["height"]) > 0:
 				samples[Vector2i(x, z)] = column
