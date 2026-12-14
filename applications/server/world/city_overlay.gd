@@ -2,6 +2,7 @@ extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
+const Walls = preload("res://applications/server/world/city_walls.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const State = preload("res://applications/server/world/city_state.gd")
@@ -11,6 +12,7 @@ var patches: Dictionary = {}
 var markers: Dictionary = {}
 var parcels: Dictionary = {}
 var exits: Array[Dictionary] = []
+var wall_modules: Array[Dictionary] = []
 var _access_columns: Dictionary = {}
 var elevation := 0
 var spawn := Vector3.ZERO
@@ -53,7 +55,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 			_ground(lot, "voxels/grass-block.json")
 		for id in buildings:
 			var lot := State.rectangle(buildings[id], Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE)
-			var reference: String = definition["buildings"][id][State.level(state, id) - 1]["prefab"]
+			var reference := Definition.building_prefab(definition, id, State.level(state, id), terrain.seed)
 			var prefab: Dictionary = content["prefabs"][reference]
 			if lots.size() > 1:
 				_entry_path(prefab, lot)
@@ -61,9 +63,9 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
 			var routes := Access.plan(_columns, _bounds, elevation, terrain.column_sampler())
-			_walls(level, routes)
+			_walls(content, level, routes, terrain.seed)
 			for route in routes:
-				_build_access(route, level)
+				_build_access(route)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
 	_compile_columns()
 
@@ -119,41 +121,42 @@ func _entry_path(prefab: Dictionary, lot: Rect2i) -> void:
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json")
 
 
-func _walls(level: int, routes: Array[Dictionary]) -> void:
-	var openings: Dictionary = {}
+func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String) -> void:
+	var choices: Dictionary = content["data"]["walls"][level - 1]
+	var protected: Dictionary = {}
 	for route in routes:
-		var point: Vector2i = route["point"]
+		var gate: Vector2i = route["point"]
 		var direction: Vector2i = route["direction"]
 		var side := Vector2i(-direction.y, direction.x)
-		for offset in range(-3, 4):
-			openings[point + side * offset] = true
-	for point: Vector2i in _columns:
-		var boundary := false
-		for side in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-			if not _columns.has(point + side):
-				boundary = true
-				break
-		if not boundary or openings.has(point):
-			continue
-		for y in range(2 + posmod(point.x + point.y, 2) if level == 1 else 3):
-			var reference := "voxels/stone-block.json" if level > 1 and y == 0 else "voxels/wood-block.json"
-			_cell(Vector3i(point.x, elevation + y, point.y), _codes[reference])
+		for depth in range(-2, 3):
+			for offset in range(-2, 3):
+				protected[gate + direction * depth + side * offset] = true
+	for module in Walls.plan(_columns, routes, _bounds):
+		var kind: String = module["kind"]
+		var pivot: Vector2i = module["pivot"]
+		var reference := Definition.choose(choices[kind], seed, "wall:" + kind + ":" + str(pivot))
+		var origin := Vector3i(pivot.x, elevation, pivot.y)
+		wall_modules.append({"kind": kind, "position": [pivot.x, pivot.y], "turns": module["turns"], "prefab": reference})
+		for cell in Prefab.placement(content["prefabs"][reference], origin, module["turns"]):
+			var point := Prefab.coordinate(cell["position"])
+			var column := Vector2i(point.x, point.z)
+			if not _bounds.has_point(column):
+				continue
+			if kind != "gate" and protected.has(column):
+				continue
+			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
+			if code != 0 and not _columns.has(column) and not protected.has(column):
+				_columns[column] = _codes["voxels/dirt-block.json"]
+			_cell(point, code)
 
 
-func _build_access(route: Dictionary, level: int) -> void:
+func _build_access(route: Dictionary) -> void:
 	var gate: Vector2i = route["point"]
 	var direction: Vector2i = route["direction"]
 	var side := Vector2i(-direction.y, direction.x)
-	var wood: int = _codes["voxels/wood-block.json"]
-	var stone: int = _codes["voxels/stone-block.json"]
-	for offset in [-3, 3]:
-		var post: Vector2i = gate + side * int(offset)
-		for y in range(5):
-			_cell(Vector3i(post.x, elevation + y, post.y), stone if level > 1 and y < 2 else wood)
 	for offset in range(-2, 3):
 		var p := gate + side * offset
 		_columns[p] = _codes["voxels/dirt-block.json"]
-		_cell(Vector3i(p.x, elevation + 4, p.y), wood)
 	for p: Vector2i in route["columns"]:
 		var profile: Dictionary = route["columns"][p]
 		var code: int = _codes["voxels/dirt-block.json"]

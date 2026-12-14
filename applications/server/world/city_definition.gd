@@ -3,10 +3,12 @@ extends RefCounted
 const JsonFile = preload("res://shared/content_json.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
+const Walls = preload("res://applications/server/world/city_walls.gd")
+const WorldConfig = preload("res://shared/world_config.gd")
 const HALL := "guild-hall"
 
 
-static func load_file(root: String) -> Dictionary:
+static func load_file(root: String, overrides: Dictionary = {}) -> Dictionary:
 	var loaded := JsonFile.read(root.path_join("cities/default.json"))
 	if loaded.has("error"):
 		return loaded
@@ -14,6 +16,17 @@ static func load_file(root: String) -> Dictionary:
 	if not data is Dictionary or data.get("version") != 1 or not data.get("buildings") is Dictionary:
 		return {"error": "Invalid town definition."}
 	var buildings: Dictionary = data["buildings"]
+	var error := WorldConfig.validate_city_prefabs(overrides)
+	if not error.is_empty():
+		return {"error": error}
+	for id in overrides.get("buildings", {}):
+		if not buildings.has(id) or not buildings[id] is Array or overrides["buildings"][id].size() != buildings[id].size():
+			return {"error": "Building overrides must match catalog levels: " + id}
+		for i in range(buildings[id].size()):
+			if not buildings[id][i] is Dictionary:
+				return {"error": "Invalid building level."}
+			buildings[id][i]["prefabs"] = overrides["buildings"][id][i]
+			buildings[id][i]["prefab"] = overrides["buildings"][id][i][0]
 	if not buildings.has(HALL):
 		return {"error": "Missing Guild Hall."}
 	var cart := Prefab.load_file(root, str(data.get("cart", "")))
@@ -43,14 +56,37 @@ static func load_file(root: String) -> Dictionary:
 			for resource in level["cost"]:
 				if not JsonFile.valid_id(resource) or not _integer(level["cost"][resource], 1, 1000000):
 					return {"error": "Invalid construction cost."}
-			var reference: String = str(level.get("prefab", ""))
-			var prefab := Prefab.load_file(root, reference)
-			if prefab.has("error") or not Layout.fits_prefab(parcel, prefab.get("data", {})):
-				return {"error": "Prefab exceeds parcel: " + reference}
-			for marker in interactions.get(id, {}):
-				if not prefab["data"].get("markers", {}).has(marker):
-					return {"error": "Missing building interaction marker: " + reference}
-			assets[reference] = prefab["data"]
+			var choices: Variant = level.get("prefabs", [level.get("prefab", "")])
+			if not choices is Array or choices.is_empty():
+				return {"error": "Empty building prefab list."}
+			for reference in choices:
+				var prefab := Prefab.load_file(root, str(reference))
+				if prefab.has("error") or not Layout.fits_prefab(parcel, prefab.get("data", {})):
+					return {"error": "Prefab exceeds parcel: " + str(reference)}
+				for marker in interactions.get(id, {}):
+					if not prefab["data"].get("markers", {}).has(marker):
+						return {"error": "Missing building interaction marker: " + str(reference)}
+				assets[reference] = prefab["data"]
+	var walls: Variant = data.get("walls", [])
+	if not walls is Array or walls.size() != buildings[HALL].size():
+		return {"error": "Wall levels must match Guild Hall levels."}
+	var wall_overrides: Array = overrides.get("walls", [])
+	if wall_overrides.size() > walls.size():
+		return {"error": "Too many wall levels."}
+	for i in range(walls.size()):
+		if not walls[i] is Dictionary:
+			return {"error": "Invalid wall level."}
+		if i < wall_overrides.size():
+			walls[i].merge(wall_overrides[i], true)
+		for kind in Walls.SIZES:
+			var choices: Variant = walls[i].get(kind)
+			if not choices is Array or choices.is_empty():
+				return {"error": "Missing wall prefab choices: " + kind}
+			for reference in choices:
+				var prefab := Prefab.load_file(root, str(reference))
+				if prefab.has("error") or not Walls.valid_module(kind, prefab.get("data", {})):
+					return {"error": "Invalid wall module: " + str(reference)}
+				assets[reference] = prefab["data"]
 	for id in buildings:
 		var levels: Array = buildings[id]
 		for index in range(levels.size()):
@@ -64,6 +100,16 @@ static func load_file(root: String) -> Dictionary:
 			if id == HALL and index == 0 and not levels[index]["requires"].is_empty():
 				return {"error": "Founding must not require another building."}
 	return {"data": data, "prefabs": assets}
+
+
+static func choose(choices: Array, seed: String, key: String) -> String:
+	var index := (seed + ":" + key).sha256_text().substr(0, 8).hex_to_int() % choices.size()
+	return str(choices[index])
+
+
+static func building_prefab(data: Dictionary, id: String, level: int, seed: String) -> String:
+	var rule: Dictionary = data["buildings"][id][level - 1]
+	return choose(rule.get("prefabs", [rule["prefab"]]), seed, "building:" + id)
 
 
 static func _integer(value: Variant, low: int, high: int) -> bool:

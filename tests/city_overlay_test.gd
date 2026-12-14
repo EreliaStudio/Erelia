@@ -25,6 +25,11 @@ func _initialize() -> void:
 	if content.has("error") or not terrain.configure("res://content", config, "overlay", catalog).is_empty():
 		_fail("content")
 		return
+	var override := {"walls": [{"straight": [content["data"]["walls"][0]["straight"][1]]}]}
+	var custom := Definition.load_file("res://content", override)
+	if custom.has("error") or custom["data"]["walls"][0]["straight"] != override["walls"][0]["straight"]:
+		_fail("per-world wall overrides")
+		return
 	var initial := Overlay.new()
 	initial.compose(terrain, content, State.initial())
 	if not initial.markers.has("cart:construction") or not initial.parcels.is_empty():
@@ -71,6 +76,18 @@ func _initialize() -> void:
 				if _cell(complete, terrain, p + side * offset + Vector3i.UP * y) != 0:
 					_fail("five-wide clear gate")
 					return
+	if complete.wall_modules != repeat.wall_modules or complete.wall_modules.is_empty():
+		_fail("deterministic modular walls")
+		return
+	var kinds: Dictionary = {}
+	for module in complete.wall_modules:
+		kinds[module["kind"]] = true
+		if not content["data"]["walls"][1][module["kind"]].has(module["prefab"]):
+			_fail("wall module uses configured prefab")
+			return
+	if not kinds.has("gate") or not kinds.has("straight"):
+		_fail("wall modules and gates")
+		return
 	if complete.patches != repeat.patches:
 		_fail("deterministic overlay")
 		return

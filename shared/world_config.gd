@@ -10,7 +10,7 @@ static func create(id: String, label: String) -> Dictionary:
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10):
+	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10) + int(data.has("city_prefabs")):
 		return "Invalid World configuration schema."
 	if not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_name(data.get("name")):
 		return "Invalid World ID or name."
@@ -39,6 +39,35 @@ static func validate(data: Variant) -> String:
 			return "Invalid prefab mapping for biome " + str(biome)
 	if data.get("grand_dungeon") != "" and not JsonFile.valid_reference(data.get("grand_dungeon"), "dungeons"):
 		return "Invalid Grand Dungeon reference."
+	if data.has("city_prefabs"):
+		return validate_city_prefabs(data["city_prefabs"])
+	return ""
+
+
+static func validate_city_prefabs(value: Variant) -> String:
+	if not value is Dictionary:
+		return "Expected city prefab catalog."
+	for key in value:
+		if key not in ["buildings", "walls"]:
+			return "Unknown city prefab category."
+	var buildings: Variant = value.get("buildings", {})
+	if not buildings is Dictionary:
+		return "Expected building prefab lists."
+	for id in buildings:
+		if not JsonFile.valid_id(id) or not buildings[id] is Array or buildings[id].is_empty():
+			return "Invalid building prefab levels."
+		for choices in buildings[id]:
+			if not _references(choices, "prefabs") or choices.is_empty():
+				return "Invalid building prefab choices."
+	var walls: Variant = value.get("walls", [])
+	if not walls is Array:
+		return "Expected wall prefab levels."
+	for level in walls:
+		if not level is Dictionary:
+			return "Expected wall module choices."
+		for kind in level:
+			if kind not in ["corner", "straight", "joint", "gate"] or not _references(level[kind], "prefabs") or level[kind].is_empty():
+				return "Invalid wall module choices."
 	return ""
 
 

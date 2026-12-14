@@ -18,7 +18,7 @@ const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 # This scenario uses the actual game rules and never opens a server database.
 static func compose(root: String, config: Dictionary, server_seed: String, levels: Dictionary) -> Dictionary:
 	var catalog := Chunk.catalog(root)
-	var content := Definition.load_file(root)
+	var content := Definition.load_file(root, config.get("city_prefabs", {}))
 	if catalog.has("error") or content.has("error"):
 		return {"error": str(catalog.get("error", content.get("error", "")))}
 	var world := WorldDefinition.new(config["id"], config["name"], server_seed, config)
