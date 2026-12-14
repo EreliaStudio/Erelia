@@ -5,12 +5,16 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
 const Definition = preload("res://applications/server/world/city_definition.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
+const Access = preload("res://applications/server/world/city_access.gd")
 const State = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _access_profiles():
+		_fail("access profile orientation and landing")
+		return
 	var catalog := Chunk.catalog("res://content")
 	var content := Definition.load_file("res://content")
 	var terrain := Terrain.new()
@@ -52,6 +56,18 @@ func _initialize() -> void:
 	complete.compose(terrain, content, state)
 	var repeat := Overlay.new()
 	repeat.compose(terrain, content, state)
+	if complete.exits.is_empty() or complete.exits != repeat.exits:
+		_fail("deterministic exits")
+		return
+	for gate in complete.exits:
+		var p := Vector3i(gate["position"][0], gate["position"][1], gate["position"][2])
+		var d := Vector3i(gate["direction"][0], 0, gate["direction"][1])
+		var side := Vector3i(-d.z, 0, d.x)
+		for offset in range(-2, 3):
+			for y in range(4):
+				if _cell(complete, terrain, p + side * offset + Vector3i.UP * y) != 0:
+					_fail("five-wide clear gate")
+					return
 	if complete.patches != repeat.patches:
 		_fail("deterministic overlay")
 		return
@@ -78,6 +94,29 @@ func _initialize() -> void:
 		return
 	print("CITY_OVERLAY_TEST_PASSED")
 	quit(0)
+
+
+func _access_profiles() -> bool:
+	var footprint: Dictionary = {}
+	for z in range(8, 24):
+		for x in range(8, 24):
+			footprint[Vector2i(x, z)] = true
+	for delta in [-3, -1, 1, 3]:
+		var sample := func(x: int, _z: int) -> Dictionary:
+			return {"height": 20 + delta if x >= 24 else 20}
+		var route := Access._route(footprint, Rect2i(0, 0, 64, 64), 20, sample, Vector2i(23, 16), Vector2i.RIGHT)
+		if route.is_empty() or route["target"] != 20 + delta:
+			return false
+		var transitions := 0
+		for column in route["columns"].values():
+			if column["shape"] == "flat":
+				continue
+			transitions += 1
+			if column["orientation"] != (0 if delta > 0 else 2) or column["shape"] != ("stair" if absi(delta) > 2 else "slope"):
+				return false
+		if transitions != absi(delta) * Access.WIDTH:
+			return false
+	return true
 
 
 func _cell(overlay: Overlay, terrain: Terrain, point: Vector3i) -> int:

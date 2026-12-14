@@ -89,11 +89,8 @@ func spawn() -> Vector3:
 
 
 func surface_at(x: int, z: int) -> int:
-	if city != null:
-		var patch: Dictionary = city.patches.get(Chunk.coordinate(Vector3(x, city.elevation, z)), {})
-		if patch.get("columns", {}).has(Vector2i(posmod(x, Chunk.SIDE), posmod(z, Chunk.SIDE))):
-			return city.elevation
-	return terrain.surface_at(x, z)
+	var natural := terrain.surface_at(x, z)
+	return city.surface_at(x, z, natural) if city != null else natural
 
 
 func shutdown() -> void:

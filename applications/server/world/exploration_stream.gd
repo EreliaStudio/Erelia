@@ -221,7 +221,7 @@ func _publish_city(session: RefCounted, store: Store, id: String, send: Callable
 	for key in store.city.markers:
 		var marker: Dictionary = store.city.markers[key]
 		markers[key] = {"position": _position(marker["position"]), "service": marker["service"], "name": marker["name"]}
-	_send(send, session, "city.changed", {"world_id": id, "markers": markers, "parcels": store.city.parcels})
+	_send(send, session, "city.changed", {"world_id": id, "markers": markers, "parcels": store.city.parcels, "exits": store.city.exits})
 
 
 func construction(session: RefCounted, world: RefCounted, params: Dictionary, build: bool) -> Dictionary:

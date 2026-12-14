@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const Access = preload("res://applications/server/world/city_access.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const State = preload("res://applications/server/world/city_state.gd")
@@ -9,6 +10,8 @@ const Definition = preload("res://applications/server/world/city_definition.gd")
 var patches: Dictionary = {}
 var markers: Dictionary = {}
 var parcels: Dictionary = {}
+var exits: Array[Dictionary] = []
+var _access_columns: Dictionary = {}
 var elevation := 0
 var spawn := Vector3.ZERO
 var _columns: Dictionary = {}
@@ -54,7 +57,11 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 				_entry_path(prefab, lot)
 			_place(prefab, lot, id, interactions.get(id, {}))
 		if lots.size() > 1:
-			_walls(State.level(state, Definition.HALL), center)
+			var level := State.level(state, Definition.HALL)
+			var routes := Access.plan(_columns, _bounds, elevation, terrain.column_sampler(), level)
+			_walls(level, routes)
+			for route in routes:
+				_build_access(route, level)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
 	_compile_columns()
 
@@ -110,18 +117,50 @@ func _entry_path(prefab: Dictionary, lot: Rect2i) -> void:
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json")
 
 
-func _walls(level: int, center: Vector2i) -> void:
+func _walls(level: int, routes: Array[Dictionary]) -> void:
+	var openings: Dictionary = {}
+	for route in routes:
+		var point: Vector2i = route["point"]
+		var direction: Vector2i = route["direction"]
+		var side := Vector2i(-direction.y, direction.x)
+		for offset in range(-3, 4):
+			openings[point + side * offset] = true
 	for point: Vector2i in _columns:
 		var boundary := false
 		for side in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
 			if not _columns.has(point + side):
 				boundary = true
 				break
-		if not boundary or absi(point.x - center.x) <= 1 or absi(point.y - center.y) <= 1:
+		if not boundary or openings.has(point):
 			continue
 		for y in range(2 + posmod(point.x + point.y, 2) if level == 1 else 3):
 			var reference := "voxels/stone-block.json" if level > 1 and y == 0 else "voxels/wood-block.json"
 			_cell(Vector3i(point.x, elevation + y, point.y), _codes[reference])
+
+
+func _build_access(route: Dictionary, level: int) -> void:
+	var gate: Vector2i = route["point"]
+	var direction: Vector2i = route["direction"]
+	var side := Vector2i(-direction.y, direction.x)
+	var wood: int = _codes["voxels/wood-block.json"]
+	var stone: int = _codes["voxels/stone-block.json"]
+	for offset in [-3, 3]:
+		var post := gate + side * offset
+		for y in range(5):
+			_cell(Vector3i(post.x, elevation + y, post.y), stone if level > 1 and y < 2 else wood)
+	for offset in range(-2, 3):
+		var p := gate + side * offset
+		_columns[p] = _codes["voxels/dirt-block.json"]
+		_cell(Vector3i(p.x, elevation + 4, p.y), wood)
+	for p: Vector2i in route["columns"]:
+		var profile: Dictionary = route["columns"][p]
+		var code: int = _codes["voxels/dirt-block.json"]
+		if profile["shape"] == "slope":
+			code = int(_codes["voxels/stone-slope.json"]) + int(profile["orientation"])
+		elif profile["shape"] == "stair":
+			code = int(_codes["voxels/stone-stair.json"]) + int(profile["orientation"])
+		_access_columns[p] = {"height": profile["height"], "code": code}
+	exits.append({"position": [gate.x, elevation, gate.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"]})
 
 
 func _place(prefab: Dictionary, lot: Rect2i, owner: String, bindings: Dictionary) -> void:
@@ -158,25 +197,39 @@ func _compile_columns() -> void:
 		for y in range(maxi(0, elevation - 4) / Chunk.SIDE, ceili(float(_dimensions.y) / Chunk.SIDE)):
 			var coordinate := Vector3i(point.x / Chunk.SIDE, y, point.y / Chunk.SIDE)
 			var local := point - Vector2i(coordinate.x, coordinate.z) * Chunk.SIDE
-			_patch(coordinate)["columns"][local] = _columns[point]
+			_patch(coordinate)["columns"][local] = {"height": elevation, "code": _columns[point]}
+	for point: Vector2i in _access_columns:
+		var profile: Dictionary = _access_columns[point]
+		for y in range(maxi(0, int(profile["height"]) - 4) / Chunk.SIDE, ceili(float(_dimensions.y) / Chunk.SIDE)):
+			var coordinate := Vector3i(point.x / Chunk.SIDE, y, point.y / Chunk.SIDE)
+			var local := point - Vector2i(coordinate.x, coordinate.z) * Chunk.SIDE
+			_patch(coordinate)["columns"][local] = profile
 
 
 static func apply(bytes: PackedByteArray, coordinate: Vector3i, patch: Dictionary) -> PackedByteArray:
 	if patch.is_empty() or bytes.size() != Chunk.BYTE_COUNT:
 		return bytes
-	var height: int = patch["height"]
 	for point: Vector2i in patch["columns"]:
+		var profile: Dictionary = patch["columns"][point]
+		var height: int = profile["height"]
 		for y in range(Chunk.SIDE):
 			var global_y := coordinate.y * Chunk.SIDE + y
 			if global_y < height - 4:
 				continue
 			var code := 0
 			if global_y < height:
-				code = patch["columns"][point] if global_y == height - 1 else patch["stone"]
+				code = profile["code"] if global_y == height - 1 else patch["stone"]
 			bytes.encode_u16(Chunk.index(Vector3i(point.x, y, point.y)) * 2, code)
 	for index in patch["cells"]:
 		bytes.encode_u16(int(index) * 2, patch["cells"][index])
 	return bytes
+
+
+func surface_at(x: int, z: int, natural: int) -> int:
+	var point := Vector2i(x, z)
+	if _access_columns.has(point):
+		return int(_access_columns[point]["height"])
+	return elevation if _columns.has(point) else natural
 
 
 func nearest(position: Vector3, distance: float = 4.0) -> String:

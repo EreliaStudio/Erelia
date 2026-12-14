@@ -43,6 +43,7 @@ var _construction := ConstructionPanel.new()
 var _city_prompt := Label.new()
 var _city_markers: Dictionary = {}
 var _city_parcels: Dictionary = {}
+var _city_exits: Array = []
 var _city_request := ""
 var _building_request := false
 
@@ -122,6 +123,7 @@ func change_world(id: String) -> void:
 	_world_id = id
 	_city_markers.clear()
 	_city_parcels.clear()
+	_city_exits.clear()
 	_city_request = ""
 	_close_construction()
 	_ready_to_move = false
@@ -160,6 +162,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 		"city.changed":
 			_city_markers = data.get("markers", {})
 			_city_parcels = data.get("parcels", {})
+			_city_exits = data.get("exits", [])
 			if _city_request.is_empty() and _construction.visible:
 				_close_construction()
 		"exploration.reset":

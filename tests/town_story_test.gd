@@ -187,6 +187,19 @@ func _run() -> void:
 	exploration._camera.look_at(town_center)
 	if not await _capture("06-progressive-town-level-2"):
 		return
+	if exploration._city_exits.is_empty():
+		_fail("town has no natural exit")
+		return
+	var index := 0
+	for exit in exploration._city_exits:
+		var point := Vector3(exit["position"][0] + 0.5, exit["position"][1], exit["position"][2] + 0.5)
+		var direction := Vector3(exit["direction"][0], 0, exit["direction"][1])
+		var side := Vector3(-direction.z, 0, direction.x)
+		exploration._camera.position = point + direction * 13 + side * 8 + Vector3.UP * 8
+		exploration._camera.look_at(point + direction * 3)
+		index += 1
+		if not await _capture("07-town-exit-%d-%s" % [index, exit["style"]]):
+			return
 	print("TOWN_STORY_TEST_PASSED")
 	quit(0)
 
