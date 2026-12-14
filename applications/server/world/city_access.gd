@@ -2,6 +2,7 @@ extends RefCounted
 
 const WIDTH := 5
 const MAX_LENGTH := 24
+const MAX_APPROACH := 32
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
 
 
@@ -30,6 +31,80 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 			if not candidate.is_empty():
 				candidate["elevation"] = height
 				candidates.append(candidate)
+	return _choose(candidates)
+
+
+# Gates are on the simplified enclosure, not on the raw street boundary.
+# A five-wide approach must meet an existing flat street without crossing
+# a building or a stair flight. Only the approach is terraced.
+static func plan_enclosure(footprint: Dictionary, urban: Dictionary, bounds: Rect2i, sample: Callable) -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	for direction: Vector2i in DIRECTIONS:
+		var side := Vector2i(-direction.y, direction.x)
+		for point: Vector2i in footprint:
+			if footprint.has(point + direction) or posmod(point.x * side.x + point.y * side.y, 3) != 0:
+				continue
+			if not _edge(footprint, point, direction, side):
+				continue
+			var straight := true
+			for offset in range(-5, 6):
+				if not footprint.has(point + side * offset) or footprint.has(point + side * offset + direction):
+					straight = false
+					break
+			if not straight:
+				continue
+			var approach := _approach(footprint, urban, sample, point, direction)
+			if approach.is_empty():
+				continue
+			var height: int = approach["height"]
+			var candidate := _route(footprint, bounds, height, sample, point, direction)
+			if candidate.is_empty():
+				continue
+			candidate["elevation"] = height
+			candidate["approach"] = approach["columns"]
+			candidate["score"] += approach["score"]
+			candidates.append(candidate)
+	return _choose(candidates)
+
+
+static func _approach(footprint: Dictionary, urban: Dictionary, sample: Callable, point: Vector2i, direction: Vector2i) -> Dictionary:
+	var side := Vector2i(-direction.y, direction.x)
+	var rows: Array[Vector2i] = []
+	for distance in range(MAX_APPROACH + 1):
+		var touched := 0
+		var height := -1
+		var valid := true
+		for offset in range(-2, 3):
+			var p := point - direction * distance + side * offset
+			if not footprint.has(p):
+				return {}
+			if urban.has(p):
+				touched += 1
+				var profile: Dictionary = urban[p]
+				if height < 0:
+					height = int(profile["height"])
+				if profile.get("shape", "") != "flat" or int(profile["height"]) != height:
+					valid = false
+			if touched == 0 and int(sample.call(p.x, p.y)["height"]) <= 0:
+				return {}
+		if touched > 0:
+			if touched != WIDTH or not valid or distance == 0:
+				return {}
+			var columns: Dictionary = {}
+			var score := distance * WIDTH
+			for p in rows:
+				var natural := int(sample.call(p.x, p.y)["height"])
+				if natural <= 0 or absi(height - natural) > 9:
+					return {}
+				score += absi(height - natural)
+				columns[p] = {"height": height, "shape": "flat", "orientation": 0}
+			return {"columns": columns, "height": height, "score": score}
+		for offset in range(-2, 3):
+			rows.append(point - direction * distance + side * offset)
+	return {}
+
+
+static func _choose(candidates: Array[Dictionary]) -> Array[Dictionary]:
 	candidates.sort_custom(_before)
 	var result: Array[Dictionary] = []
 	var occupied: Dictionary = {}
@@ -75,12 +150,17 @@ static func _available(candidate: Dictionary, selected: Array[Dictionary], occup
 	for column in candidate["columns"]:
 		if occupied.has(column):
 			return false
+	for column in candidate.get("approach", {}):
+		if occupied.has(column):
+			return false
 	return true
 
 
 static func _select(candidate: Dictionary, selected: Array[Dictionary], occupied: Dictionary) -> void:
 	selected.append(candidate)
 	for column in candidate["columns"]:
+		occupied[column] = true
+	for column in candidate.get("approach", {}):
 		occupied[column] = true
 
 

@@ -4,6 +4,7 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
+const Enclosure = preload("res://applications/server/world/city_enclosure.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const State = preload("res://applications/server/world/city_state.gd")
@@ -16,6 +17,7 @@ var exits: Array[Dictionary] = []
 var wall_modules: Array[Dictionary] = []
 var street_links: Array[Dictionary] = []
 var unconnected_lots := 0
+var wall_metrics: Dictionary = {}
 var _access_columns: Dictionary = {}
 var _sample: Callable
 var _parcel_levels: Dictionary = {}
@@ -35,6 +37,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	wall_modules.clear()
 	street_links.clear()
 	unconnected_lots = 0
+	wall_metrics.clear()
 	_columns.clear()
 	_access_columns.clear()
 	_parcel_levels.clear()
@@ -80,9 +83,19 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_place(prefab, lot, id, interactions.get(id, {}), int(_parcel_levels[lot]))
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
-			var routes := Access.plan(_columns, _bounds, elevation, _sample, _road_height)
+			var routes: Array[Dictionary] = []
 			if include_walls:
-				_walls(content, level, routes, terrain.seed)
+				var outline := Enclosure.plan(_columns, _bounds, _sample)
+				if not outline.is_empty():
+					routes = Access.plan_enclosure(outline, _columns, _bounds, _sample)
+				var simplified := not outline.is_empty() and not routes.is_empty()
+				if not simplified:
+					outline = _columns.duplicate()
+					routes = Access.plan(outline, _bounds, elevation, _sample, _road_height)
+				wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size()}
+				_walls(content, level, routes, terrain.seed, outline)
+			else:
+				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
 			for route in routes:
 				_build_access(route)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
@@ -147,7 +160,7 @@ func _entry_path(prefab: Dictionary, lot: Rect2i, height: int) -> void:
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json", height)
 
 
-func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String) -> void:
+func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String, outline: Dictionary) -> void:
 	var choices: Dictionary = content["data"]["walls"][level - 1]
 	var protected: Dictionary = {}
 	for route in routes:
@@ -157,7 +170,7 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 		for depth in range(-2, 3):
 			for offset in range(-2, 3):
 				protected[gate + direction * depth + side * offset] = true
-	for module in Walls.plan(_columns, routes, _bounds):
+	for module in Walls.plan(outline, routes, _bounds):
 		var kind: String = module["kind"]
 		var pivot: Vector2i = module["pivot"]
 		var reference := Definition.choose(choices[kind], seed, "wall:" + kind + ":" + str(pivot))
@@ -178,8 +191,14 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			if kind != "gate" and protected.has(column):
 				continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
-			# Step the wall base with the local street, never overwrite a stair.
-			if kind != "gate":
+			# Keep each authored module horizontal. Only its solid base
+			# columns receive foundations; the rest of the land is untouched.
+			if wall_metrics.get("simplified", false):
+				if code != 0 and point.y == height and not protected.has(column):
+					var natural := _road_height(column)
+					if natural > 0 and not _columns.has(column):
+						_columns[column] = _profile(column, height, _codes["voxels/grass-block.json"])
+			elif kind != "gate":
 				var ground := _road_height(column)
 				if ground <= 0:
 					continue
@@ -194,8 +213,10 @@ func _build_access(route: Dictionary) -> void:
 	for offset in range(-2, 3):
 		var p := gate + side * offset
 		_columns[p] = _profile(p, int(route.get("elevation", elevation)), _codes["voxels/dirt-block.json"])
-	for p: Vector2i in route["columns"]:
-		var profile: Dictionary = route["columns"][p]
+	var access: Dictionary = route["columns"].duplicate()
+	access.merge(route.get("approach", {}), true)
+	for p: Vector2i in access:
+		var profile: Dictionary = access[p]
 		var code: int = _codes["voxels/dirt-block.json"]
 		if profile["shape"] == "slope":
 			code = int(_codes["voxels/stone-slope.json"]) + int(profile["orientation"])

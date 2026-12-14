@@ -8,12 +8,16 @@ const Overlay = preload("res://applications/server/world/city_overlay.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
+const Enclosure = preload("res://applications/server/world/city_enclosure.gd")
 const State = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _simplified_enclosure():
+		_fail("enclosure simplifies the city without cutting protected streets or filling a large corner")
+		return
 	if not _street_flights():
 		_fail("level streets and continuous stair flights")
 		return
@@ -206,6 +210,32 @@ func _local_terraces() -> bool:
 		return false
 	var marker: Vector3 = overlay.markers["forge:anvil"]["position"]
 	return marker.y >= 46
+
+
+func _simplified_enclosure() -> bool:
+	var urban: Dictionary = {}
+	for rect: Rect2i in [Rect2i(16, 16, 24, 64), Rect2i(40, 16, 40, 24), Rect2i(40, 44, 4, 4), Rect2i(40, 56, 4, 4)]:
+		for z in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				urban[Vector2i(x, z)] = {"height": 20, "shape": "flat"}
+	var bounds := Rect2i(0, 0, 128, 128)
+	var sample := func(_x: int, _z: int) -> Dictionary: return {"height": 20}
+	var outline := Enclosure.plan(urban, bounds, sample)
+	if outline.is_empty() or outline.has(Vector2i(76, 76)) or Enclosure.corners(outline) >= Enclosure.corners(urban) or Enclosure.corners(outline) <= 4:
+		return false
+	for p in urban:
+		if not outline.has(p):
+			return false
+	var gates := Access.plan_enclosure(outline, urban, bounds, sample)
+	if gates.is_empty() or gates != Access.plan_enclosure(outline, urban, bounds, sample):
+		return false
+	for gate in gates:
+		if gate["approach"].is_empty() or not outline.has(gate["point"]):
+			return false
+		for p in gate["approach"]:
+			if urban.has(p) or not outline.has(p):
+				return false
+	return outline == Enclosure.plan(urban, bounds, sample)
 
 
 func _modular_perimeter() -> bool:
