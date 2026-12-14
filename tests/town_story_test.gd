@@ -130,9 +130,9 @@ func _run() -> void:
 	if _replies[obsolete].get("ok", true):
 		_fail("stale build succeeded")
 		return
-	var center := Vector3(lot["position"][0] + 16, _elevation + 3, lot["position"][1] + 16)
+	var center := Vector3(lot["position"][0] + lot["size"][0] * 0.5, _elevation + 3, lot["position"][1] + lot["size"][1] * 0.5)
 	exploration.set_physics_process(false)
-	exploration._camera.position = center + Vector3(24, 21, 30)
+	exploration._camera.position = center + Vector3(15, 14, 19)
 	exploration._camera.look_at(center)
 	if not await _admin("destroy forge", "forge", 0):
 		return
@@ -178,6 +178,10 @@ func _run() -> void:
 	var town := Rect2i()
 	for building in exploration._city_parcels:
 		var plot: Dictionary = exploration._city_parcels[building]
+		var expected_size := 32 if building == "guild-hall" else 16
+		if int(plot["size"][0]) != expected_size or int(plot["size"][1]) != expected_size:
+			_fail("compact parcel: " + building)
+			return
 		var rect := Rect2i(int(plot["position"][0]), int(plot["position"][1]), int(plot["size"][0]), int(plot["size"][1]))
 		town = rect if not town.has_area() else town.merge(rect)
 	var center_point := town.get_center()

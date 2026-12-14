@@ -5,7 +5,28 @@ const Definition = preload("res://applications/server/world/city_definition.gd")
 
 
 static func initial() -> Dictionary:
-	return {"version": 1, "buildings": {}}
+	return {"version": 2, "buildings": {}}
+
+
+# Version one stored the top-left of larger parcels. Shrink around their
+# existing centers without losing completed projects or shifting the Hall.
+static func restore(value: Variant) -> Dictionary:
+	if not value is Dictionary or not value.get("buildings") is Dictionary:
+		return {}
+	if value.get("version") == 2:
+		return value
+	if value.get("version") != 1:
+		return {}
+	var state: Dictionary = value.duplicate(true)
+	for id in state["buildings"]:
+		var building: Variant = state["buildings"][id]
+		if not building is Dictionary or not building.get("position") is Array or building["position"].size() != 2:
+			return {}
+		var position: Array = building["position"]
+		var offset := Vector2i(16, 0) if id == Definition.HALL else Vector2i(8, 8)
+		building["position"] = [int(position[0]) + offset.x, int(position[1]) + offset.y]
+	state["version"] = 2
+	return state
 
 
 static func level(state: Dictionary, id: String) -> int:

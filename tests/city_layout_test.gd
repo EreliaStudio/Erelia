@@ -4,20 +4,23 @@ const Layout = preload("res://applications/server/world/city_layout.gd")
 
 
 func _initialize() -> void:
-	var prefab := {"anchor": [16, 1, 16], "cells": [
+	if Layout.HALL_SIZE != Vector2i(32, 32) or Layout.BUILDING_SIZE != Vector2i(16, 16):
+		_fail("compact parcel dimensions")
+		return
+	var prefab := {"anchor": [8, 1, 8], "cells": [
 		{"position": [0, 1, 0], "voxel": "wood", "orientation": 0},
-		{"position": [31, 4, 31], "voxel": "wood", "orientation": 0}]}
+		{"position": [15, 4, 15], "voxel": "wood", "orientation": 0}]}
 	if not Layout.fits_prefab(Layout.BUILDING_SIZE, prefab):
 		_fail("centered square prefab")
 		return
-	prefab["cells"].append({"position": [32, 1, 16], "voxel": "air", "orientation": 0})
+	prefab["cells"].append({"position": [16, 1, 8], "voxel": "air", "orientation": 0})
 	if Layout.fits_prefab(Layout.BUILDING_SIZE, prefab):
 		_fail("explicit air outside parcel")
 		return
 	if not Layout.fits_prefab(Layout.HALL_SIZE, prefab):
 		_fail("larger Hall parcel")
 		return
-	var hall := Rect2i(128, 128, 64, 32)
+	var hall := Rect2i(128, 128, 32, 32)
 	var bounds := Rect2i(0, 0, 320, 320)
 	var occupied: Array[Rect2i] = []
 	var first := Layout.find_site(hall, occupied, bounds)
@@ -29,11 +32,11 @@ func _initialize() -> void:
 	if east.position.x < hall.end.x:
 		_fail("terrain preference overrides symmetric layout")
 		return
-	var east_only := Rect2i(hall.position, Vector2i(64 + 36 * 3, 32))
+	var east_only := Rect2i(hall.position, Vector2i(32 + 20 * 3, 32))
 	var chain: Array[Rect2i] = []
 	for i in range(3):
 		var next := Layout.find_site(hall, chain, east_only)
-		if next.position != Vector2i(hall.end.x + 4 + 36 * i, hall.position.y):
+		if next.position != Vector2i(hall.end.x + 4 + 20 * i, hall.position.y + 8):
 			_fail("grow along current city edge without concentric rings")
 			return
 		chain.append(next)

@@ -5,8 +5,8 @@ const MAX_LENGTH := 24
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
 
 
-const MIN_GATE_SPACING := 24
-const EXTRA_GATE_SPACING := 36
+const MIN_GATE_SPACING := 16
+const EXTRA_GATE_SPACING := 24
 
 
 # Give each viable side an access first, then fill long perimeter sections.

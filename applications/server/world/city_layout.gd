@@ -1,8 +1,8 @@
 extends RefCounted
 
 const Prefab = preload("res://shared/voxel/prefab.gd")
-const HALL_SIZE := Vector2i(64, 32)
-const BUILDING_SIZE := Vector2i(32, 32)
+const HALL_SIZE := Vector2i(32, 32)
+const BUILDING_SIZE := Vector2i(16, 16)
 
 
 # X/Z parcel bounds are relative to the common centered prefab anchor.
@@ -68,11 +68,11 @@ static func find_site(hall: Rect2i, occupied: Array[Rect2i], bounds: Rect2i, str
 	return best
 
 
-# Sample the parcel at eight-voxel intervals. Void is expensive but not forbidden.
+# Sample the parcel at four-voxel intervals. Void is expensive but not forbidden.
 static func preparation_cost(parcel: Rect2i, sample: Callable, elevation: int) -> int:
 	var cost := 0
-	for z in range(parcel.position.y + 4, parcel.end.y, 8):
-		for x in range(parcel.position.x + 4, parcel.end.x, 8):
+	for z in range(parcel.position.y + 2, parcel.end.y, 4):
+		for x in range(parcel.position.x + 2, parcel.end.x, 4):
 			var height := int(sample.call(x, z)["height"])
 			cost += 128 if height <= 0 else absi(height - elevation)
 	return cost

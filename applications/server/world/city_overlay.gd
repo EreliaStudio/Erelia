@@ -29,6 +29,8 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 	spawn = initial
 	if not hall.has_area():
 		return
+	if state.get("buildings", {}).has(Definition.HALL):
+		hall = State.rectangle(state["buildings"][Definition.HALL], Layout.HALL_SIZE)
 	var center := hall.get_center()
 	elevation = clampi(terrain.surface_at(center.x, center.y), 4, _dimensions.y - 1)
 	var buildings: Dictionary = state.get("buildings", {})

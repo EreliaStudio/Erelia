@@ -41,11 +41,11 @@ func _initialize() -> void:
 	if _cell(first, terrain, Vector3i(hall.position.x - 1, first.elevation - 1, hall.get_center().y)) == codes["voxels/dirt-block.json"]:
 		_fail("no constructed streets for solitary Hall")
 		return
-	var position := Vector2i(hall.end.x + 36, hall.position.y)
+	var position := Vector2i(hall.end.x + 20, hall.position.y + 8)
 	state["buildings"]["forge"] = {"level": 1, "position": [position.x, position.y]}
 	var detached := Overlay.new()
 	detached.compose(terrain, content, state)
-	var middle := Vector3i(hall.end.x + 18, detached.elevation - 1, hall.get_center().y)
+	var middle := Vector3i(hall.end.x + 10, detached.elevation - 1, hall.get_center().y)
 	if _cell(detached, terrain, middle) != codes["voxels/dirt-block.json"] or _cell(detached, terrain, middle + Vector3i.UP) != 0:
 		_fail("road corridor after removal of intervening parcel")
 		return

@@ -11,8 +11,28 @@ func _initialize() -> void:
 		_fail(str(loaded["error"]))
 		return
 	var rules: Dictionary = loaded["data"]
+	var legacy := {"version": 1, "buildings": {"guild-hall": {"level": 2, "position": [100, 100]}, "forge": {"level": 1, "position": [168, 100]}}}
+	var migrated := State.restore(legacy)
+	if migrated.get("version") != 2 or State.rectangle(migrated["buildings"]["guild-hall"], Layout.HALL_SIZE).get_center() != Vector2i(132, 116) or State.rectangle(migrated["buildings"]["forge"], Layout.BUILDING_SIZE).get_center() != Vector2i(184, 116) or State.level(migrated, "guild-hall") != 2:
+		_fail("legacy parcel centers and levels")
+		return
+	if State.restore(migrated) != migrated or legacy["version"] != 1:
+		_fail("migration is idempotent and does not mutate input")
+		return
+	for id in rules["buildings"]:
+		var parcel := Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE
+		for entry in rules["buildings"][id]:
+			var prefab: Dictionary = loaded["prefabs"][entry["prefab"]]
+			if int(prefab["size"][0]) != parcel.x or int(prefab["size"][2]) != parcel.y:
+				_fail("compact authored dimensions: " + id)
+				return
+			for marker in prefab.get("markers", {}).values():
+				for cell in prefab["cells"]:
+					if cell["position"] == marker and cell["voxel"] != "air":
+						_fail("blocked marker: " + id)
+						return
 	var state := State.initial()
-	var hall := Rect2i(128, 128, 64, 32)
+	var hall := Rect2i(128, 128, 32, 32)
 	var bounds := Rect2i(0, 0, 320, 320)
 	if not State.construct(state, rules, hall, bounds, "forge").has("error"):
 		_fail("cannot build before founding")

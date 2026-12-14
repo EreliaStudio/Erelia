@@ -1,5 +1,7 @@
 extends RefCounted
 
+const CityState = preload("res://applications/server/world/city_state.gd")
+
 var _path: String
 var _unlocked: Array[String] = []
 var _starting_world: String
@@ -138,12 +140,17 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
 	_cities.clear()
-	for row in db.query_result:
+	var city_rows: Array = db.query_result.duplicate()
+	for row in city_rows:
 		var value: Variant = JSON.parse_string(row["data"])
-		if not value is Dictionary or value.get("version") != 1 or not value.get("buildings") is Dictionary:
+		var state := CityState.restore(value)
+		if state.is_empty():
 			db.query("ROLLBACK;")
 			return ERR_INVALID_DATA
-		_cities[row["world_id"]] = value
+		if value.get("version") != state["version"] and not db.query_with_bindings("UPDATE city_states SET data=? WHERE world_id=?;", [JSON.stringify(state), row["world_id"]]):
+			db.query("ROLLBACK;")
+			return ERR_CANT_CREATE
+		_cities[row["world_id"]] = state
 	if not _validate_plan(db) or not _validate_floor_configs(db, unlocked, migrating):
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
