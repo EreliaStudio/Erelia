@@ -71,7 +71,11 @@ static func _link(a: Rect2i, b: Rect2i, levels: Dictionary, lots: Array[Rect2i],
 			start[lateral] = center
 			finish[lateral] = center
 			var candidate := flight(start, finish, int(levels[first]), int(levels[second]), lots, bounds, sample, existing)
-			if not candidate.is_empty() and (best.is_empty() or int(candidate["score"]) < int(best["score"])):
+			if candidate.is_empty():
+				continue
+			# Break earthwork ties towards the middle of the shared frontage.
+			candidate["score"] = int(candidate["score"]) * 32 + absi(center * 2 - lower - upper)
+			if best.is_empty() or int(candidate["score"]) < int(best["score"]):
 				best = candidate
 	return best
 
