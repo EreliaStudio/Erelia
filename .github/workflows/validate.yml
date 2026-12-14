@@ -59,6 +59,12 @@ jobs:
           "$GODOT" --headless --script tests/city_layout_test.gd 2>&1 | tee cities.log
           grep -q CITY_LAYOUT_TEST_PASSED cities.log
           if grep -E "SCRIPT ERROR|Parse Error" cities.log; then exit 1; fi
+      - name: Test progressive town project state and sample prefabs
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/city_state_test.gd 2>&1 | tee city-state.log
+          grep -q CITY_STATE_TEST_PASSED city-state.log
+          if grep -E "SCRIPT ERROR|Parse Error" city-state.log; then exit 1; fi
       - name: Test voxel occlusion and native physics course
         run: |
           set -o pipefail

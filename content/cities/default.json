@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "cart": "prefabs/city-cart.json",
+  "buildings": {
+    "guild-hall": [
+      {
+        "prefab": "prefabs/city-guild-hall-1.json",
+        "cost": {
+          "wood": 10
+        },
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-guild-hall-2.json",
+        "cost": {
+          "wood": 20
+        },
+        "requires": {
+          "forge": 1,
+          "workshop": 1,
+          "mage-tower": 1
+        }
+      }
+    ],
+    "forge": [
+      {
+        "prefab": "prefabs/city-forge-1.json",
+        "cost": {
+          "wood": 10
+        },
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-forge-2.json",
+        "cost": {
+          "wood": 20
+        },
+        "requires": {}
+      }
+    ],
+    "workshop": [
+      {
+        "prefab": "prefabs/city-workshop-1.json",
+        "cost": {
+          "wood": 10
+        },
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-workshop-2.json",
+        "cost": {
+          "wood": 20
+        },
+        "requires": {}
+      }
+    ],
+    "mage-tower": [
+      {
+        "prefab": "prefabs/city-mage-tower-1.json",
+        "cost": {
+          "wood": 10
+        },
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-mage-tower-2.json",
+        "cost": {
+          "wood": 20
+        },
+        "requires": {}
+      }
+    ]
+  }
+}
