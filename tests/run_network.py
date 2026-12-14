@@ -40,7 +40,7 @@ def check_script(script, marker, env, graphical=False):
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only else 90)
+                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only else (180 if "local_hosting" in script or "visual_test" in script else 90))
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise
@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory() as temp:
     env["ERELIA_ACCOUNT_URL"] = "http://127.0.0.1:8080"
     env["TEST_WORLD_TRIGGER"] = str(temp / "complete-world")
     env["TEST_WORLD_UNIT_STATE"] = str(temp / "unit-worlds.sqlite3")
+    env["TEST_LOCAL_SAVE_ROOT"] = str(temp / "local-saves")
     env["TEST_STORAGE_LOCKED"] = str(temp / "storage-locked")
     env.pop("ERELIA_SERVER_CONFIG", None)
     env.pop("ERELIA_WORLD_CONFIG", None)
@@ -117,6 +118,7 @@ with tempfile.TemporaryDirectory() as temp:
             data = {"email": f"player{index}@example.test", "password": password}
             registered = post("/register", data)
             env[f"TEST_SESSION_{index}"] = registered["session"]
+            env[f"TEST_ACCOUNT_{index}"] = registered["account_id"]
         session = env["TEST_SESSION_0"]
         data = {"email": "player0@example.test", "password": password}
         post("/register", data, expected=409)
@@ -167,6 +169,14 @@ with tempfile.TemporaryDirectory() as temp:
             direct = start(direct_command, "direct-restart", "SERVER_READY", direct_env)
             check_script("tests/direct_join_test.gd", "DIRECT_JOIN_TEST_PASSED", env)
             stop(direct)
+            if not packaged:
+                check_script("tests/local_hosting_test.gd", "LOCAL_HOSTING_TEST_PASSED", env)
+                saves = list((temp / "local-saves" / "unit").rglob("world-state.sqlite3"))
+                assert len(saves) == 2, saves
+                for path in saves:
+                    with sqlite3.connect(path) as state:
+                        assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                        assert state.execute("SELECT account_id FROM players").fetchall() == [(env["TEST_ACCOUNT_0"],)]
         if town_only:
             env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
             env["ERELIA_STREAM_RADIUS_XZ"] = "4"

@@ -56,7 +56,7 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	var state_path := local_state if not local_state.is_empty() else OS.get_environment("ERELIA_WORLD_STATE")
 	if state_path.is_empty():
 		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"
-	var seed := OS.get_environment("ERELIA_SERVER_SEED")
+	var seed := local_id if not local_id.is_empty() else OS.get_environment("ERELIA_SERVER_SEED")
 	if seed.is_empty():
 		seed = _server_id
 	var world_error := _worlds.initialize(config, state_path, _server_id, seed)

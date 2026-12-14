@@ -47,6 +47,12 @@ jobs:
           "$GODOT" --headless --script tests/runtime_config_test.gd 2>&1 | tee runtime-config.log
           grep -q RUNTIME_CONFIG_TEST_PASSED runtime-config.log
           if grep -E "SCRIPT ERROR|Parse Error" runtime-config.log; then exit 1; fi
+      - name: Test OIDC browser callback validation
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/oidc_callback_test.gd 2>&1 | tee oidc-callback.log
+          grep -q OIDC_CALLBACK_TEST_PASSED oidc-callback.log
+          if grep -E "SCRIPT ERROR|Parse Error" oidc-callback.log; then exit 1; fi
       - name: Test natural terrace ramps
         run: |
           set -o pipefail

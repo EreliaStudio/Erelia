@@ -47,6 +47,8 @@ func saves(owner: String) -> Array[Dictionary]:
 	if owner.is_empty():
 		return result
 	var folder := _owner_path(owner)
+	if not DirAccess.dir_exists_absolute(folder):
+		return result
 	for id in DirAccess.get_directories_at(folder):
 		if not _valid_id(id):
 			continue

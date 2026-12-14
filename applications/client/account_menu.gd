@@ -119,6 +119,8 @@ func _accept_identity(identity: Dictionary, token: String) -> void:
 
 
 func _show_main(message: String = "") -> void:
+	if _busy:
+		return
 	_new_page("ERELIA")
 	_status.text = message if not message.is_empty() else "Signed in as " + _name
 	_button(_page, "New Game", _show_new_game)
