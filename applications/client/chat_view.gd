@@ -8,6 +8,7 @@ const WorldPanel = preload("res://applications/client/world_panel.gd")
 
 var _connection := Connection.new()
 signal left(reason: String)
+signal joined
 
 var _address := LineEdit.new()
 var _endpoint := ""
@@ -160,6 +161,7 @@ func _join_direct(challenge: Variant) -> void:
 		return
 	_challenge_pending = true
 	var result := await Accounts.post(self, "/direct-ticket", {"challenge": challenge}, _account_session)
+	_account_session = ""
 	if _leaving:
 		return
 	if result.has("error") or not result.get("ticket") is String:
@@ -201,6 +203,7 @@ func _on_message(message: Dictionary) -> void:
 				_join_direct(data.get("challenge"))
 			"session.welcome":
 				_identity = data["name"]
+				joined.emit()
 				_input.editable = true
 				_send.disabled = false
 				_append(_console, "Assigned identity: " + _identity)

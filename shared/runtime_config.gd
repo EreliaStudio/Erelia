@@ -26,6 +26,14 @@ static func load_file(path: String, role: String) -> Dictionary:
 	if role == "client":
 		if not valid_url(data.get("official_server"), development, true):
 			return {"error": "Invalid official_server endpoint."}
+		if not valid_issuer(data.get("oidc_issuer"), development):
+			return {"error": "Invalid OIDC issuer realm URL."}
+		var client_id: Variant = data.get("oidc_client_id")
+		if not client_id is String or client_id.is_empty() or client_id.length() > 128:
+			return {"error": "Invalid OIDC client identifier."}
+		var callback: Variant = data.get("oidc_callback_port")
+		if not (callback is int or callback is float) or callback != int(callback) or callback < 1024 or callback > 65535:
+			return {"error": "Invalid OIDC callback port."}
 	elif role == "server":
 		var port: Variant = data.get("port")
 		if not (port is int or port is float) or port != int(port) or port < 1 or port > 65535:
@@ -107,3 +115,25 @@ static func server_port() -> int:
 
 static func server_bind() -> String:
 	return str(_data.get("bind", "127.0.0.1"))
+
+static func valid_issuer(value: Variant, development: bool) -> bool:
+	if not value is String:
+		return false
+	var parts := value.split("/realms/", true)
+	if parts.size() != 2 or not valid_url(parts[0], development, false):
+		return false
+	var realm := RegEx.new()
+	realm.compile("^[a-zA-Z0-9._-]{1,128}$")
+	return realm.search(parts[1]) != null
+
+
+static func oidc_issuer() -> String:
+	return str(_data.get("oidc_issuer", ""))
+
+
+static func oidc_client_id() -> String:
+	return str(_data.get("oidc_client_id", ""))
+
+
+static func oidc_callback_port() -> int:
+	return int(_data.get("oidc_callback_port", 53682))

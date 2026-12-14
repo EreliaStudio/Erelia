@@ -6,7 +6,8 @@ const JsonFile = preload("res://shared/content_json.gd")
 
 func _initialize() -> void:
 	var path := "user://runtime-config-test-" + Crypto.new().generate_random_bytes(8).hex_encode() + ".json"
-	var data := {"account_url": "https://auth.example.test", "official_server": "wss://game.example.test:443"}
+	var data := {"account_url": "https://auth.example.test", "official_server": "wss://game.example.test:443",
+		"oidc_issuer": "https://identity.example.test/realms/erelia", "oidc_client_id": "erelia-client", "oidc_callback_port": 53682}
 	var success := JsonFile.write(path, data).is_empty()
 	success = success and Config.initialize("client", PackedStringArray(["--config=" + path])).is_empty()
 	success = success and Config.account_url() == "https://auth.example.test"
