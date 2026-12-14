@@ -20,7 +20,7 @@ var layout := Islands.new()
 var transitions: Dictionary = {}
 var portals: Array[Dictionary] = []
 var _portal_patches: Dictionary = {}
-var _portal_prefab := Portal.DEFAULT_PREFAB
+var _portal_prefabs: Dictionary = {}
 
 
 func configure(root: String, config: Dictionary, world_seed: String, catalog: Dictionary) -> String:
@@ -31,7 +31,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	transitions.clear()
 	portals.clear()
 	_portal_patches.clear()
-	_portal_prefab = config.get("portal_prefab", Portal.DEFAULT_PREFAB)
+	_portal_prefabs.clear()
 	dimensions = Chunk.point(config["size"])
 	seed = world_seed
 	codes = catalog["codes"]
@@ -94,11 +94,29 @@ func configure_portals(root: String, previous: String, following: String, reserv
 		portals = []
 		_portal_patches = {}
 		return ""
-	var loaded := Prefab.load_file(root, _portal_prefab)
+	var loaded := Prefab.load_file(root, Portal.DEFAULT_PREFAB)
 	if loaded.has("error"):
 		return str(loaded["error"])
 	var prefab: Dictionary = loaded["data"]
-	var result := Portal.plan(dimensions, seed, column_sampler(), previous, following, prefab, reserved, separation, column_sampler(false))
+	var selected: Dictionary = {}
+	if not flat:
+		var definitions: Dictionary = prepared["graph"]["definitions"]
+		for id in definitions:
+			var reference: String = definitions[id].get("portal_prefab", Portal.DEFAULT_PREFAB)
+			if not _portal_prefabs.has(reference):
+				var asset := Prefab.load_file(root, reference)
+				if asset.has("error"):
+					return str(asset["error"])
+				var validation := Portal.validate_prefab(asset["data"])
+				if not validation.is_empty():
+					return reference + ": " + validation
+				_portal_prefabs[reference] = asset["data"]
+			selected[id] = _portal_prefabs[reference]
+	var base := column_sampler(false)
+	var choose := func(x: int, z: int) -> Dictionary:
+		var sample: Dictionary = base.call(x, z)
+		return selected.get(sample.get("dominant", ""), prefab)
+	var result := Portal.plan(dimensions, seed, column_sampler(), previous, following, prefab, reserved, separation, base, choose)
 	if result.has("error"):
 		return str(result["error"])
 	portals = result["portals"]

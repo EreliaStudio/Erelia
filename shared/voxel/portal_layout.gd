@@ -10,7 +10,7 @@ const CLEARANCE := 2
 
 # The caller supplies immutable terrain sampling and reserved city/spawn areas.
 # Layout is independent of unlocked state, chunk order, and city progression.
-static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable()) -> Dictionary:
+static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable()) -> Dictionary:
 	var portals: Array[Dictionary] = []
 	if previous.is_empty() and following.is_empty():
 		return {"portals": portals}
@@ -18,28 +18,11 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		return {"error": "Duplicate portal destinations."}
 	if not sample.is_valid() or not is_finite(separation) or separation < 0.0:
 		return {"error": "Invalid portal placement settings."}
+	var validation := validate_prefab(prefab)
+	if not validation.is_empty():
+		return {"error": validation}
 	var size := Prefab.coordinate(prefab["size"])
 	var anchor := Prefab.coordinate(prefab["anchor"])
-	var markers: Dictionary = prefab.get("markers", {})
-	if anchor.y != 1 or not markers.has("arrival") or not markers.has("interaction"):
-		return {"error": "Portal prefab requires ground-level arrival and interaction markers."}
-	for name in ["arrival", "interaction"]:
-		var marker := Prefab.coordinate(markers[name])
-		if marker.y != anchor.y or marker.y + CLEARANCE > size.y:
-			return {"error": "Portal marker must have standing clearance."}
-		for cell: Dictionary in prefab["cells"]:
-			var point := Prefab.coordinate(cell["position"])
-			if point.x == marker.x and point.z == marker.z:
-				if point.y == marker.y - 1 and cell["voxel"] == Prefab.AIR:
-					return {"error": "Portal marker has no floor."}
-				if point.y >= marker.y and point.y < marker.y + CLEARANCE and cell["voxel"] != Prefab.AIR and (name == "arrival" or cell["voxel"] != PORTAL_VOXEL):
-					return {"error": "Portal marker is obstructed."}
-	var trigger_count := 0
-	for cell: Dictionary in prefab["cells"]:
-		if cell["voxel"] == PORTAL_VOXEL:
-			trigger_count += 1
-	if trigger_count == 0:
-		return {"error": "Portal prefab requires at least one portal voxel."}
 	if dimensions.x < size.x or dimensions.z < size.z or dimensions.y < size.y:
 		return {"error": "World is too small for the portal prefab."}
 	var random := RandomNumberGenerator.new()
@@ -50,16 +33,25 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	var greatest_distance := -1.0
 	for attempt in range(SAMPLE_COUNT):
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
-		var footprint := Rect2i(origin, Vector2i(size.x, size.z))
-		if _intersects(footprint, reserved):
+		var selected := prefab
+		var site_anchor := anchor
+		var site_size := size
+		if choose_prefab.is_valid():
+			var column := origin + Vector2i(anchor.x, anchor.z)
+			selected = choose_prefab.call(column.x, column.y)
+			site_anchor = Prefab.coordinate(selected["anchor"])
+			site_size = Prefab.coordinate(selected["size"])
+			origin = column - Vector2i(site_anchor.x, site_anchor.z)
+		var footprint := Rect2i(origin, Vector2i(site_size.x, site_size.z))
+		if not Rect2i(0, 0, dimensions.x, dimensions.z).encloses(footprint) or _intersects(footprint, reserved):
 			continue
 		# Reject rough or empty sites before evaluating natural passages.
-		if base_sample.is_valid() and _stable_height(footprint, base_sample, dimensions.y, size.y) < 0:
+		if base_sample.is_valid() and _stable_height(footprint, base_sample, dimensions.y, site_size.y) < 0:
 			continue
-		var height := _stable_height(footprint, sample, dimensions.y, size.y)
+		var height := _stable_height(footprint, sample, dimensions.y, site_size.y)
 		if height < 0:
 			continue
-		var site := {"footprint": footprint, "origin": Vector3i(origin.x + anchor.x, height, origin.y + anchor.z)}
+		var site := {"footprint": footprint, "origin": Vector3i(origin.x + site_anchor.x, height, origin.y + site_anchor.z), "prefab": selected}
 		if first.is_empty():
 			first = site
 			if previous.is_empty() or following.is_empty():
@@ -83,10 +75,36 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	if not previous.is_empty() and not following.is_empty() and second.is_empty():
 		return {"error": "No second disjoint supported portal footprint found within the placement search budget."}
 	if not previous.is_empty():
-		portals.append(_portal("backward", previous, first, prefab))
+		portals.append(_portal("backward", previous, first))
 	if not following.is_empty():
-		portals.append(_portal("forward", following, first if previous.is_empty() else second, prefab))
+		portals.append(_portal("forward", following, first if previous.is_empty() else second))
 	return {"portals": portals}
+
+
+static func validate_prefab(prefab: Dictionary) -> String:
+	var size := Prefab.coordinate(prefab["size"])
+	var anchor := Prefab.coordinate(prefab["anchor"])
+	var markers: Dictionary = prefab.get("markers", {})
+	if anchor.y != 1 or not markers.has("arrival") or not markers.has("interaction"):
+		return "Portal prefab requires ground-level arrival and interaction markers."
+	for name in ["arrival", "interaction"]:
+		var marker := Prefab.coordinate(markers[name])
+		if marker.y != anchor.y or marker.y + CLEARANCE > size.y:
+			return "Portal marker must have standing clearance."
+		for cell: Dictionary in prefab["cells"]:
+			var point := Prefab.coordinate(cell["position"])
+			if point.x == marker.x and point.z == marker.z:
+				if point.y == marker.y - 1 and cell["voxel"] == Prefab.AIR:
+					return "Portal marker has no floor."
+				if point.y >= marker.y and point.y < marker.y + CLEARANCE and cell["voxel"] != Prefab.AIR and (name == "arrival" or cell["voxel"] != PORTAL_VOXEL):
+					return "Portal marker is obstructed."
+	var trigger_count := 0
+	for cell: Dictionary in prefab["cells"]:
+		if cell["voxel"] == PORTAL_VOXEL:
+			trigger_count += 1
+	if trigger_count == 0:
+		return "Portal prefab requires at least one portal voxel."
+	return ""
 
 
 static func _intersects(footprint: Rect2i, reserved: Array[Rect2i]) -> bool:
@@ -110,7 +128,8 @@ static func _stable_height(footprint: Rect2i, sample: Callable, ceiling: int, pr
 	return height
 
 
-static func _portal(id: String, destination: String, site: Dictionary, prefab: Dictionary) -> Dictionary:
+static func _portal(id: String, destination: String, site: Dictionary) -> Dictionary:
+	var prefab: Dictionary = site["prefab"]
 	var origin: Vector3i = site["origin"]
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var arrival := origin + Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
@@ -120,7 +139,7 @@ static func _portal(id: String, destination: String, site: Dictionary, prefab: D
 		if cell["voxel"] == PORTAL_VOXEL:
 			trigger_cells.append(Prefab.coordinate(cell["position"]))
 	return {"id": id, "destination": destination, "origin": origin, "footprint": site["footprint"],
-		"trigger_cells": trigger_cells,
+		"trigger_cells": trigger_cells, "prefab": prefab,
 		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5),
 		"interaction": Vector3(interaction) + Vector3(0.5, 0.0, 0.5)}
 
@@ -129,16 +148,17 @@ static func _portal(id: String, destination: String, site: Dictionary, prefab: D
 # stamping the prefab; absent cells outside that envelope remain untouched.
 static func patches(portals: Array[Dictionary], prefab: Dictionary, codes: Dictionary) -> Dictionary:
 	var result: Dictionary = {}
-	var size := Prefab.coordinate(prefab["size"])
-	var anchor := Prefab.coordinate(prefab["anchor"])
 	for portal in portals:
+		var selected: Dictionary = portal.get("prefab", prefab)
+		var size := Prefab.coordinate(selected["size"])
+		var anchor := Prefab.coordinate(selected["anchor"])
 		var origin: Vector3i = portal["origin"]
 		var start := origin - anchor
 		for y in range(anchor.y, size.y):
 			for z in range(size.z):
 				for x in range(size.x):
 					_set_cell(result, start + Vector3i(x, y, z), 0)
-		for cell in Prefab.placement(prefab, origin, 0):
+		for cell in Prefab.placement(selected, origin, 0):
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(codes[cell["voxel"]]) + int(cell["orientation"])
 			_set_cell(result, Prefab.coordinate(cell["position"]), code)
 	return result

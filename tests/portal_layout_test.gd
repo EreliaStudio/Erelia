@@ -134,6 +134,23 @@ func _run() -> void:
 		if portal["trigger_cells"].size() != 15:
 			_fail("portal trigger cell count")
 			return
+	var chosen := Prefab.load_file("res://content", "prefabs/world-portal-wood.json")
+	if chosen.has("error"):
+		_fail("alternate biome prefab")
+		return
+	var choose := func(_x: int, _z: int) -> Dictionary: return chosen["data"]
+	var alternate := Portal.plan(dimensions, "flat", sample, "", "world-2", prefab, reserved, 40.0, Callable(), choose)
+	if alternate.has("error") or alternate["portals"][0]["prefab"]["id"] != "world-portal-wood":
+		_fail("site-specific portal prefab")
+		return
+	var local_sample := island.column_sampler(false)
+	for portal in island.portals:
+		var origin: Vector3i = portal["origin"]
+		var dominant: String = local_sample.call(origin.x, origin.z)["dominant"]
+		var expected_ref: String = island.prepared["graph"]["definitions"][dominant].get("portal_prefab", Portal.DEFAULT_PREFAB)
+		if portal["prefab"]["id"] != expected_ref.get_file().get_basename():
+			_fail("portal must use dominant local biome")
+			return
 	print("PORTAL_LAYOUT_TEST_PASSED")
 	quit()
 

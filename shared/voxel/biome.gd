@@ -3,6 +3,7 @@ extends RefCounted
 const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
+const Portal = preload("res://shared/voxel/portal_layout.gd")
 
 
 static func create(id: String) -> Dictionary:
@@ -55,7 +56,7 @@ static func _choices(root: String, choices: Variant, key: String, folder: String
 
 
 static func _validate_local(root: String, data: Variant) -> String:
-	if not data is Dictionary or (data.size() != 5 and not (data.size() == 6 and data.has("sub_biomes"))) or data.get("version") != 1 or not JsonFile.valid_id(data.get("id")):
+	if not data is Dictionary or data.size() != 5 + int(data.has("sub_biomes")) + int(data.has("portal_prefab")) or data.get("version") != 1 or not JsonFile.valid_id(data.get("id")):
 		return "Invalid Biome schema."
 	var height: Variant = data.get("height")
 	if not height is Dictionary or height.size() != 4 or not _integer(height.get("minimum"), 1, 65536) or not _integer(height.get("maximum"), 1, 65536) or height["minimum"] > height["maximum"] or not _number(height.get("frequency"), 0.00001, 1) or not _integer(height.get("octaves"), 1, 8):
@@ -90,6 +91,16 @@ static func _validate_local(root: String, data: Variant) -> String:
 				return "Invalid or duplicate rotation."
 			seen[int(rotation)] = true
 		var error := _choices(root, entry.get("choices"), "prefab", "prefabs", checked)
+		if not error.is_empty():
+			return error
+	if data.has("portal_prefab"):
+		var reference: Variant = data["portal_prefab"]
+		if not JsonFile.valid_reference(reference, "prefabs"):
+			return "Invalid portal prefab reference."
+		var portal := Prefab.load_file(root, reference)
+		if portal.has("error"):
+			return str(portal["error"])
+		var error := Portal.validate_prefab(portal["data"])
 		if not error.is_empty():
 			return error
 	var children: Variant = data.get("sub_biomes", [])

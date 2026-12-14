@@ -84,5 +84,6 @@
       "frequency": 0.065,
       "transition": 3
     }
-  ]
+  ],
+  "portal_prefab": "prefabs/world-portal-grass.json"
 }
