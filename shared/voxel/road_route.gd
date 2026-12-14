@@ -1,0 +1,226 @@
+extends RefCounted
+
+# A detailed, bounded search over supported flat landings and straight ramp
+# flights. A route is returned only after all of its width has been checked.
+const DIRECTIONS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
+const EARTHWORK := 3
+const MAX_RISE := 6
+const MAX_VISITS := 60000
+
+var _bounds: Rect2i
+var _ceiling: int
+var _sample: Callable
+var _blocked: Callable
+var _radius: int
+var _samples: Dictionary = {}
+var _pads: Dictionary = {}
+var _heap: Array[Array] = []
+var _sequence := 0
+
+
+func plan(size: Vector3i, sample: Callable, start: Vector2i, finish: Vector2i, width: int, blocked: Callable = Callable(), corridor: Array = []) -> Dictionary:
+	if width not in [3, 5] or size.x <= 0 or size.y <= 0 or size.z <= 0 or not sample.is_valid():
+		return {"error": "invalid_road_arguments"}
+	_bounds = Rect2i(0, 0, size.x, size.z)
+	_ceiling = size.y
+	_sample = sample
+	_blocked = blocked
+	_radius = width / 2
+	_samples.clear()
+	_pads.clear()
+	_heap.clear()
+	_sequence = 0
+	if _pad(start).is_empty() or _pad(finish).is_empty():
+		return {"error": "unsupported_road_endpoint"}
+	# First refine the proposed coarse corridor. Widen it once if necessary.
+	# A failed or budget-limited search is never reported as a physical link.
+	if not corridor.is_empty():
+		for margin in [16, 48]:
+			var allowed: Dictionary = {}
+			var tile := 16
+			for point: Vector2i in corridor:
+				var center := Vector2i(floori(float(point.x) / tile), floori(float(point.y) / tile))
+				for z in range(-ceili(float(margin) / tile), ceili(float(margin) / tile) + 1):
+					for x in range(-ceili(float(margin) / tile), ceili(float(margin) / tile) + 1):
+						allowed[center + Vector2i(x, z)] = true
+			var result := _search(start, finish, allowed, tile)
+			if not result.has("error"):
+				return result
+	return _search(start, finish, {}, 16)
+
+
+func _column(point: Vector2i) -> Dictionary:
+	if not _samples.has(point):
+		if not _bounds.has_point(point) or (_blocked.is_valid() and _blocked.call(point)):
+			_samples[point] = {}
+		else:
+			_samples[point] = _sample.call(point.x, point.y)
+	return _samples[point]
+
+
+func _profile(point: Vector2i, height: int, orientation: int = -1) -> Dictionary:
+	var natural := _column(point)
+	var surface := int(natural.get("height", 0))
+	var bottom := int(natural.get("bottom", 0))
+	if surface <= bottom or bottom < 0 or height < 1 or height + 3 > _ceiling or absi(height - surface) > EARTHWORK:
+		return {}
+	# At least one full voxel supports each ramp's lower edge.
+	if bottom > height - (2 if orientation >= 0 else 1):
+		return {}
+	return {"height": height, "orientation": orientation, "base": mini(surface - 1, height - (2 if orientation >= 0 else 1)), "natural": surface}
+
+
+func _pad(point: Vector2i) -> Dictionary:
+	if _pads.has(point):
+		return _pads[point]
+	var height := int(_column(point).get("height", 0))
+	var columns: Dictionary = {}
+	var cost := 0
+	for z in range(-_radius, _radius + 1):
+		for x in range(-_radius, _radius + 1):
+			var cell := point + Vector2i(x, z)
+			var profile := _profile(cell, height)
+			if profile.is_empty():
+				_pads[point] = {}
+				return {}
+			columns[cell] = profile
+			cost += absi(height - int(profile["natural"]))
+	var result := {"height": height, "columns": columns, "cost": cost}
+	_pads[point] = result
+	return result
+
+
+func _flight(start: Vector2i, finish: Vector2i, direction: Vector2i, rise: int) -> Dictionary:
+	var source := _pad(start)
+	var target := _pad(finish)
+	if target.is_empty() or absi(int(target["height"]) - int(source["height"])) != rise:
+		return {}
+	var height: int = source["height"]
+	var sign := signi(int(target["height"]) - height)
+	var orientation := DIRECTIONS.find(direction if sign > 0 else -direction)
+	var side := Vector2i(-direction.y, direction.x)
+	var columns: Dictionary = target["columns"].duplicate()
+	var cost := int(target["cost"])
+	for row in range(1, rise + 1):
+		var top := maxi(height + sign * (row - 1), height + sign * row)
+		for offset in range(-_radius, _radius + 1):
+			var cell := start + direction * (_radius + row) + side * offset
+			var profile := _profile(cell, top, orientation)
+			if profile.is_empty():
+				return {}
+			columns[cell] = profile
+			cost += absi(top - int(profile["natural"]))
+	return {"columns": columns, "cost": cost}
+
+
+func _search(start: Vector2i, finish: Vector2i, allowed: Dictionary, tile: int) -> Dictionary:
+	_heap.clear()
+	_sequence = 0
+	var distance: Dictionary = {start: 0}
+	var previous: Dictionary = {}
+	var closed: Dictionary = {}
+	_push(start, _estimate(start, finish))
+	while not _heap.is_empty() and closed.size() < MAX_VISITS:
+		var point := _pop()
+		if closed.has(point):
+			continue
+		closed[point] = true
+		if point == finish:
+			return _assemble(start, finish, previous)
+		var height: int = _pad(point)["height"]
+		for direction: Vector2i in DIRECTIONS:
+			var adjacent := point + direction
+			if _allowed(adjacent, allowed, tile) and not closed.has(adjacent):
+				var pad := _pad(adjacent)
+				if not pad.is_empty() and int(pad["height"]) == height:
+					_relax(point, adjacent, finish, 10 + int(pad["cost"]), distance, previous)
+			for rise in range(1, MAX_RISE + 1):
+				var end := point + direction * (rise + 2 * _radius + 1)
+				if not _allowed(end, allowed, tile) or closed.has(end):
+					continue
+				var target_height := int(_column(end).get("height", 0))
+				if target_height <= 0 or absi(target_height - height) != rise:
+					continue
+				var flight := _flight(point, end, direction, rise)
+				if not flight.is_empty():
+					_relax(point, end, finish, (rise + 2 * _radius + 1) * 10 + int(flight["cost"]) + rise * 4, distance, previous)
+	return {"error": "road_search_budget_exhausted" if closed.size() >= MAX_VISITS else "no_supported_road_route"}
+
+
+func _allowed(point: Vector2i, allowed: Dictionary, tile: int) -> bool:
+	return _bounds.has_point(point) and (allowed.is_empty() or allowed.has(Vector2i(floori(float(point.x) / tile), floori(float(point.y) / tile))))
+
+
+func _estimate(a: Vector2i, b: Vector2i) -> int:
+	return (absi(a.x - b.x) + absi(a.y - b.y)) * 10
+
+
+func _relax(from: Vector2i, to: Vector2i, finish: Vector2i, cost: int, distance: Dictionary, previous: Dictionary) -> void:
+	var total := int(distance[from]) + cost
+	if total >= int(distance.get(to, 2147483647)):
+		return
+	distance[to] = total
+	previous[to] = from
+	_push(to, total + _estimate(to, finish))
+
+
+func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dictionary:
+	var centers: Array[Vector2i] = [finish]
+	while centers.back() != start:
+		centers.append(previous[centers.back()])
+	centers.reverse()
+	var columns: Dictionary = _pad(start)["columns"].duplicate()
+	for index in range(1, centers.size()):
+		var a := centers[index - 1]
+		var b := centers[index]
+		var offset := b - a
+		var distance := absi(offset.x) + absi(offset.y)
+		var segment: Dictionary
+		if distance == 1:
+			segment = _pad(b)
+		else:
+			segment = _flight(a, b, Vector2i(signi(offset.x), signi(offset.y)), distance - 2 * _radius - 1)
+		if segment.is_empty():
+			return {"error": "invalid_road_segment"}
+		for point: Vector2i in segment["columns"]:
+			var profile: Dictionary = segment["columns"][point]
+			if columns.has(point) and columns[point] != profile:
+				return {"error": "conflicting_road_surface"}
+			columns[point] = profile
+	return {"centers": centers, "columns": columns}
+
+
+func _before(a: Array, b: Array) -> bool:
+	return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1])
+
+
+func _push(point: Vector2i, priority: int) -> void:
+	_sequence += 1
+	var item: Array = [priority, _sequence, point]
+	_heap.append(item)
+	var index := _heap.size() - 1
+	while index > 0:
+		var parent := (index - 1) / 2
+		if not _before(item, _heap[parent]):
+			break
+		_heap[index] = _heap[parent]
+		index = parent
+	_heap[index] = item
+
+
+func _pop() -> Vector2i:
+	var result: Vector2i = _heap[0][2]
+	var last: Array = _heap.pop_back()
+	if _heap.is_empty():
+		return result
+	var index := 0
+	while index * 2 + 1 < _heap.size():
+		var child := index * 2 + 1
+		if child + 1 < _heap.size() and _before(_heap[child + 1], _heap[child]):
+			child += 1
+		if not _before(_heap[child], last):
+			break
+		_heap[index] = _heap[child]
+		index = child
+	_heap[index] = last
+	return result
