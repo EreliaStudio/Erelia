@@ -53,6 +53,12 @@ jobs:
           "$GODOT" --headless --script tests/floating_world_test.gd 2>&1 | tee islands.log
           grep -q FLOATING_WORLD_TEST_PASSED islands.log
           if grep -E "SCRIPT ERROR|Parse Error" islands.log; then exit 1; fi
+      - name: Test progressive town footprint placement
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/city_layout_test.gd 2>&1 | tee cities.log
+          grep -q CITY_LAYOUT_TEST_PASSED cities.log
+          if grep -E "SCRIPT ERROR|Parse Error" cities.log; then exit 1; fi
       - name: Test voxel occlusion and native physics course
         run: |
           set -o pipefail
