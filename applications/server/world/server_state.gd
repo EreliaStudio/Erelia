@@ -1,10 +1,13 @@
 extends RefCounted
 
+const CityState = preload("res://applications/server/world/city_state.gd")
+
 var _path: String
 var _unlocked: Array[String] = []
 var _starting_world: String
 var _fingerprints: Dictionary
 var _plan: Dictionary
+var _cities: Dictionary = {}
 var _position_tasks: Dictionary = {}
 var _position_queue: Dictionary = {}
 
@@ -133,6 +136,21 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 	if not db.query("CREATE TABLE IF NOT EXISTS player_positions (account_id TEXT PRIMARY KEY NOT NULL REFERENCES players(account_id), world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id), x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL);"):
 		db.query("ROLLBACK;")
 		return ERR_CANT_CREATE
+	if not db.query("CREATE TABLE IF NOT EXISTS city_states (world_id TEXT PRIMARY KEY NOT NULL REFERENCES unlocked_worlds(world_id), data TEXT NOT NULL);") or not db.query("SELECT world_id,data FROM city_states;"):
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	_cities.clear()
+	var city_rows: Array = db.query_result.duplicate()
+	for row in city_rows:
+		var value: Variant = JSON.parse_string(row["data"])
+		var state := CityState.restore(value)
+		if state.is_empty():
+			db.query("ROLLBACK;")
+			return ERR_INVALID_DATA
+		if value.get("version") != state["version"] and not db.query_with_bindings("UPDATE city_states SET data=? WHERE world_id=?;", [JSON.stringify(state), row["world_id"]]):
+			db.query("ROLLBACK;")
+			return ERR_CANT_CREATE
+		_cities[row["world_id"]] = state
 	if not _validate_plan(db) or not _validate_floor_configs(db, unlocked, migrating):
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
@@ -309,4 +327,20 @@ func flush_positions() -> void:
 
 func _save_position(db: Object, account_id: String, world_id: String, position: Vector3) -> Dictionary:
 	var success: bool = db.query_with_bindings("INSERT INTO player_positions(account_id,world_id,x,y,z) SELECT account_id,world_id,?,?,? FROM players WHERE account_id=? AND world_id=? ON CONFLICT(account_id) DO UPDATE SET world_id=excluded.world_id,x=excluded.x,y=excluded.y,z=excluded.z;", [position.x, position.y, position.z, account_id, world_id])
+	return {"error": OK if success else ERR_CANT_CREATE}
+
+
+func city_state(world_id: String) -> Dictionary:
+	return _cities.get(world_id, {}).duplicate(true)
+
+
+func save_city(world_id: String, candidate: Dictionary) -> Error:
+	var result := await _run(_save_city.bind(world_id, JSON.stringify(candidate)))
+	if result["error"] == OK:
+		_cities[world_id] = candidate.duplicate(true)
+	return result["error"]
+
+
+func _save_city(db: Object, world_id: String, encoded: String) -> Dictionary:
+	var success: bool = db.query_with_bindings("INSERT INTO city_states(world_id,data) VALUES (?,?) ON CONFLICT(world_id) DO UPDATE SET data=excluded.data;", [world_id, encoded])
 	return {"error": OK if success else ERR_CANT_CREATE}

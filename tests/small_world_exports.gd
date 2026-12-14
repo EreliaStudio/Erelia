@@ -1,0 +1,109 @@
+extends SceneTree
+
+const Studio = preload("res://applications/content_studio/studio.gd")
+const Example = preload("res://applications/content_studio/world_example.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const OUTPUT := "res://build/small-world-exports/"
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	root.size = Vector2i(1440, 900)
+	var studio := Studio.new()
+	root.add_child(studio)
+	var panel := studio._world_generation
+	var tabs := studio.find_child("Editors", true, false) as TabContainer
+	tabs.current_tab = 6
+	if panel._selected_resolution() != panel.WORLD_RESOLUTION:
+		_fail("HD default changed")
+		return
+	var cases: Array[Dictionary] = [
+		{"id": "08x08-forest", "size": Vector2i(8, 8), "seed": "small-forest-01", "template": 0, "city": false, "relief": 36},
+		{"id": "16x16-forest-city", "size": Vector2i(16, 16), "seed": "small-forest-02", "template": 0, "city": true, "relief": 48},
+		{"id": "16x32-highlands", "size": Vector2i(16, 32), "seed": "small-highlands-01", "template": 1, "city": false, "relief": 90},
+		{"id": "32x32-meadow-city", "size": Vector2i(32, 32), "seed": "small-meadow-01", "template": 2, "city": true, "relief": 60},
+		{"id": "32x32-meadow-other-seed", "size": Vector2i(32, 32), "seed": "small-meadow-02", "template": 2, "city": true, "relief": 60},
+		{"id": "64x64-highlands", "size": Vector2i(64, 64), "seed": "small-highlands-02", "template": 1, "city": true, "relief": 120}
+	]
+	var manifest: Array = []
+	var previous_meadow := ""
+	for item in cases:
+		var size: Vector2i = item["size"]
+		var index := panel._size_preset.get_item_index(size.x)
+		if size.x == size.y:
+			panel._apply_size_preset(index)
+		else:
+			panel._size_x.value = size.x
+			panel._size_z.value = size.y
+			if panel._size_preset.get_selected_id() != 0:
+				_fail("rectangular dimensions must select Custom")
+				return
+		if panel._selected_resolution() != panel.QUICK_RESOLUTION:
+			_fail("small preset did not select quick PNG")
+			return
+		panel._templates.select(item["template"])
+		panel._refresh_levels()
+		panel._seed.text = item["seed"]
+		panel._relief.value = item["relief"]
+		panel._city_enabled.button_pressed = item["city"]
+		var scenario := panel._compose_selected()
+		if scenario.has("error"):
+			_fail(str(item["id"]) + ": " + str(scenario["error"]))
+			return
+		var terrain: Terrain = scenario["terrain"]
+		if terrain.dimensions != Vector3i(size.x * 16, 256, size.y * 16):
+			_fail("generated dimensions differ from requested dimensions")
+			return
+		if scenario["overlay"].patches.is_empty() == bool(item["city"]):
+			_fail("city option mismatch")
+			return
+		var start := Time.get_ticks_msec()
+		await panel.render_archive(scenario, false, panel._selected_resolution())
+		var filename: String = item["id"] + ".png"
+		if panel.export_png("world", OUTPUT + filename) != OK:
+			_fail("export " + filename)
+			return
+		var image: Image = panel._images["world"]
+		if image.get_size() != panel.QUICK_RESOLUTION or panel._scenario["stride"] != 1:
+			_fail("quick image dimensions or voxel-resolution terrain sampling")
+			return
+		var background := image.get_pixel(0, 0)
+		var land := 0
+		for y in range(0, image.get_height(), 16):
+			for x in range(0, image.get_width(), 16):
+				if image.get_pixel(x, y) != background:
+					land += 1
+		if land < 100:
+			_fail("empty world export")
+			return
+		var hash := FileAccess.get_sha256(OUTPUT + filename)
+		if item["id"] == "32x32-meadow-city":
+			previous_meadow = hash
+		elif item["id"] == "32x32-meadow-other-seed" and hash == previous_meadow:
+			_fail("independent seeds produced identical images")
+			return
+		manifest.append({"file": filename, "chunks": [size.x, size.y], "world": scenario["world"], "server_seed": item["seed"], "world_seed": scenario["seed"], "configuration": scenario["configuration"], "sample_stride": panel._scenario["stride"], "duration_ms": Time.get_ticks_msec() - start, "sha256": hash})
+		print("SMALL_WORLD_EXPORT ", filename)
+		await process_frame
+	var file := FileAccess.open(OUTPUT + "manifest.json", FileAccess.WRITE)
+	if file == null:
+		_fail("manifest")
+		return
+	file.store_string(JSON.stringify(manifest, "  ", true) + "\n")
+	file.close()
+	panel._tabs.current_tab = 0
+	await process_frame
+	await RenderingServer.frame_post_draw
+	if root.get_texture().get_image().save_png(OUTPUT + "configuration.png") != OK:
+		_fail("configuration screenshot")
+		return
+	print("SMALL_WORLD_EXPORTS_PASSED")
+	quit(0)
+
+
+func _fail(reason: String) -> void:
+	push_error("Small world exports: " + reason)
+	quit(1)

@@ -5,6 +5,11 @@ const Protocol = preload("res://shared/protocol.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
+const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
+const CityDefinition = preload("res://applications/server/world/city_definition.gd")
+const CityState = preload("res://applications/server/world/city_state.gd")
+const Layout = preload("res://applications/server/world/city_layout.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const MAX_IN_FLIGHT := 2
 const TICK := 0.05
 
@@ -17,6 +22,7 @@ var _stores: Dictionary = {}
 var _observers: Dictionary = {}
 var _clock := 0.0
 var _snapshot_clock := 0.0
+var _city_content: Dictionary = {}
 
 
 func configure(root: String) -> String:
@@ -46,6 +52,16 @@ func _store(world: RefCounted) -> Dictionary:
 		var error := store.terrain.configure(_root, world.definition.generation, world.definition.seed, _catalog)
 		if not error.is_empty():
 			return {"error": error}
+		if world.definition.features.get("city", false):
+			var content := CityDefinition.for_world(_root, world.definition.generation)
+			if content.has("error"):
+				return {"error": content["error"]}
+			if not CityState.compatible(world.city_state, content["data"]):
+				return {"error": "Saved city does not match the configured catalog."}
+			_city_content[id] = content
+			var overlay := CityOverlay.new()
+			overlay.compose(store.terrain, _city_content[id], world.city_state)
+			store.replace_city(overlay, world.city_state)
 		_stores[id] = store
 	return {"store": _stores[id]}
 
@@ -66,7 +82,7 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 
 
 func _reset(session: RefCounted, observer: Observer, store: Store, id: String, send: Callable, saved: Variant = null) -> void:
-	var spawn := store.terrain.spawn()
+	var spawn := store.spawn()
 	var occupied := 0
 	for other in _observers:
 		if other != session and _observers[other].world_id == id:
@@ -75,12 +91,13 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	# superimpose every capsule at exactly the same position.
 	spawn.x = clampf(spawn.x + 2.0 * (occupied % 4), 0.5, store.terrain.dimensions.x - 0.5)
 	spawn.z = clampf(spawn.z + 2.0 * int(occupied / 4), 0.5, store.terrain.dimensions.z - 0.5)
-	spawn.y = store.terrain.surface_at(floori(spawn.x), floori(spawn.z))
+	spawn.y = store.surface_at(floori(spawn.x), floori(spawn.z))
 	if spawn.y <= 0 or (store.terrain.floating and not store.terrain.layout.spawn_reserved(floori(spawn.x), floori(spawn.z))):
-		spawn = store.terrain.spawn()
+		spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
 	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
 		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)})
+	_publish_city(session, store, id, send)
 
 
 func input(session: RefCounted, params: Dictionary) -> String:
@@ -142,6 +159,21 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 	for id in _stores:
 		var store: Store = _stores[id]
 		var wanted: Dictionary = interests.get(id, {})
+		var world = worlds.world(id)
+		if store.city != null and world.city_state != store.city_state:
+			var overlay := CityOverlay.new()
+			overlay.compose(store.terrain, _city_content[id], world.city_state)
+			var changed := store.replace_city(overlay, world.city_state)
+			for session in _observers:
+				var observer: Observer = _observers[session]
+				if observer.world_id != id:
+					continue
+				for coordinate in changed:
+					if observer.sent.has(coordinate):
+						_send(send, session, "exploration.unload", {"world_id": id, "coordinate": Chunk.components(coordinate)})
+						observer.sent.erase(coordinate)
+				observer.recover_after_edit = true
+				_publish_city(session, store, id, send)
 		store.collect(wanted)
 		in_flight += store.pending.size()
 		for coordinate in wanted:
@@ -183,6 +215,64 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable) -
 	if _snapshot_clock >= TICK:
 		_snapshot_clock = 0.0
 		_publish_players(send)
+
+
+func _publish_city(session: RefCounted, store: Store, id: String, send: Callable) -> void:
+	if store.city == null:
+		return
+	var markers: Dictionary = {}
+	for key in store.city.markers:
+		var marker: Dictionary = store.city.markers[key]
+		markers[key] = {"position": _position(marker["position"]), "service": marker["service"], "name": marker["name"]}
+	_send(send, session, "city.changed", {"world_id": id, "markers": markers, "parcels": store.city.parcels, "exits": store.city.exits})
+
+
+func construction(session: RefCounted, world: RefCounted, params: Dictionary, build: bool) -> Dictionary:
+	if not _observers.has(session):
+		return {"error": "not_exploring"}
+	var observer: Observer = _observers[session]
+	if not observer.ready or observer.world_id != world.definition.id:
+		return {"error": "not_exploring"}
+	var store: Store = _stores[observer.world_id]
+	if store.city == null:
+		return {"error": "unknown_city"}
+	if store.city_state != world.city_state:
+		return {"error": "city_update_pending"}
+	var marker := store.city.nearest(observer.position)
+	if marker.is_empty():
+		return {"error": "interaction_out_of_range"}
+	var definition: Dictionary = _city_content[observer.world_id]["data"]
+	var state: Dictionary = CityState.initial() if world.city_state.is_empty() else world.city_state
+	if not build:
+		if not params.is_empty():
+			return {"error": "invalid_arguments"}
+		return {"entries": _entries(state, definition)}
+	if params.size() != 2 or not params.get("building_id") is String or not (params.get("level") is int or params.get("level") is float):
+		return {"error": "invalid_arguments"}
+	var id: String = params["building_id"]
+	if not definition["buildings"].has(id):
+		return {"error": "unknown_building"}
+	if float(params["level"]) != CityState.level(state, id) + 1:
+		return {"error": "stale_construction"}
+	var dimensions: Vector3i = store.terrain.dimensions
+	var bounds := Rect2i(0, 0, dimensions.x, dimensions.z)
+	var initial: Vector3 = store.terrain.spawn()
+	var hall := Layout.hall_site(bounds, Vector2i(floori(initial.x), floori(initial.z)))
+	if CityState.level(state, CityDefinition.HALL) > 0:
+		hall = CityState.rectangle(state["buildings"][CityDefinition.HALL], Layout.HALL_SIZE)
+	var sample: Callable = store.terrain.column_sampler()
+	var elevation := store.city.elevation
+	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
+	return CityState.construct(state, definition, hall, bounds, id, cost, Streets.TERRACED_GAP if store.terrain.floating else 4)
+
+
+func _entries(state: Dictionary, definition: Dictionary) -> Array:
+	var entries: Array = []
+	for id in definition["buildings"]:
+		if CityState.level(state, CityDefinition.HALL) == 0 and id != CityDefinition.HALL:
+			continue
+		entries.append({"id": id, "name": "Archer Workshop" if id == "workshop" else id.replace("-", " ").capitalize(), "level": CityState.level(state, id), "error": CityState.construction_error(state, definition, id)})
+	return entries
 
 
 func _publish_players(send: Callable) -> void:

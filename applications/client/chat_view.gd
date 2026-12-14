@@ -181,11 +181,12 @@ func _on_message(message: Dictionary) -> void:
 				_world_panel.apply_event(message["event"], data)
 				if message["event"] == "world.changed":
 					_exploration.change_world(data["world_id"])
-			"exploration.reset", "exploration.chunk", "exploration.unload", "exploration.players", "exploration.error":
+			"exploration.reset", "exploration.chunk", "exploration.unload", "exploration.players", "exploration.error", "city.changed":
 				_exploration.apply_event(message["event"], data)
 			"chat.message":
 				_append(_chat, "[%s] %s" % [data["sender"], data["text"]])
 	elif message.get("type") == "response":
+		_exploration.apply_response(message)
 		var id: String = message["id"]
 		if id == _join_id:
 			if not message["ok"]:

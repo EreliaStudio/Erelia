@@ -14,6 +14,7 @@ var direction := Vector2.ZERO
 var jump := false
 var last_input := 0
 var ready := false
+var recover_after_edit := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
 var last_safe: Variant
@@ -34,6 +35,7 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	direction = Vector2.ZERO
 	jump = false
 	ready = false
+	recover_after_edit = false
 	last_safe = null
 	wanted.clear()
 	sent.clear()
@@ -77,7 +79,7 @@ func _spawn(store: Store) -> void:
 				var gz := floori(base.z) + z
 				if gx < 0 or gz < 0 or gx >= store.terrain.dimensions.x or gz >= store.terrain.dimensions.z:
 					continue
-				var height := store.terrain.surface_at(gx, gz)
+				var height := store.surface_at(gx, gz)
 				if height <= 0:
 					continue
 				for y in range(9):
@@ -100,6 +102,19 @@ func step(store: Store, delta: float) -> void:
 		return
 	if not store.region_known(position):
 		return
+	if recover_after_edit:
+		recover_after_edit = false
+		if motion.cast(position + Vector3.UP * 0.04, Vector3.ZERO, true) != null:
+			_spawn_position = store.spawn()
+			motion.position = _spawn_position
+			motion.vertical = 0.0
+			motion.grounded = false
+			ready = false
+			_restoring = false
+			last_safe = null
+			direction = Vector2.ZERO
+			jump = false
+			return
 	if Time.get_ticks_msec() - last_input > 350:
 		direction = Vector2.ZERO
 		jump = false

@@ -38,13 +38,19 @@ static func create(id: String) -> Dictionary:
 
 
 static func validate(root: String, data: Variant) -> String:
-	if not data is Dictionary or data.size() != 5 or data.get("version") != 1 or not JsonFile.valid_id(data.get("id")):
+	if not data is Dictionary or data.size() != (6 if data.has("markers") else 5) or data.get("version") != 1 or not JsonFile.valid_id(data.get("id")):
 		return "Invalid Prefab schema."
 	if not _vector(data.get("size"), 1, MAX_DIMENSION) or not _vector(data.get("anchor"), 0, MAX_DIMENSION - 1):
 		return "Invalid dimensions or anchor."
 	var size := coordinate(data["size"])
 	if not in_bounds(coordinate(data["anchor"]), size):
 		return "Anchor must be inside the prefab."
+	var markers: Variant = data.get("markers", {})
+	if not markers is Dictionary:
+		return "Invalid prefab markers."
+	for marker in markers:
+		if not JsonFile.valid_id(marker) or not _vector(markers[marker], 0, MAX_DIMENSION - 1) or not in_bounds(coordinate(markers[marker]), size):
+			return "Invalid prefab marker."
 	var cells: Variant = data.get("cells")
 	if not cells is Array:
 		return "Invalid cell list."

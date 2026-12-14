@@ -7,6 +7,7 @@ var id := "new-prefab"
 var size := Vector3i(8, 8, 8)
 var anchor := Vector3i.ZERO
 var cells: Dictionary = {}
+var markers: Dictionary = {}
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 
@@ -31,13 +32,17 @@ func snapshot(sorted: bool = true) -> Dictionary:
 	for point in positions:
 		var cell: Dictionary = cells[point]
 		entries.append({"position": Prefab.components(point), "voxel": cell["voxel"], "orientation": cell["orientation"]})
-	return {"version": 1, "id": id, "size": Prefab.components(size),
+	var data := {"version": 1, "id": id, "size": Prefab.components(size),
 		"anchor": Prefab.components(anchor), "cells": entries}
+	if not markers.is_empty():
+		data["markers"] = markers.duplicate(true)
+	return data
 
 
 func _restore(data: Dictionary) -> void:
 	size = Prefab.coordinate(data["size"])
 	anchor = Prefab.coordinate(data["anchor"])
+	markers = data.get("markers", {}).duplicate(true)
 	cells.clear()
 	for cell in data["cells"]:
 		cells[Prefab.coordinate(cell["position"])] = {"voxel": cell["voxel"], "orientation": int(cell["orientation"])}
@@ -64,6 +69,8 @@ func _apply(change: Dictionary, side: String) -> void:
 			size = value
 		"anchor":
 			anchor = value
+		"markers":
+			markers = value.duplicate(true)
 
 
 func put(point: Vector3i, voxel: String, orientation: int) -> bool:
@@ -94,6 +101,9 @@ func resize(value: Vector3i) -> bool:
 	for point in cells:
 		if not Prefab.in_bounds(point, value):
 			return false
+	for point in markers.values():
+		if not Prefab.in_bounds(Prefab.coordinate(point), value):
+			return false
 	var change := {"kind": "size", "before": size, "after": value}
 	_record(change)
 	_apply(change, "after")
@@ -104,6 +114,15 @@ func set_anchor(value: Vector3i) -> bool:
 	if value == anchor or not Prefab.in_bounds(value, size):
 		return false
 	var change := {"kind": "anchor", "before": anchor, "after": value}
+	_record(change)
+	_apply(change, "after")
+	return true
+
+
+func set_markers(value: Dictionary) -> bool:
+	if value == markers:
+		return false
+	var change := {"kind": "markers", "before": markers.duplicate(true), "after": value.duplicate(true)}
 	_record(change)
 	_apply(change, "after")
 	return true

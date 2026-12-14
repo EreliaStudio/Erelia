@@ -4,6 +4,7 @@ const Protocol = preload("res://shared/protocol.gd")
 const Session = preload("res://applications/server/session.gd")
 const Router = preload("res://applications/server/request_router.gd")
 const Commands = preload("res://applications/server/commands.gd")
+const CityCommands = preload("res://applications/server/city_commands.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
 const Exploration = preload("res://applications/server/world/exploration_stream.gd")
@@ -17,6 +18,7 @@ var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _router := Router.new()
 var _commands: Commands
+var _city_commands: CityCommands
 var _worlds := WorldRegistry.new()
 var _exploration := Exploration.new()
 
@@ -48,11 +50,15 @@ func start(port: int, address: String) -> Error:
 		push_error(exploration_error)
 		return ERR_INVALID_DATA
 	_commands = Commands.new(_player_names)
+	_city_commands = CityCommands.new(_worlds, content_root, OS.get_environment("ERELIA_ADMIN_ACCOUNT_IDS"))
+	_commands.register("cityManager", _city_commands.execute)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
 	_router.register("world.travel", _travel)
 	_router.register("exploration.enter", _enter_exploration)
 	_router.register("exploration.input", _exploration_input)
+	_router.register("city.open", _city_open)
+	_router.register("city.build", _city_build)
 	var result := _listener.listen(port, address)
 	if result != OK:
 		push_error("Listen failed: %s" % error_string(result))
@@ -108,6 +114,34 @@ func _exploration_input(account_id: String, id: String, params: Dictionary) -> D
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	var error := _exploration.input(session, params)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _city_open(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	return await _city_request(account_id, id, params, false)
+
+
+func _city_build(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	return await _city_request(account_id, id, params, true)
+
+
+func _city_request(account_id: String, id: String, params: Dictionary, build: bool) -> Dictionary:
+	var session := _session_for(account_id)
+	var player := _worlds.player(account_id)
+	if session == null or player == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var world := _worlds.world(player.world_id)
+	var result := _exploration.construction(session, world, params, build)
+	if result.has("error"):
+		var reason: String = result["error"]
+		return Protocol.failure(id, reason, reason.replace("_", " ").capitalize() + ".")
+	if not build:
+		return Protocol.response(id, result)
+	var error := await _worlds.save_city(world.definition.id, result["state"])
+	if error == ERR_BUSY:
+		return Protocol.failure(id, "city_update_pending", "Another city project is being committed.")
+	if error != OK:
+		return Protocol.failure(id, "storage_unavailable", "Cannot save the city.")
+	return Protocol.response(id, {})
 
 
 func _poll_session(session: Session) -> void:

@@ -2,6 +2,7 @@ extends RefCounted
 
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
 
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 
@@ -11,6 +12,8 @@ var physics := World3D.new()
 var chunks: Dictionary = {}
 var pending: Dictionary = {}
 var _retry_at: Dictionary = {}
+var city: CityOverlay
+var city_state: Dictionary = {}
 
 
 func can_request(coordinate: Vector3i) -> bool:
@@ -20,12 +23,13 @@ func can_request(coordinate: Vector3i) -> bool:
 func request(coordinate: Vector3i) -> void:
 	_retry_at.erase(coordinate)
 	var result: Array = [PackedByteArray(), ""]
+	var patch: Dictionary = city.patches.get(coordinate, {}) if city != null else {}
 	var task := WorkerThreadPool.add_task(func() -> void:
-		var bytes := terrain.generate(coordinate)
+		var bytes := CityOverlay.apply(terrain.generate(coordinate), coordinate, patch)
 		result[0] = bytes
 		if bytes.size() == Chunk.BYTE_COUNT:
 			result[1] = Chunk.wire(bytes))
-	pending[coordinate] = {"task": task, "result": result}
+	pending[coordinate] = {"task": task, "result": result, "patch": patch}
 
 
 func collect(wanted: Dictionary) -> void:
@@ -36,6 +40,9 @@ func collect(wanted: Dictionary) -> void:
 			continue
 		WorkerThreadPool.wait_for_task_completion(entry["task"])
 		pending.erase(coordinate)
+		var patch: Dictionary = city.patches.get(coordinate, {}) if city != null else {}
+		if entry["patch"] != patch:
+			continue
 		if wanted.has(coordinate) and entry["result"][0].size() == Chunk.BYTE_COUNT:
 			chunks[coordinate] = {"bytes": entry["result"][0], "wire": entry["result"][1], "body": RID(), "shape": null}
 			_mark(dirty, coordinate)
@@ -52,6 +59,38 @@ func collect(wanted: Dictionary) -> void:
 	for coordinate in dirty:
 		if chunks.has(coordinate):
 			_rebuild(coordinate)
+
+
+func replace_city(next: CityOverlay, state: Dictionary) -> Dictionary:
+	var dirty: Dictionary = {}
+	var changed: Dictionary = {}
+	var previous: Dictionary = city.patches if city != null else {}
+	for coordinate in previous:
+		if previous[coordinate] != next.patches.get(coordinate, {}):
+			changed[coordinate] = true
+	for coordinate in next.patches:
+		if next.patches[coordinate] != previous.get(coordinate, {}):
+			changed[coordinate] = true
+	city = next
+	city_state = state.duplicate(true)
+	for coordinate in changed:
+		_retry_at.erase(coordinate)
+		if chunks.has(coordinate):
+			_remove(coordinate)
+			_mark(dirty, coordinate)
+	for coordinate in dirty:
+		if chunks.has(coordinate):
+			_rebuild(coordinate)
+	return changed
+
+
+func spawn() -> Vector3:
+	return city.spawn if city != null else terrain.spawn()
+
+
+func surface_at(x: int, z: int) -> int:
+	var natural := terrain.surface_at(x, z)
+	return city.surface_at(x, z, natural) if city != null else natural
 
 
 func shutdown() -> void:

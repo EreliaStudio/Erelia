@@ -16,8 +16,24 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._prefab_editor
-	if editor.files.item_count != 3 or editor._palette.item_count != 12:
-		_fail("sample workspace")
+	var prefab_files := DirAccess.get_files_at("res://content/prefabs")
+	var voxel_files := DirAccess.get_files_at("res://content/voxels")
+	var prefabs := 0
+	var voxels := 0
+	for file in prefab_files:
+		if file.ends_with(".json"):
+			prefabs += 1
+			if not FileAccess.file_exists(workspace.path_join("prefabs").path_join(file)):
+				_fail("missing copied prefab: " + file)
+				return
+	for file in voxel_files:
+		if file.ends_with(".json"):
+			voxels += 1
+			if not FileAccess.file_exists(workspace.path_join("voxels").path_join(file)):
+				_fail("missing copied voxel: " + file)
+				return
+	if editor.files.item_count != prefabs or editor._palette.item_count != voxels + 1:
+		_fail("sample workspace catalog and explicit air entry")
 		return
 	for id in ["cottage", "tree", "rock"]:
 		var loaded := Prefab.load_file(workspace, "prefabs/" + id + ".json")

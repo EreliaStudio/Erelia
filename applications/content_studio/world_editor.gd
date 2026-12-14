@@ -5,9 +5,11 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Overview = preload("res://applications/content_studio/world_overview.gd")
+const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 
 var _policy: Dictionary = {}
 var _city_interval := SpinBox.new()
+var _floor_cities := TextEdit.new()
 var _policy_dirty := false
 var _world: Dictionary = {}
 var _world_dirty := false
@@ -25,6 +27,8 @@ var _preview_dialog := PopupPanel.new()
 var _overview := Overview.new()
 var _references: Dictionary = {}
 var _prefabs := TextEdit.new()
+var _city_prefabs := TextEdit.new()
+var _city_definition := LineEdit.new()
 var _world_file := ""
 var _root := "res://content"
 var _status: Label
@@ -57,6 +61,12 @@ func _ready() -> void:
 	progression.add_child(_city_interval)
 	_button(progression, "Save interval", _save_policy)
 	_label(page, "City on floor 1, then every N + 1 floors. Every World supports cities.")
+	_label(page, "City catalog by floor (JSON; overrides the selected terrain template)")
+	_floor_cities.custom_minimum_size.y = 64
+	_floor_cities.text_changed.connect(func() -> void:
+		if not _rendering:
+			_policy_dirty = true)
+	page.add_child(_floor_cities)
 	var body := HBoxContainer.new()
 	page.add_child(body)
 	var left := VBoxContainer.new()
@@ -125,6 +135,13 @@ func _ready() -> void:
 	_prefabs.custom_minimum_size.y = 72
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
+	_field(right, "City catalog (optional)", _city_definition)
+	_city_definition.placeholder_text = "cities/default.json"
+	_label(right, "City prefab overrides (JSON: buildings / walls; empty uses defaults)")
+	_city_prefabs.custom_minimum_size.y = 96
+	_city_prefabs.text_changed.connect(func() -> void: _changed())
+	right.add_child(_city_prefabs)
+	_button(right, "Load default city prefab lists", _default_city_prefabs)
 	_label(right, "Preview server seed")
 	_preview_seed.text = "preview-seed"
 	right.add_child(_preview_seed)
@@ -142,6 +159,7 @@ func open_workspace(path: String) -> void:
 		_policy = loaded["data"]
 	_rendering = true
 	_city_interval.value = _policy["worlds_between_cities"]
+	_floor_cities.text = JSON.stringify(_policy.get("city_definitions", {}), "  ")
 	_rendering = false
 	_policy_dirty = false
 	_world_dirty = false
@@ -258,6 +276,8 @@ func _render_world() -> void:
 	for key in _references:
 		_references[key].text = ", ".join(_world[key]) if _world[key] is Array else _world[key]
 	_prefabs.text = JSON.stringify(_world["prefabs"], "  ")
+	_city_prefabs.text = JSON.stringify(_world.get("city_prefabs", {}), "  ")
+	_city_definition.text = _world.get("city_definition", "")
 	_rendering = false
 	_world_dirty = false
 
@@ -270,6 +290,23 @@ func _split(text: String) -> Array[String]:
 	return result
 
 
+func _default_city_prefabs() -> void:
+	var reference := _city_definition.text.strip_edges()
+	var loaded := CityDefinition.load_file(_root, {}, CityDefinition.DEFAULT_REFERENCE if reference.is_empty() else reference)
+	if loaded.has("error"):
+		_status.text = str(loaded["error"])
+		return
+	var definition: Dictionary = loaded["data"]
+	var buildings: Dictionary = {}
+	for id in definition["buildings"]:
+		var levels: Array = []
+		for rule in definition["buildings"][id]:
+			levels.append(rule.get("prefabs", [rule["prefab"]]))
+		buildings[id] = levels
+	_city_prefabs.text = JSON.stringify({"buildings": buildings, "walls": definition["walls"]}, "  ")
+	_changed()
+
+
 func _collect_world() -> Dictionary:
 	var data := WorldConfig.create(_world_id.text, _world_name.text)
 	data["seed"] = _world_seed.text
@@ -279,6 +316,12 @@ func _collect_world() -> Dictionary:
 	data["minor_dungeons"] = _split(_references["minor_dungeons"].text)
 	data["grand_dungeon"] = _references["grand_dungeon"].text.strip_edges()
 	data["prefabs"] = JSON.parse_string(_prefabs.text)
+	var reference := _city_definition.text.strip_edges()
+	if not reference.is_empty():
+		data["city_definition"] = reference
+	var city: Variant = JSON.parse_string(_city_prefabs.text)
+	if city != {}:
+		data["city_prefabs"] = city
 	if data["generator"] == "floating":
 		var settings: Dictionary = {}
 		for key in _island_fields:
@@ -296,6 +339,11 @@ func _save_world() -> void:
 	if not error.is_empty():
 		_status.text = error
 		return
+	if data.has("city_prefabs") or data.has("city_definition"):
+		var content := CityDefinition.for_world(_root, data)
+		if content.has("error"):
+			_status.text = str(content["error"])
+			return
 	var filename: String = data["id"] + ".json"
 	var path := _root.path_join("worlds").path_join(filename)
 	if filename != _world_file and FileAccess.file_exists(path):
@@ -318,6 +366,22 @@ func _save_policy() -> void:
 		return
 	var candidate := _policy.duplicate(true)
 	candidate["worlds_between_cities"] = int(_city_interval.value)
+	var cities: Variant = JSON.parse_string(_floor_cities.text)
+	if not cities is Dictionary:
+		_status.text = "Expected a JSON map of city catalogs by floor."
+		return
+	candidate.erase("city_definitions")
+	if not cities.is_empty():
+		candidate["city_definitions"] = cities
+	var validation := ServerConfig.validate(candidate)
+	if not validation.is_empty():
+		_status.text = validation
+		return
+	for reference in cities.values():
+		var loaded := CityDefinition.load_file(_root, {}, reference)
+		if loaded.has("error"):
+			_status.text = str(loaded["error"])
+			return
 	var folder := _root.path_join("servers")
 	if DirAccess.make_dir_recursive_absolute(folder) not in [OK, ERR_ALREADY_EXISTS]:
 		_status.text = "Cannot create policy directory."
@@ -326,7 +390,7 @@ func _save_policy() -> void:
 	if error.is_empty():
 		_policy = candidate
 		_policy_dirty = false
-	_status.text = "City interval saved for new servers." if error.is_empty() else error
+	_status.text = "City progression policy saved for new servers." if error.is_empty() else error
 
 
 func _preview_world() -> void:

@@ -76,6 +76,8 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 		if not choices.is_empty():
 			graph["definitions"][id]["prefabs"].append({"choices": choices, "spacing": 12, "jitter": 2, "probability": 0.7, "rotations": [0, 1, 2, 3]})
 	prepared = Generator.prepare_graph(root, graph)
+	if floating:
+		prepared["patch_scale"] = maxf(1.0, float(mini(dimensions.x, dimensions.z)) / 512.0)
 	return str(prepared.get("error", ""))
 
 
@@ -125,13 +127,16 @@ func generate(coordinate: Vector3i) -> PackedByteArray:
 
 
 # One immutable layout and one local noise context per generation task.
-func column_sampler() -> Callable:
+func column_sampler(include_passages: bool = true) -> Callable:
 	if flat:
 		return func(_x: int, _z: int) -> Dictionary:
 			return {"height": mini(8, dimensions.y), "bottom": 0, "dominant": "flat"}
 	var contexts := Generator.contexts_for(prepared, seed)
 	if floating:
 		var noise := layout.context()
+		if not include_passages:
+			return func(x: int, z: int) -> Dictionary:
+				return layout.sample(prepared["graph"], contexts, noise, x, z)
 		var cache: Dictionary = {}
 		var base := func(x: int, z: int) -> Dictionary:
 			var point := Vector2i(x, z)
