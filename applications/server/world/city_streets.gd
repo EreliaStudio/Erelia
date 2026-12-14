@@ -74,7 +74,7 @@ static func _link(a: Rect2i, b: Rect2i, levels: Dictionary, lots: Array[Rect2i],
 			if candidate.is_empty():
 				continue
 			# Break earthwork ties towards the middle of the shared frontage.
-			candidate["score"] = int(candidate["score"]) * 32 + absi(center * 2 - lower - upper)
+			candidate["score"] = int(candidate["score"]) * 32 + absi(center - ceili(float(lower + upper) / 2.0))
 			if best.is_empty() or int(candidate["score"]) < int(best["score"]):
 				best = candidate
 	return best

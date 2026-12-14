@@ -65,10 +65,19 @@ func _initialize() -> void:
 	state["buildings"]["forge"] = {"level": 1, "position": [position.x, position.y]}
 	var detached := Overlay.new()
 	detached.compose(terrain, content, state)
-	var middle := Vector3i(hall.end.x + 10, detached.elevation - 1, hall.get_center().y)
-	if _cell(detached, terrain, middle) != codes["voxels/dirt-block.json"] or _cell(detached, terrain, middle + Vector3i.UP) != 0:
-		_fail("road corridor after removal of intervening parcel")
+	if detached.street_links.size() != 1 or detached.unconnected_lots != 0:
+		_fail("missing road corridor after removal of intervening parcel")
 		return
+	var link: Dictionary = detached.street_links[0]
+	var from: Vector2i = link["from"]
+	var to: Vector2i = link["to"]
+	var direction := Vector2i(signi(to.x - from.x), signi(to.y - from.y))
+	for distance in range(1, absi(to.x - from.x) + absi(to.y - from.y)):
+		var p := from + direction * distance
+		var middle := Vector3i(p.x, detached.elevation - 1, p.y)
+		if _cell(detached, terrain, middle) != codes["voxels/dirt-block.json"] or _cell(detached, terrain, middle + Vector3i.UP) != 0:
+			_fail("blocked road corridor at %s: surface %d, clearance %d" % [str(middle), _cell(detached, terrain, middle), _cell(detached, terrain, middle + Vector3i.UP)])
+			return
 	for id in ["forge", "workshop", "mage-tower"]:
 		var candidate := State.set_level(state, content["data"], hall, Rect2i(0, 0, 256, 256), id, 2)
 		if candidate.has("error"):
