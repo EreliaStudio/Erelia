@@ -151,6 +151,19 @@ func _run() -> void:
 		if portal["prefab"]["id"] != expected_ref.get_file().get_basename():
 			_fail("portal must use dominant local biome")
 			return
+	var invalid := prefab.duplicate(true)
+	invalid["markers"]["arrival"] = [4, 1, 3]
+	if Portal.validate_prefab(invalid).is_empty():
+		_fail("arrival inside trigger accepted")
+		return
+	var tagged := prefab.duplicate(true)
+	for cell: Dictionary in tagged["cells"]:
+		if cell["voxel"] == Portal.PORTAL_VOXEL:
+			cell["voxel"] = "voxels/custom-portal.json"
+	var custom_triggers: Array[String] = ["voxels/custom-portal.json"]
+	if not Portal.validate_prefab(tagged, custom_triggers).is_empty():
+		_fail("custom tagged trigger voxel")
+		return
 	print("PORTAL_LAYOUT_TEST_PASSED")
 	quit()
 

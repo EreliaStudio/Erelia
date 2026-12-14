@@ -2,6 +2,7 @@ extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
+const JsonFile = preload("res://shared/content_json.gd")
 const DEFAULT_PREFAB := "prefabs/world-portal.json"
 const PORTAL_VOXEL := "voxels/portal.json"
 const SAMPLE_COUNT := 512
@@ -10,7 +11,7 @@ const CLEARANCE := 2
 
 # The caller supplies immutable terrain sampling and reserved city/spawn areas.
 # Layout is independent of unlocked state, chunk order, and city progression.
-static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable()) -> Dictionary:
+static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable(), trigger_refs: Array[String] = [PORTAL_VOXEL]) -> Dictionary:
 	var portals: Array[Dictionary] = []
 	if previous.is_empty() and following.is_empty():
 		return {"portals": portals}
@@ -18,7 +19,7 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		return {"error": "Duplicate portal destinations."}
 	if not sample.is_valid() or not is_finite(separation) or separation < 0.0:
 		return {"error": "Invalid portal placement settings."}
-	var validation := validate_prefab(prefab)
+	var validation := validate_prefab(prefab, trigger_refs)
 	if not validation.is_empty():
 		return {"error": validation}
 	var size := Prefab.coordinate(prefab["size"])
@@ -75,36 +76,49 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	if not previous.is_empty() and not following.is_empty() and second.is_empty():
 		return {"error": "No second disjoint supported portal footprint found within the placement search budget."}
 	if not previous.is_empty():
-		portals.append(_portal("backward", previous, first))
+		portals.append(_portal("backward", previous, first, trigger_refs))
 	if not following.is_empty():
-		portals.append(_portal("forward", following, first if previous.is_empty() else second))
+		portals.append(_portal("forward", following, first if previous.is_empty() else second, trigger_refs))
 	return {"portals": portals}
 
 
-static func validate_prefab(prefab: Dictionary) -> String:
+# The voxel's authored trigger tag, not its asset name, defines its behavior.
+static func trigger_references(root: String) -> Array[String]:
+	var result: Array[String] = []
+	for filename in DirAccess.get_files_at(root.path_join("voxels")):
+		if not filename.ends_with(".json"):
+			continue
+		var reference := "voxels/" + filename
+		var loaded := JsonFile.read(root.path_join(reference))
+		if not loaded.has("error") and loaded["data"] is Dictionary and loaded["data"].get("trigger", "") == "portal":
+			result.append(reference)
+	return result
+
+
+static func validate_prefab(prefab: Dictionary, trigger_refs: Array[String] = [PORTAL_VOXEL]) -> String:
 	var size := Prefab.coordinate(prefab["size"])
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var markers: Dictionary = prefab.get("markers", {})
-	if anchor.y != 1 or not markers.has("arrival") or not markers.has("interaction"):
-		return "Portal prefab requires ground-level arrival and interaction markers."
-	for name in ["arrival", "interaction"]:
-		var marker := Prefab.coordinate(markers[name])
-		if marker.y != anchor.y or marker.y + CLEARANCE > size.y:
-			return "Portal marker must have standing clearance."
-		for cell: Dictionary in prefab["cells"]:
-			var point := Prefab.coordinate(cell["position"])
-			if point.x == marker.x and point.z == marker.z:
-				if point.y == marker.y - 1 and cell["voxel"] == Prefab.AIR:
-					return "Portal marker has no floor."
-				if point.y >= marker.y and point.y < marker.y + CLEARANCE and cell["voxel"] != Prefab.AIR and (name == "arrival" or cell["voxel"] != PORTAL_VOXEL):
-					return "Portal marker is obstructed."
+	if anchor.y != 1 or not markers.has("arrival"):
+		return "Portal prefab requires a ground-level arrival marker."
+	var arrival := Prefab.coordinate(markers["arrival"])
+	if arrival.y != anchor.y or arrival.y + CLEARANCE > size.y:
+		return "Portal arrival must have standing clearance."
 	var trigger_count := 0
 	for cell: Dictionary in prefab["cells"]:
-		if cell["voxel"] == PORTAL_VOXEL:
+		var point := Prefab.coordinate(cell["position"])
+		var reference: String = cell["voxel"]
+		if reference in trigger_refs:
+			if point.y < anchor.y:
+				return "Portal trigger must be above the floor."
 			trigger_count += 1
-	if trigger_count == 0:
-		return "Portal prefab requires at least one portal voxel."
-	return ""
+		if point.x != arrival.x or point.z != arrival.z:
+			continue
+		if point.y == arrival.y - 1 and (reference == Prefab.AIR or reference in trigger_refs):
+			return "Portal arrival has no solid floor."
+		if point.y >= arrival.y and point.y < arrival.y + CLEARANCE and reference != Prefab.AIR:
+			return "Portal arrival is obstructed or inside a trigger."
+	return "" if trigger_count > 0 else "Portal prefab requires at least one portal voxel."
 
 
 static func _intersects(footprint: Rect2i, reserved: Array[Rect2i]) -> bool:
@@ -128,20 +142,18 @@ static func _stable_height(footprint: Rect2i, sample: Callable, ceiling: int, pr
 	return height
 
 
-static func _portal(id: String, destination: String, site: Dictionary) -> Dictionary:
+static func _portal(id: String, destination: String, site: Dictionary, trigger_refs: Array[String]) -> Dictionary:
 	var prefab: Dictionary = site["prefab"]
 	var origin: Vector3i = site["origin"]
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var arrival := origin + Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
-	var interaction := origin + Prefab.coordinate(prefab["markers"]["interaction"]) - anchor
 	var trigger_cells: Array[Vector3i] = []
 	for cell: Dictionary in Prefab.placement(prefab, origin, 0):
-		if cell["voxel"] == PORTAL_VOXEL:
+		if cell["voxel"] in trigger_refs:
 			trigger_cells.append(Prefab.coordinate(cell["position"]))
 	return {"id": id, "destination": destination, "origin": origin, "footprint": site["footprint"],
 		"trigger_cells": trigger_cells, "prefab": prefab,
-		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5),
-		"interaction": Vector3(interaction) + Vector3(0.5, 0.0, 0.5)}
+		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5)}
 
 
 # Build immutable chunk-local cell edits. Clear the authored envelope before

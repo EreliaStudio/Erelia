@@ -100,7 +100,7 @@ static func _validate_local(root: String, data: Variant) -> String:
 		var portal := Prefab.load_file(root, reference)
 		if portal.has("error"):
 			return str(portal["error"])
-		var error := Portal.validate_prefab(portal["data"])
+		var error := Portal.validate_prefab(portal["data"], Portal.trigger_references(root))
 		if not error.is_empty():
 			return error
 	var children: Variant = data.get("sub_biomes", [])

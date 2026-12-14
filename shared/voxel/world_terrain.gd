@@ -98,6 +98,7 @@ func configure_portals(root: String, previous: String, following: String, reserv
 	if loaded.has("error"):
 		return str(loaded["error"])
 	var prefab: Dictionary = loaded["data"]
+	var trigger_refs := Portal.trigger_references(root)
 	var selected: Dictionary = {}
 	if not flat:
 		var definitions: Dictionary = prepared["graph"]["definitions"]
@@ -107,7 +108,7 @@ func configure_portals(root: String, previous: String, following: String, reserv
 				var asset := Prefab.load_file(root, reference)
 				if asset.has("error"):
 					return str(asset["error"])
-				var validation := Portal.validate_prefab(asset["data"])
+				var validation := Portal.validate_prefab(asset["data"], trigger_refs)
 				if not validation.is_empty():
 					return reference + ": " + validation
 				_portal_prefabs[reference] = asset["data"]
@@ -116,7 +117,7 @@ func configure_portals(root: String, previous: String, following: String, reserv
 	var choose := func(x: int, z: int) -> Dictionary:
 		var sample: Dictionary = base.call(x, z)
 		return selected.get(sample.get("dominant", ""), prefab)
-	var result := Portal.plan(dimensions, seed, column_sampler(), previous, following, prefab, reserved, separation, base, choose)
+	var result := Portal.plan(dimensions, seed, column_sampler(), previous, following, prefab, reserved, separation, base, choose, trigger_refs)
 	if result.has("error"):
 		return str(result["error"])
 	portals = result["portals"]
