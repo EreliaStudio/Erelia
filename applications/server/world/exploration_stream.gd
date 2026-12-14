@@ -239,7 +239,7 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	if marker.is_empty():
 		return {"error": "interaction_out_of_range"}
 	var definition: Dictionary = _city_content["data"]
-	var state := CityState.initial() if world.city_state.is_empty() else world.city_state
+	var state: Dictionary = CityState.initial() if world.city_state.is_empty() else world.city_state
 	if not build:
 		if not params.is_empty():
 			return {"error": "invalid_arguments"}

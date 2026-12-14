@@ -14,6 +14,7 @@ var _models := Node3D.new()
 var _grid := MeshInstance3D.new()
 var _cursor := MeshInstance3D.new()
 var _anchor_marker := MeshInstance3D.new()
+var _markers := Node3D.new()
 var _cache: Dictionary = {}
 var _instances: Dictionary = {}
 var _air_cells: Dictionary = {}
@@ -51,6 +52,7 @@ func _ready() -> void:
 	_viewport.add_child(_grid)
 	_viewport.add_child(_cursor)
 	_viewport.add_child(_anchor_marker)
+	_viewport.add_child(_markers)
 	var light := DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-55, -35, 0)
 	_viewport.add_child(light)
@@ -133,11 +135,35 @@ func display(data: Dictionary, layer: int, turns: int, hide_upper: bool = false)
 		node.mesh = mesh
 		node.position = Vector3(position) + Vector3(0.5, 0.5, 0.5)
 	_anchor_marker.position = Vector3(_anchor) + Vector3(0.5, 0.5, 0.5)
+	_show_markers(data, layer, turns, hide_upper)
 	_cursor.visible = false
 	if old_size != _size or turns != 0:
 		frame()
 	else:
 		_redraw_grid()
+
+
+func _show_markers(data: Dictionary, layer: int, turns: int, hide_upper: bool) -> void:
+	for node in _markers.get_children():
+		_markers.remove_child(node)
+		node.queue_free()
+	for id in data.get("markers", {}):
+		var point := _anchor + Prefab.rotate(Prefab.coordinate(data["markers"][id]) - _anchor, turns)
+		if hide_upper and point.y > layer:
+			continue
+		var label := Label3D.new()
+		label.text = id
+		label.modulate = Color("#d4a3ff")
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.font_size = 30
+		label.pixel_size = 0.012
+		label.position = Vector3(point) + Vector3(0.5, 1.0, 0.5)
+		_markers.add_child(label)
+		var pin := MeshInstance3D.new()
+		pin.mesh = _wire_box(Color("#d4a3ff"))
+		pin.position = Vector3(point) + Vector3(0.5, 0.5, 0.5)
+		_markers.add_child(pin)
 
 
 func frame() -> void:

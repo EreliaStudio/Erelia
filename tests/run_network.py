@@ -13,7 +13,8 @@ import urllib.request
 
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg != "--visual"] or [godot, "--headless", "--", "--server"]
+town_only = "--town-only" in sys.argv[2:]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -37,7 +38,7 @@ def check_script(script, marker, env, graphical=False):
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=90)
+                                stderr=subprocess.STDOUT, text=True, timeout=240 if town_only else 90)
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise
@@ -145,6 +146,10 @@ with tempfile.TemporaryDirectory() as temp:
             assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
             assert conn.execute("SELECT COUNT(*) FROM accounts WHERE password=?", (password,)).fetchone()[0] == 0
         print("ACCOUNT_API_TESTS_PASSED")
+        if town_only:
+            env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
+            env["ERELIA_STREAM_RADIUS_XZ"] = "4"
+            env["ERELIA_STREAM_RADIUS_Y"] = "2"
         for key, credentials, port in [("A", a, 8765), ("B", b, 8766)]:
             server_env = dict(env, ERELIA_SERVER_ID=credentials["server_id"],
                               ERELIA_SERVER_SECRET=credentials["server_secret"],
@@ -159,6 +164,13 @@ with tempfile.TemporaryDirectory() as temp:
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
+        if town_only:
+            (root / "build/town-evidence").mkdir(parents=True, exist_ok=True)
+            check_script("tests/town_story_test.gd", "TOWN_STORY_TEST_PASSED", env, graphical=visual)
+            stop(server_a)
+            start(server_commands["A"], "town-restart", "SERVER_READY", server_envs["A"])
+            check_script("tests/town_story_test.gd", "TOWN_RESTART_TEST_PASSED", dict(env, TEST_TOWN_RESTART="1"))
+            sys.exit(0)
         if visual:
             (root / "build/evidence").mkdir(parents=True, exist_ok=True)
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env, graphical=True)

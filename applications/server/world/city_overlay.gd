@@ -49,7 +49,10 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 		for id in buildings:
 			var lot := State.rectangle(buildings[id], Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE)
 			var reference: String = definition["buildings"][id][State.level(state, id) - 1]["prefab"]
-			_place(content["prefabs"][reference], lot, id, interactions.get(id, {}))
+			var prefab: Dictionary = content["prefabs"][reference]
+			if lots.size() > 1:
+				_entry_path(prefab, lot)
+			_place(prefab, lot, id, interactions.get(id, {}))
 		if lots.size() > 1:
 			_walls(lots, State.level(state, Definition.HALL), center)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
@@ -69,6 +72,15 @@ func _streets(lots: Array[Rect2i]) -> void:
 		_ground(lot.grow(3), "voxels/dirt-block.json")
 
 
+func _entry_path(prefab: Dictionary, lot: Rect2i) -> void:
+	if not prefab.get("markers", {}).has("entrance"):
+		return
+	var anchor := Prefab.coordinate(prefab["anchor"])
+	var point := Prefab.coordinate(prefab["markers"]["entrance"]) - anchor
+	var door := lot.get_center() + Vector2i(point.x, point.z)
+	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json")
+
+
 func _walls(lots: Array[Rect2i], level: int, center: Vector2i) -> void:
 	var footprint: Dictionary = {}
 	for lot in lots:
@@ -84,7 +96,7 @@ func _walls(lots: Array[Rect2i], level: int, center: Vector2i) -> void:
 				break
 		if not boundary or absi(point.x - center.x) <= 1 or absi(point.y - center.y) <= 1:
 			continue
-		for y in range(2 if level == 1 else 3):
+		for y in range(2 + posmod(point.x + point.y, 2) if level == 1 else 3):
 			var reference := "voxels/stone-block.json" if level > 1 and y == 0 else "voxels/wood-block.json"
 			_cell(Vector3i(point.x, elevation + y, point.y), _codes[reference])
 
@@ -96,7 +108,9 @@ func _place(prefab: Dictionary, lot: Rect2i, owner: String, bindings: Dictionary
 		var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
 		_cell(Prefab.coordinate(cell["position"]), code)
 	var anchor := Prefab.coordinate(prefab["anchor"])
-	for id in prefab.get("markers", {}):
+	for id in bindings:
+		if not prefab.get("markers", {}).has(id):
+			continue
 		var position := origin + Prefab.coordinate(prefab["markers"][id]) - anchor
 		if Prefab.in_bounds(position, _dimensions):
 			markers[owner + ":" + id] = {"position": Vector3(position) + Vector3(0.5, 0, 0.5), "service": bindings.get(id, ""), "name": id.replace("-", " ").capitalize()}

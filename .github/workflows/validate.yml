@@ -39,6 +39,17 @@ jobs:
           # Let the editor finish scanning and generating help before a normal exit.
           "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Test progressive town story in the real client
+        run: |
+          mkdir -p build/town-evidence
+          touch build/.gdignore
+          python3 tests/run_network.py "$GODOT" --town-only --visual
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Progressive-Towns-Evidence
+          path: build/town-evidence/
+          if-no-files-found: warn
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
       - name: Validate voxel geometry and authoring
