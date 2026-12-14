@@ -103,7 +103,7 @@ static func city_region(terrain: Terrain, overlay: Overlay, profiles: Dictionary
 
 
 static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles: Dictionary) -> Dictionary:
-	var sampler := terrain.column_sampler(false)
+	var sampler := terrain.column_sampler(stride == 1)
 	var grid := Vector2i(ceili(float(region.size.x) / stride), ceili(float(region.size.y) / stride))
 	var samples: Dictionary = {}
 	for z in range(grid.y):
@@ -118,6 +118,8 @@ static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles:
 				column["height"] = profile["height"]
 				column["bottom"] = mini(int(column["bottom"]), int(profile.get("base", maxi(0, int(profile["height"]) - 4)))) if int(column["bottom"]) > 0 else int(profile.get("base", maxi(0, int(profile["height"]) - 4)))
 				column["code"] = profile["code"]
+				column.erase("transition")
+				column.erase("orientation")
 			if int(column["height"]) > 0:
 				samples[Vector2i(x, z)] = column
 	return samples
@@ -144,17 +146,29 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 			if int(column["code"]) not in [int(terrain.codes["voxels/dirt-block.json"]), int(terrain.codes["voxels/grass-block.json"])]:
 				color = Color("#96999d")
 		var corners := [Vector3(x, h, z), Vector3(right, h, z), Vector3(right, h, back), Vector3(x, h, back)]
-		_quad(surface, corners, Vector3.UP, color, origin)
+		var normal := Vector3.UP
+		if column.get("transition", "") == "slope":
+			# Same +X rise and quarter-turn convention as the voxel slope.
+			var direction: Vector2i = [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN][int(column["orientation"])]
+			for i in range(4):
+				var vertex: Vector3 = corners[i]
+				var local := Vector2(vertex.x - x, vertex.z - z)
+				vertex.y += local.x if direction == Vector2i.RIGHT else (1.0 - local.x if direction == Vector2i.LEFT else (local.y if direction == Vector2i.DOWN else 1.0 - local.y))
+				corners[i] = vertex
+			normal = Vector3(-direction.x, 1, -direction.y).normalized()
+		_quad(surface, corners, normal, color, origin)
 		faces += 1
 		for i in range(4):
 			var neighbor: Dictionary = samples.get(point + DIRECTIONS[i], {})
 			var low := b if neighbor.is_empty() else maxf(b, _archive_surface(terrain, neighbor))
-			if low >= h:
-				continue
 			var a: Vector3 = corners[i]
 			var c: Vector3 = corners[(i + 1) % 4]
-			var normal := Vector3(DIRECTIONS[i].x, 0, DIRECTIONS[i].y)
-			_quad(surface, [a, c, Vector3(c.x, low, c.z), Vector3(a.x, low, a.z)], normal, Color("#897865"), origin)
+			if low >= maxf(a.y, c.y):
+				continue
+			a.y = maxf(a.y, low)
+			c.y = maxf(c.y, low)
+			var side_normal := Vector3(DIRECTIONS[i].x, 0, DIRECTIONS[i].y)
+			_quad(surface, [a, c, Vector3(c.x, low, c.z), Vector3(a.x, low, a.z)], side_normal, Color("#897865"), origin)
 	if faces == 0:
 		return ArrayMesh.new()
 	var material := StandardMaterial3D.new()
@@ -168,7 +182,7 @@ static func terrain_mesh(terrain: Terrain, region: Rect2i, stride: int, samples:
 static func _archive_surface(terrain: Terrain, column: Dictionary) -> float:
 	var code := int(column.get("code", 0))
 	var stair := int(terrain.codes["voxels/stone-stair.json"])
-	return float(column["height"]) - (1.0 if code >= stair and code < stair + 8 else 0.0)
+	return float(column["height"]) - (1.0 if (code >= stair and code < stair + 8) or column.get("transition", "") == "slope" else 0.0)
 
 
 static func _terrain_color(biome: String, height: float, ceiling: int) -> Color:
@@ -288,7 +302,18 @@ static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2
 								break
 					if occupied:
 						continue
-					var actual: Dictionary = sampler.call(point.x, point.y)
+					var actual: Dictionary = samples[grid] if stride == 1 else sampler.call(point.x, point.y)
+					if stride == 1:
+						var radius := int(prepared["radius"])
+						for dz in range(-radius, radius + 1):
+							for dx in range(-radius, radius + 1):
+								if samples.get(grid + Vector2i(dx, dz), {}).get("passage", false):
+									occupied = true
+									break
+							if occupied:
+								break
+					if occupied:
+						continue
 					var choice := Generator._prefab_selection(prepared, id, rule, stream, gx, gz, site, actual, reserve)
 					if choice.is_empty() or not proxies.has(choice["prefab"]):
 						continue

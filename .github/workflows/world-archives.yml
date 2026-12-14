@@ -6,6 +6,7 @@ on:
       - '.github/workflows/world-archives.yml'
       - 'tests/world_biome_exports.gd'
       - 'applications/server/world/city_*.gd'
+      - 'shared/voxel/terrace_passages.gd'
       - 'applications/content_studio/world_example.gd'
       - 'applications/content_studio/world_generation.gd'
   workflow_dispatch:

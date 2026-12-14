@@ -27,6 +27,9 @@ func _configuration() -> Dictionary:
 
 
 func _run() -> void:
+	if not _test_long_passages():
+		_fail("longitudinal ramp contract")
+		return
 	if not _test_passages():
 		_fail("terrace passage contract")
 		return
@@ -214,6 +217,54 @@ func _fail(reason: String) -> void:
 # Explicit straight boundary crossing a chunk seam (x=16), with all four
 # orientations checked independently. The procedural test above still checks
 # exact byte equality across horizontal and vertical chunk boundaries.
+func _test_long_passages() -> bool:
+	for orientation in range(4):
+		var direction: Vector2i = Passages.DIRECTIONS[orientation]
+		for sign_value in [-1, 1]:
+			var side := Vector2i(-direction.y, direction.x) * sign_value
+			for rise in [6, 9, 15]:
+				var start := Vector2i(18, 18)
+				var base := func(x: int, z: int) -> Dictionary:
+					var offset := Vector2i(x, z) - start
+					return {"height": 30 + rise if offset.x * side.x + offset.y * side.y >= 1 else 30, "bottom": 20}
+				var reserve := func(_x: int, _z: int) -> bool: return false
+				var planner := Passages.new()
+				planner.configure(base, reserve, "long-passage-test")
+				var region := Rect2i(0, 0, 36, 36)
+				var result := planner._long_candidate(start, orientation, side, region)
+				if result.size() != (rise + 4) * 2 + 4:
+					return false
+				for distance in range(rise + 4):
+					for lane in range(2):
+						var p := start + direction * distance + side * lane
+						var column: Dictionary = result[p]
+						var height := 30 + clampi(distance - 1, 0, rise)
+						if int(column["height"]) != height or not column["passage"]:
+							return false
+						if distance >= 2 and distance < rise + 2:
+							if column.get("transition") != "slope" or int(column["orientation"]) != orientation:
+								return false
+						elif column.has("transition"):
+							return false
+				var blocked := func(x: int, z: int) -> bool: return Vector2i(x, z) == start + direction * 2
+				planner.configure(base, blocked, "long-passage-test")
+				if not planner._long_candidate(start, orientation, side, region).is_empty():
+					return false
+	var base := func(x: int, _z: int) -> Dictionary: return {"height": 30 if x < 18 else 39, "bottom": 20}
+	var reserve := func(_x: int, _z: int) -> bool: return false
+	var planner := Passages.new()
+	planner.configure(base, reserve, "long-passage-test")
+	var changes := 0
+	for z in range(36):
+		for x in range(36):
+			var column := planner.sample(x, z)
+			if column.has("transition"):
+				changes += 1
+				if int(column["orientation"]) not in [1, 3]:
+					return false
+	return changes == 18
+
+
 func _test_passages() -> bool:
 	for orientation in range(4):
 		var direction: Vector2i = Passages.DIRECTIONS[orientation]
