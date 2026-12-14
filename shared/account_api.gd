@@ -1,17 +1,17 @@
 extends RefCounted
 
 
+const Config = preload("res://shared/runtime_config.gd")
+
+
 static func account_url() -> String:
-	var url := OS.get_environment("ERELIA_ACCOUNT_URL").strip_edges().trim_suffix("/")
-	if url.is_empty():
-		url = "http://127.0.0.1:8080"
-	return url
+	return Config.account_url()
 
 
 static func post(parent: Node, path: String, data: Dictionary, bearer: String = "") -> Dictionary:
 	var url := account_url()
 	# Never send credentials over plaintext except to the local development authority.
-	if not (url.begins_with("https://") or url.begins_with("http://127.0.0.1:")) or "@" in url:
+	if not Config.valid_url(url, Config.development(), false):
 		return {"error": "secure_account_endpoint_required"}
 	var request := HTTPRequest.new()
 	request.timeout = 8.0
@@ -38,4 +38,4 @@ static func post(parent: Node, path: String, data: Dictionary, bearer: String = 
 
 
 static func secure_game_endpoint(url: String) -> bool:
-	return (url.begins_with("wss://") or url.begins_with("ws://127.0.0.1:")) and not "@" in url
+	return Config.valid_url(url, Config.development(), true)

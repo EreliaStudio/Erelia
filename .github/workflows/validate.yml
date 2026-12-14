@@ -41,6 +41,12 @@ jobs:
           # Let the editor finish scanning and generating help before a normal exit.
           "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
           if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Test runtime endpoint configuration
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/runtime_config_test.gd 2>&1 | tee runtime-config.log
+          grep -q RUNTIME_CONFIG_TEST_PASSED runtime-config.log
+          if grep -E "SCRIPT ERROR|Parse Error" runtime-config.log; then exit 1; fi
       - name: Test natural terrace ramps
         run: |
           set -o pipefail

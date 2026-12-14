@@ -2,6 +2,7 @@ extends Node
 
 const Server = preload("res://applications/server/server.gd")
 const Menu = preload("res://applications/client/account_menu.gd")
+const Config = preload("res://shared/runtime_config.gd")
 
 
 func _ready() -> void:
@@ -9,9 +10,17 @@ func _ready() -> void:
 	if OS.has_feature("content_studio") or args.has("--content-studio"):
 		get_tree().change_scene_to_file.call_deferred("res://applications/content_studio/studio.tscn")
 		return
-	if OS.has_feature("dedicated_server") or args.has("--server"):
-		var port := 8765
-		var address := "127.0.0.1"
+	var dedicated := OS.has_feature("dedicated_server") or args.has("--server")
+	var error := Config.initialize("server" if dedicated else "client", args)
+	if not error.is_empty():
+		push_error(error)
+		if not dedicated:
+			OS.alert(error, "Erelia configuration")
+		get_tree().quit(1)
+		return
+	if dedicated:
+		var port := Config.server_port()
+		var address := Config.server_bind()
 		for arg in args:
 			if arg.begins_with("--port="):
 				port = arg.trim_prefix("--port=").to_int()

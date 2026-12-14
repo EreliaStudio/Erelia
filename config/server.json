@@ -1,0 +1,6 @@
+{
+  "development": true,
+  "account_url": "http://127.0.0.1:8080",
+  "port": 8765,
+  "bind": "127.0.0.1"
+}
