@@ -24,6 +24,14 @@ func _request(probe: Probe, method: String, params: Dictionary, code: String = "
 	return await _wait(func() -> bool: return probe.answered(id, code), method + " " + code)
 
 
+func _traverse(probe: Probe, destination: String, expected_error: String = "") -> bool:
+	if await probe.driver.traverse(destination, expected_error):
+		return true
+	push_error("Physical portal traversal failed: " + destination + " " + expected_error)
+	quit(1)
+	return false
+
+
 func _run() -> void:
 	var a := Probe.new(root)
 	var b := Probe.new(root)
@@ -34,7 +42,9 @@ func _run() -> void:
 	if OS.get_environment("TEST_WORLD_RESTART") == "1":
 		if not await _wait(func() -> bool: return a.world_id == "world-3" and a.unlocked(2) and b.world_id == "world-1" and b.unlocked(2) and other.world_id == "world-1" and not other.unlocked(1), "restart restores progression and membership"):
 			return
-		if not await _request(a, "world.travel", {"world_id": "world-2"}):
+		if not await a.driver.enter_exploration() or not await _traverse(a, "world-2"):
+			return
+		if not await _request(a, "world.travel", {"world_id": "world-1"}, "unknown_method"):
 			return
 		if not await _wait(func() -> bool: return a.world_id == "world-2", "return after restart"):
 			return
@@ -43,9 +53,11 @@ func _run() -> void:
 		return
 	if not await _wait(func() -> bool: return a.world_id == "world-1" and b.world_id == "world-1" and other.world_id == "world-1" and a.members.size() == 2 and b.members.size() == 2 and other.members.size() == 1 and a.catalog.size() == 3 and not a.unlocked(1), "starting World"):
 		return
-	if not await _request(a, "world.travel", {"world_id": "world-2"}, "world_locked"):
+	if not await a.driver.enter_exploration() or not await _traverse(a, "world-2", "world_locked"):
 		return
-	if not await _request(a, "world.travel", {"world_id": "unknown"}, "unknown_world"):
+	if not await _request(a, "world.travel", {"world_id": "world-2"}, "unknown_method"):
+		return
+	if not await _request(a, "world.travel", {"world_id": "unknown"}, "unknown_method"):
 		return
 	if not await _request(a, "world.unlock", {"world_id": "world-2"}, "unknown_method"):
 		return
@@ -60,7 +72,7 @@ func _run() -> void:
 		return
 	if not await _wait(func() -> bool: return late.world_id == "world-1" and late.unlocked(1) and a.members.size() == 3, "new player inherits unlock"):
 		return
-	if not await _request(a, "world.travel", {"world_id": "world-2"}):
+	if not await _request(a, "world.travel", {"world_id": "world-2"}, "unknown_method") or not await _traverse(a, "world-2"):
 		return
 	if not await _wait(func() -> bool: return a.world_id == "world-2" and a.members == [a.identity] and b.members.size() == 2 and not a.identity in b.members, "split presence"):
 		return
@@ -68,20 +80,20 @@ func _run() -> void:
 		return
 	if not await _wait(func() -> bool: return b.saw_chat("Global across Worlds") and late.saw_chat("Global across Worlds"), "global chat retained"):
 		return
-	if not await _request(a, "world.travel", {"world_id": "world-3"}, "world_locked"):
+	if not await _traverse(a, "world-3", "world_locked"):
 		return
 	if Fixture.complete("world-2") != OK:
 		quit(1)
 		return
 	if not await _wait(func() -> bool: return a.unlocked(2) and b.unlocked(2) and not other.unlocked(1), "second unlock"):
 		return
-	if not await _request(b, "world.travel", {"world_id": "world-3"}, "invalid_transition"):
+	if not await _request(b, "world.travel", {"world_id": "world-3"}, "unknown_method"):
 		return
-	if not await _request(a, "world.travel", {"world_id": "world-1"}):
+	if not await _traverse(a, "world-1"):
 		return
 	if not await _wait(func() -> bool: return a.world_id == "world-1" and a.members.size() == 3, "return portal"):
 		return
-	if not await _request(a, "world.travel", {"world_id": "world-2"}) or not await _request(a, "world.travel", {"world_id": "world-3"}):
+	if not await _traverse(a, "world-2") or not await _traverse(a, "world-3"):
 		return
 	if not await _wait(func() -> bool: return a.world_id == "world-3" and a.members == [a.identity], "frontier reached"):
 		return
@@ -96,6 +108,13 @@ func _run() -> void:
 		quit(1)
 		return
 	if not await _wait(func() -> bool: return a.world_id == "world-3" and a.members == [a.identity], "reconnect last World"):
+		return
+	if not await a.driver.enter_exploration():
+		quit(1)
+		return
+	if a.driver.position.distance_to(a.driver.point(a.driver.portal("world-2")["arrival"])) > 0.7:
+		push_error("Reconnect did not restore the portal arrival.")
+		quit(1)
 		return
 	print("WORLD_NETWORK_TESTS_PASSED")
 	quit()

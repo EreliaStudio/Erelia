@@ -93,6 +93,8 @@ func _spawn(store: Store) -> void:
 
 
 func input(value: Vector2, jumping: bool) -> void:
+	if portal_pending:
+		return
 	direction = value.limit_length(1.0)
 	jump = jump or jumping
 	last_input = Time.get_ticks_msec()

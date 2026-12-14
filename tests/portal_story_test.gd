@@ -9,6 +9,7 @@ var _client: ChatView
 var _placements: Dictionary = {}
 var _locked_rejections := 0
 var _world_changes := 0
+var _responses: Dictionary = {}
 var _frame := 0
 var _last_capture := 0
 var _recording := false
@@ -19,6 +20,9 @@ func _initialize() -> void:
 
 
 func _record(message: Dictionary) -> void:
+	if message.get("type") == "response":
+		_responses[message["id"]] = message
+		return
 	if message.get("type") != "notification":
 		return
 	var data: Dictionary = message["data"]
@@ -43,6 +47,12 @@ func _run() -> void:
 	_client._connection.received.connect(_record)
 	var exploration := _client._exploration
 	if not await _wait(func() -> bool: return exploration._ready_to_move and _placements.has("world-1"), "initial world and portal"):
+		return
+	var remote := _client._connection.send_request("world.travel", {"world_id": "world-2"})
+	if not await _wait(func() -> bool: return _responses.has(remote), "remote travel rejected"):
+		return
+	if _responses[remote].get("error", {}).get("code") != "unknown_method":
+		_fail("obsolete public travel route is still registered")
 		return
 	var start: Dictionary = _placements["world-1"][0]
 	var arrival := _point(start["arrival"])

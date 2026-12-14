@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - 'dev/v0.0.13-portal-traversal'
+      - 'dev/v0.0.13-portal-cleanup'
   pull_request:
     paths:
       - 'shared/voxel/portal*'

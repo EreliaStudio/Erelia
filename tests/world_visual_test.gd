@@ -3,6 +3,7 @@ extends SceneTree
 const ChatView = preload("res://applications/client/chat_view.gd")
 const Accounts = preload("res://tests/account_fixtures.gd")
 const Fixture = preload("res://tests/world_fixture_control.gd")
+const PortalDriver = preload("res://tests/portal_driver.gd")
 
 
 func _initialize() -> void:
@@ -34,6 +35,7 @@ func _run() -> void:
 	root.add_child(layout)
 	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var views: Array[ChatView] = []
+	var drivers: Array[PortalDriver] = []
 	for index in range(2):
 		var ticket := await Accounts.ticket(root, index, "A")
 		var view := ChatView.new()
@@ -43,6 +45,7 @@ func _run() -> void:
 		layout.add_child(view)
 		view._tabs.current_tab = 1
 		views.append(view)
+		drivers.append(PortalDriver.new(view._connection))
 	var a := views[0]
 	var b := views[1]
 	if not await _wait(func() -> bool: return a._world_panel._current == "world-1" and b._world_panel._current == "world-1" and a._world_panel._members.item_count == 2 and b._world_panel._members.item_count == 2, "initial clients"):
@@ -57,10 +60,13 @@ func _run() -> void:
 	if Fixture.complete("world-1") != OK:
 		quit(1)
 		return
-	if not await _wait(func() -> bool: return a._world_panel._available(1) and b._world_panel._available(1), "unlock"):
+	if not await _wait(func() -> bool: return a._world_panel.unlocked(1) and b._world_panel.unlocked(1), "unlock"):
 		return
-	a._world_panel._world_list.select(1)
-	a._world_panel._request_travel()
+	a._tabs.current_tab = 0
+	if not await drivers[0].traverse("world-2"):
+		push_error("Physical portal visual test failed")
+		quit(1)
+		return
 	if not await _wait(func() -> bool: return a._world_panel._current == "world-2" and a._world_panel._members.item_count == 1 and b._world_panel._members.item_count == 1, "split"):
 		return
 	if not await _wait(func() -> bool:

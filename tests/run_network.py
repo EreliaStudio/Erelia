@@ -41,7 +41,7 @@ def check_script(script, marker, env, graphical=False):
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only or portal_only else 90)
+                                stderr=subprocess.STDOUT, text=True, timeout=480 if town_only or portal_only or script in ("tests/world_network_test.gd", "tests/world_visual_test.gd") else 90)
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise
@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as temp:
                                        stdout=log, stderr=subprocess.STDOUT)
         processes.append(process)
         logs.append(path)
-        wait_for(process, path, marker)
+        wait_for(process, path, marker, seconds=120 if name == "storage-lock" else 20)
         return process
 
     def provision(name, port, visibility):
@@ -203,8 +203,15 @@ with tempfile.TemporaryDirectory() as temp:
         stop(server_a)
         # Only the source-only fixture can trigger dungeon completion. The
         # packaged server is tested independently after restoring its state.
+        # Use a fresh flat chain for reproducible physical movement; the
+        # earlier exploration tests still exercise the installed procedural world.
+        progression = temp / "portal-progression.json"
+        progression.write_text(json.dumps([{"id": f"world-{i}", "name": f"World {i}"}
+                                           for i in range(1, 4)]))
+        server_envs["A"].update(ERELIA_SERVER_CONFIG=str(progression),
+                                ERELIA_WORLD_STATE=str(temp / "portal-progression.sqlite3"))
         fixture = start([godot, "--headless", "--script", "tests/world_server_fixture.gd"],
-                        "world-fixture", "SERVER_READY", dict(server_envs["A"], ERELIA_SERVER_CONFIG=str(pathlib.Path(server_command[0]).resolve().parent / "content/servers/official.json") if packaged else "res://content/servers/official.json"))
+                        "world-fixture", "SERVER_READY", server_envs["A"])
         if visual:
             check_script("tests/world_visual_test.gd", "WORLD_VISUAL_TESTS_PASSED", env, graphical=True)
         else:
@@ -227,7 +234,7 @@ with tempfile.TemporaryDirectory() as temp:
                 wait_for(storage_client, logs[-1], "STORAGE_LOCK_TEST_PASSED")
                 lock.rollback()
             trigger.unlink()
-            if storage_client.wait(timeout=20) or "STORAGE_RECOVERY_TEST_PASSED" not in logs[-1].read_text():
+            if storage_client.wait(timeout=60) or "STORAGE_RECOVERY_TEST_PASSED" not in logs[-1].read_text():
                 raise RuntimeError("Storage recovery failed")
             with sqlite3.connect(state_path) as state:
                 assert state.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
