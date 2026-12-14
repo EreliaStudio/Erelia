@@ -56,6 +56,14 @@ jobs:
           name: Erelia-Progressive-Towns-Evidence
           path: build/town-evidence/
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Town-Access-Evidence
+          path: |
+            build/town-evidence/06-progressive-town-level-2.png
+            build/town-evidence/07-town-exit-*.png
+          if-no-files-found: warn
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
       - name: Validate voxel geometry and authoring

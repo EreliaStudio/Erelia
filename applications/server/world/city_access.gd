@@ -12,11 +12,11 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 	var points := footprint.keys()
 	points.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return a.y < b.y or (a.y == b.y and a.x < b.x))
-	for direction in DIRECTIONS:
+	for direction: Vector2i in DIRECTIONS:
 		var winner: Dictionary = {}
 		var side := Vector2i(-direction.y, direction.x)
 		for point: Vector2i in points:
-			if footprint.has(point + direction) or posmod(point.dot(side), 3) != 0:
+			if footprint.has(point + direction) or posmod(point.x * side.x + point.y * side.y, 3) != 0:
 				continue
 			if not _edge(footprint, point, direction, side):
 				continue
@@ -68,11 +68,13 @@ static func _route(footprint: Dictionary, bounds: Rect2i, elevation: int, sample
 			var column: Dictionary = sample.call(p.x, p.y)
 			row.append(int(column["height"]))
 		rows.append(row)
+		if not best.is_empty() and distance * 5 >= best["score"]:
+			break
 		if distance < 3:
 			continue
 		var target := int(row[2])
 		var delta := target - elevation
-		if target < 2 or absi(delta) > distance - 2:
+		if target < 2 or absi(delta) > distance - 3:
 			continue
 		# Two complete natural landing rows, not a road ending over the void.
 		if not _landing(row, target) or not _landing(rows[distance - 2], target):
