@@ -112,6 +112,12 @@ jobs:
           "$GODOT" --headless --script tests/floating_world_test.gd 2>&1 | tee islands.log
           grep -q FLOATING_WORLD_TEST_PASSED islands.log
           if grep -E "SCRIPT ERROR|Parse Error" islands.log; then exit 1; fi
+      - name: Test physical portal placement and chunk seams
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/portal_layout_test.gd 2>&1 | tee portals.log
+          grep -q PORTAL_LAYOUT_TEST_PASSED portals.log
+          if grep -E "SCRIPT ERROR|Parse Error" portals.log; then exit 1; fi
       - name: Test progressive town footprint placement
         run: |
           set -o pipefail

@@ -63,6 +63,23 @@ func _run() -> void:
 	if arrival_restored.player("account").world_id != "world-1" or arrival_restored.player("account").saved_position != arrival:
 		_fail("restore destination and arrival together")
 		return
+	if await arrival_restored.travel("account", "world-3", Vector3(20.0, 8.0, 20.0)) != "world_locked" or arrival_restored.player("account").saved_position != arrival:
+		_fail("locked arrival preserves checkpoint")
+		return
+	if (await arrival_restored.complete_grand_dungeon("world-2")).get("unlocked") != "world-3":
+		_fail("unlock third World")
+		return
+	if await arrival_restored.travel("account", "world-3", Vector3(20.0, 8.0, 20.0)) != "invalid_transition" or arrival_restored.player("account").saved_position != arrival:
+		_fail("non-adjacent arrival preserves checkpoint")
+		return
+	var return_arrival := Vector3(41.5, 8.0, 43.5)
+	if await arrival_restored.travel("account", "world-2", return_arrival) != "":
+		_fail("forward arrival after backward transfer")
+		return
+	arrival_restored.leave("account")
+	if await arrival_restored.join("account", "Player") != OK or arrival_restored.player("account").world_id != "world-2" or arrival_restored.player("account").saved_position != return_arrival:
+		_fail("forward arrival restored on reconnect")
+		return
 	arrival_restored.leave("account")
 	var incompatible := Registry.new()
 	if incompatible.initialize("res://content/worlds.json", path, "unit", "other-seed") == OK:
