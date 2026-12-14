@@ -24,6 +24,10 @@ var _seed := LineEdit.new()
 var _size_x := SpinBox.new()
 var _size_z := SpinBox.new()
 var _relief := SpinBox.new()
+var _vegetation := CheckBox.new()
+var _natural_prefabs := CheckBox.new()
+var _city_enabled := CheckBox.new()
+var _walls_enabled := CheckBox.new()
 var _levels: Dictionary = {}
 var _portal := OptionButton.new()
 var _camps := SpinBox.new()
@@ -73,6 +77,14 @@ func _ready() -> void:
 	_field(settings, "Depth (chunks)", _size_z)
 	_spin(_relief, 0, 128, 120)
 	_field(settings, "Island relief (256-voxel world)", _relief)
+	var features := VBoxContainer.new()
+	settings.add_child(features)
+	for entry in [[_vegetation, "Vegetation"], [_natural_prefabs, "Rocks and other natural prefabs"], [_city_enabled, "City (buildings, roads and terrain preparation)"], [_walls_enabled, "City walls and gates"]]:
+		var checkbox: CheckBox = entry[0]
+		checkbox.text = entry[1]
+		checkbox.button_pressed = true
+		features.add_child(checkbox)
+	_city_enabled.toggled.connect(_city_toggled)
 	settings.add_child(_building_fields)
 	_portal.add_item("Closed")
 	_portal.add_item("Open")
@@ -244,11 +256,17 @@ func _refresh_levels() -> void:
 		_field(_building_fields, id.replace("-", " ").capitalize() + " level", field)
 
 
+func _city_toggled(enabled: bool) -> void:
+	_building_fields.visible = enabled
+	_city_catalog.disabled = not enabled
+	_walls_enabled.disabled = not enabled
+
+
 func _configuration() -> Dictionary:
 	var levels: Dictionary = {}
 	for id in _levels:
 		levels[id] = int(_levels[id].value)
-	return {"levels": levels, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "points_of_interest": int(_points.value)}
+	return {"levels": levels, "vegetation": _vegetation.button_pressed, "natural_prefabs": _natural_prefabs.button_pressed, "city": _city_enabled.button_pressed, "walls": _city_enabled.button_pressed and _walls_enabled.button_pressed, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "points_of_interest": int(_points.value)}
 
 
 # The two actions share a single immutable composed scenario. Flight uses
@@ -262,7 +280,7 @@ func _compose_selected() -> Dictionary:
 	var key := JSON.stringify([_root, data, _seed.text, configuration], "", true)
 	if key == _composition_key and not _composed.is_empty():
 		return _composed
-	var scenario := Example.compose(_root, data, _seed.text, configuration["levels"])
+	var scenario := Example.compose(_root, data, _seed.text, configuration["levels"], configuration)
 	if scenario.has("error"):
 		return scenario
 	_composition_key = key
@@ -321,7 +339,7 @@ func _generate_example() -> void:
 
 
 # Shared archive renderer, also used for repeatable batch exports.
-func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
+func render_archive(scenario: Dictionary, include_city: bool = true, resolution: Vector2i = WORLD_RESOLUTION) -> void:
 	_images.clear()
 	_world_image.texture = null
 	_city_image.texture = null
@@ -334,14 +352,18 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	var stride := maxi(1, ceili(float(maxi(bounds.size.x, bounds.size.y)) / SAMPLE_LIMIT))
 	# Replace coarse tiles around the city with an aligned, full-resolution region.
-	var start := Vector2i(region.position.x / stride, region.position.y / stride) * stride
-	var end := Vector2i(ceili(float(region.end.x) / stride), ceili(float(region.end.y) / stride)) * stride
-	var fine := Rect2i(start, end - start).intersection(bounds)
+	var fine := Rect2i()
+	if region.has_area():
+		var start := Vector2i(region.position.x / stride, region.position.y / stride) * stride
+		var end := Vector2i(ceili(float(region.end.x) / stride), ceili(float(region.end.y) / stride)) * stride
+		fine = Rect2i(start, end - start).intersection(bounds)
 	var origin := Vector3(bounds.get_center().x, 0, bounds.get_center().y)
 	_clear_models()
 	await get_tree().process_frame
 	var coarse_node := Node3D.new()
 	_models.add_child(coarse_node)
+	var proxies := Example.prefab_proxies(terrain)
+	var decoration_count := 0
 	var block_size := ARCHIVE_BLOCK * stride
 	for z in range(0, bounds.size.y, block_size):
 		for x in range(0, bounds.size.x, block_size):
@@ -357,6 +379,8 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 				var node := MeshInstance3D.new()
 				node.mesh = mesh
 				coarse_node.add_child(node)
+			var sites := Example.archive_sites(terrain, block, halo, stride, samples, proxies, fine, {})
+			decoration_count += _add_proxies(coarse_node, sites, proxies, origin)
 		await get_tree().process_frame
 	var fine_samples := Example.sample_grid(terrain, fine, 1, profiles)
 	var detail := Example.terrain_mesh(terrain, fine, 1, fine_samples, origin)
@@ -365,6 +389,9 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 		_finish(str(city["error"]))
 		return
 	_mesh(detail)
+	if fine.has_area():
+		var sites := Example.archive_sites(terrain, fine, fine, 1, fine_samples, proxies, Rect2i(), profiles)
+		decoration_count += _add_proxies(_models, sites, proxies, origin)
 	for group in city["groups"].values():
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
@@ -375,13 +402,14 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mesh
 		_models.add_child(node)
-	_scenario = {"configuration": configuration, "world": data, "seed": scenario["seed"], "parcels": overlay.parcels.duplicate(true), "stride": stride}
+	_scenario = {"configuration": configuration, "world": data, "seed": scenario["seed"], "parcels": overlay.parcels.duplicate(true), "stride": stride, "decoration_count": decoration_count}
+	_tabs.set_tab_disabled(3, not region.has_area())
 	if DisplayServer.get_name() != "headless":
 		var frame := _world_frame(terrain, origin)
-		await _capture("world", WORLD_RESOLUTION, frame["target"], frame["extent"])
+		await _capture("world", resolution, frame["target"], frame["extent"])
 		if not _images.has("world"):
 			return
-		if include_city:
+		if include_city and region.has_area():
 			coarse_node.hide()
 			var city_target := Vector3(region.get_center().x, overlay.elevation + 4, region.get_center().y) - origin
 			await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.55 + 12.0)
@@ -389,7 +417,27 @@ func render_archive(scenario: Dictionary, include_city: bool = true) -> void:
 			if not _images.has("city"):
 				return
 		_tabs.current_tab = 2
-	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates. Natural passage details are omitted at overview scale; city structures use the generated voxel assets. Planned features are not rendered." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, WORLD_RESOLUTION.x, WORLD_RESOLUTION.y, stride, overlay.parcels.size(), overlay.exits.size()])
+	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates. Natural assets use sampled proxies; exact voxels are available in Visualize. Planned features are not rendered." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, resolution.x, resolution.y, stride, overlay.parcels.size(), overlay.exits.size()])
+
+
+func _add_proxies(parent: Node3D, sites: Dictionary, proxies: Dictionary, origin: Vector3) -> int:
+	var count := 0
+	for reference in sites:
+		var positions: Array = sites[reference]
+		count += positions.size()
+		for part in proxies[reference]:
+			var mesh := MultiMesh.new()
+			mesh.transform_format = MultiMesh.TRANSFORM_3D
+			mesh.mesh = part["mesh"]
+			mesh.instance_count = positions.size()
+			for i in range(positions.size()):
+				var transform: Transform3D = positions[i]
+				transform.origin += transform.basis * Vector3(part["offset"]) - origin
+				mesh.set_instance_transform(i, transform)
+			var node := MultiMeshInstance3D.new()
+			node.multimesh = mesh
+			parent.add_child(node)
+	return count
 
 
 func _mesh(mesh: ArrayMesh) -> MeshInstance3D:

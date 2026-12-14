@@ -61,9 +61,7 @@ func _run() -> void:
 			if key == "world" and (panel._world_image.texture.get_width() != 2048 or expected != Vector2i(16384, 9216)):
 				_fail("high-resolution archive and bounded GPU preview")
 				return
-			if image == null or image.get_size() != expected or image.get_pixelv(image.get_size() / 2) == image.get_pixel(0, 0):
-				# The world center can be void for multi-island templates;
-				# this test uses the first, single-island template.
+			if image == null or image.get_size() != expected or not _has_scene(image):
 				_fail("empty or incorrect PNG " + key)
 				return
 		tabs.current_tab = 6
@@ -90,6 +88,16 @@ func _run() -> void:
 		return
 	print("WORLD_GENERATION_TEST_PASSED")
 	quit(0)
+
+
+func _has_scene(image: Image) -> bool:
+	var background := image.get_pixel(0, 0)
+	var count := 0
+	for y in range(0, image.get_height(), maxi(1, image.get_height() / 64)):
+		for x in range(0, image.get_width(), maxi(1, image.get_width() / 64)):
+			if image.get_pixel(x, y) != background:
+				count += 1
+	return count >= 64
 
 
 func _wait_for_chunks(flight: Control) -> bool:

@@ -35,7 +35,7 @@ func _ready() -> void:
 	var toolbar := HBoxContainer.new()
 	add_child(toolbar)
 	var reset := Button.new()
-	reset.text = "Return to city"
+	reset.text = "Return to spawn"
 	reset.pressed.connect(reset_camera)
 	toolbar.add_child(reset)
 	var export_button := Button.new()

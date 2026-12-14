@@ -22,7 +22,7 @@ var _dimensions: Vector3i
 var _codes: Dictionary
 
 
-func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> void:
+func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, include_walls: bool = true) -> void:
 	_dimensions = terrain.dimensions
 	_codes = terrain.codes
 	_bounds = Rect2i(0, 0, _dimensions.x, _dimensions.z)
@@ -63,7 +63,8 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> voi
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
 			var routes := Access.plan(_columns, _bounds, elevation, terrain.column_sampler())
-			_walls(content, level, routes, terrain.seed)
+			if include_walls:
+				_walls(content, level, routes, terrain.seed)
 			for route in routes:
 				_build_access(route)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)

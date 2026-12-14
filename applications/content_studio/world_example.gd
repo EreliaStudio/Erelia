@@ -10,6 +10,8 @@ const WorldDefinition = preload("res://applications/server/world/world_definitio
 const JsonFile = preload("res://shared/content_json.gd")
 const Voxel = preload("res://shared/voxel/definition.gd")
 const Builder = preload("res://shared/voxel/mesh_builder.gd")
+const Generator = preload("res://shared/voxel/biome_generator.gd")
+const Prefab = preload("res://shared/voxel/prefab.gd")
 
 const COLORS := [Color("#80ae67"), Color("#b1c47b"), Color("#73899c"), Color("#6a9366"), Color("#c2a678")]
 const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
@@ -30,18 +32,31 @@ static func preview_config(template: Dictionary, width_chunks: int, depth_chunks
 
 
 # This scenario uses the actual game rules and never opens a server database.
-static func compose(root: String, config: Dictionary, server_seed: String, levels: Dictionary) -> Dictionary:
+static func compose(root: String, config: Dictionary, server_seed: String, levels: Dictionary, options: Dictionary = {}) -> Dictionary:
 	var catalog := Chunk.catalog(root)
-	var content := Definition.for_world(root, config)
-	if catalog.has("error") or content.has("error"):
-		return {"error": str(catalog.get("error", content.get("error", "")))}
+	if catalog.has("error"):
+		return catalog
 	var world := WorldDefinition.new(config["id"], config["name"], server_seed, config)
 	var terrain := Terrain.new()
 	var error := terrain.configure(root, config, world.seed, catalog)
 	if not error.is_empty():
 		return {"error": error}
-	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
+	var excluded: Dictionary = {}
+	for reference in terrain.prepared.get("prefabs", {}):
+		var vegetation := is_vegetation(terrain.prepared["prefabs"][reference])
+		if not bool(options.get("vegetation" if vegetation else "natural_prefabs", true)):
+			excluded[reference] = true
+	terrain.prepared["excluded_prefabs"] = excluded
 	var spawn := terrain.spawn()
+	var overlay := Overlay.new()
+	if not bool(options.get("city", true)):
+		overlay.spawn = spawn
+		overlay.elevation = int(spawn.y)
+		return {"terrain": terrain, "overlay": overlay, "state": State.initial(), "catalog": catalog, "seed": world.seed}
+	var content := Definition.for_world(root, config)
+	if content.has("error"):
+		return content
+	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	var hall := Layout.hall_site(bounds, Vector2i(floori(spawn.x), floori(spawn.z)))
 	if not hall.has_area():
 		return {"error": "World is too small for a town."}
@@ -60,8 +75,7 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		if candidate.has("error"):
 			return {"error": "%s: %s" % [id, candidate["error"]]}
 		state = candidate["state"]
-	var overlay := Overlay.new()
-	overlay.compose(terrain, content, state)
+	overlay.compose(terrain, content, state, bool(options.get("walls", true)))
 	return {"terrain": terrain, "overlay": overlay, "state": state, "catalog": catalog, "seed": world.seed}
 
 
@@ -77,6 +91,8 @@ static func columns(overlay: Overlay) -> Dictionary:
 
 
 static func city_region(terrain: Terrain, overlay: Overlay, profiles: Dictionary) -> Rect2i:
+	if overlay.patches.is_empty():
+		return Rect2i()
 	var region := Rect2i(Vector2i(floori(overlay.spawn.x), floori(overlay.spawn.z)), Vector2i.ONE)
 	for point: Vector2i in profiles:
 		region = region.expand(point)
@@ -167,6 +183,117 @@ static func _quad(surface: SurfaceTool, points: Array, normal: Vector3, color: C
 		surface.set_normal(normal)
 		surface.set_color(color)
 		surface.add_vertex(points[index] - origin)
+
+
+# Current authored vegetation assets contain leaf voxels. Classification is
+# independent of the filename; other natural prefabs retain their own toggle.
+static func is_vegetation(prefab: Dictionary) -> bool:
+	for cell in prefab["cells"]:
+		if cell["voxel"] == "voxels/leaf-block.json":
+			return true
+	return false
+
+
+static func prefab_proxies(terrain: Terrain) -> Dictionary:
+	var result: Dictionary = {}
+	for reference in terrain.prepared.get("prefabs", {}):
+		if terrain.prepared.get("excluded_prefabs", {}).has(reference):
+			continue
+		var prefab: Dictionary = terrain.prepared["prefabs"][reference]
+		var anchor := Prefab.coordinate(prefab["anchor"])
+		var parts: Dictionary = {}
+		for cell in prefab["cells"]:
+			var voxel: String = cell["voxel"]
+			if voxel == Prefab.AIR:
+				continue
+			var key := "leaf" if voxel == "voxels/leaf-block.json" else ("wood" if voxel == "voxels/wood-block.json" else "stone")
+			var point := Vector3(Prefab.coordinate(cell["position"]) - anchor)
+			var box := AABB(point, Vector3.ONE)
+			parts[key] = box if not parts.has(key) else parts[key].merge(box)
+		var meshes: Array = []
+		for key in parts:
+			var box: AABB = parts[key]
+			var mesh := BoxMesh.new()
+			mesh.size = box.size
+			var material := StandardMaterial3D.new()
+			material.albedo_color = {"leaf": Color("#355d32"), "wood": Color("#77563c"), "stone": Color("#89877e")}[key]
+			material.roughness = 1.0
+			mesh.material = material
+			meshes.append({"mesh": mesh, "offset": box.get_center()})
+		if not meshes.is_empty():
+			result[reference] = meshes
+	return result
+
+
+# Sample the same seeded candidate grids as the chunk generator, at bounded
+# density. These are representative prefab proxies, not exact arbitration,
+# passage validation or a full-world voxel mesh.
+static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2i, stride: int, samples: Dictionary, proxies: Dictionary, exclude: Rect2i, profiles: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	if proxies.is_empty() or samples.is_empty() or terrain.flat:
+		return result
+	var prepared := terrain.prepared
+	var contexts := Generator.contexts_for(prepared, terrain.seed)
+	var reserve := terrain.layout.spawn_reserved if terrain.floating else Callable()
+	var sampler := terrain.column_sampler(false)
+	for id in prepared["graph"]["order"]:
+		var context: Dictionary = contexts[id]
+		var rules: Array = context["data"]["prefabs"]
+		for index in range(rules.size()):
+			var rule: Dictionary = rules[index]
+			var available := false
+			for choice in rule["choices"]:
+				if proxies.has(choice["prefab"]):
+					available = true
+					break
+			if not available:
+				continue
+			var spacing := int(rule["spacing"])
+			var jitter := int(rule["jitter"])
+			var step := maxi(1, ceili(float(stride * 2) / spacing)) if stride > 1 else 1
+			var stream: String = context["stream"] + ":prefab:" + str(index)
+			var first_x := ceili(float(region.position.x - jitter) / spacing)
+			var first_z := ceili(float(region.position.y - jitter) / spacing)
+			first_x += posmod(-first_x, step)
+			first_z += posmod(-first_z, step)
+			var last_x := floori(float(region.end.x - 1 + jitter) / spacing)
+			var last_z := floori(float(region.end.y - 1 + jitter) / spacing)
+			for gx in range(first_x, last_x + 1, step):
+				for gz in range(first_z, last_z + 1, step):
+					var site := Generator._prefab_site(rule, stream, gx, gz)
+					if site.is_empty():
+						continue
+					var point: Vector2i = site["column"]
+					if not region.has_point(point) or exclude.has_point(point):
+						continue
+					var grid := (point - sample_region.position) / stride
+					if not samples.has(grid):
+						continue
+					var occupied := false
+					if not profiles.is_empty():
+						var radius := int(prepared["radius"])
+						for z in range(point.y - radius, point.y + radius + 1):
+							for x in range(point.x - radius, point.x + radius + 1):
+								if profiles.has(Vector2i(x, z)):
+									occupied = true
+									break
+							if occupied:
+								break
+					if occupied:
+						continue
+					var actual: Dictionary = sampler.call(point.x, point.y)
+					var choice := Generator._prefab_selection(prepared, id, rule, stream, gx, gz, site, actual, reserve)
+					if choice.is_empty() or not proxies.has(choice["prefab"]):
+						continue
+					# Attach the proxy to the sampled render surface so that
+					# coarse terrain cannot make it appear to float.
+					var at := Vector3(point.x + 0.5, samples[grid]["height"], point.y + 0.5)
+					var basis := Basis(Vector3.UP, -int(choice["rotation"]) * PI / 2.0)
+					var reference: String = choice["prefab"]
+					if not result.has(reference):
+						result[reference] = []
+					result[reference].append(Transform3D(basis, at))
+	return result
 
 
 static func city_meshes(root: String, overlay: Overlay, references: Array, origin: Vector3) -> Dictionary:

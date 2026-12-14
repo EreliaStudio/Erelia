@@ -38,12 +38,13 @@ func _run() -> void:
 		# Preserve the same world ID, seed and island settings so the
 		# authored biome is the only changed input in this comparison.
 		data["biomes"] = ["biomes/" + file]
-		var scenario := Example.compose("res://content", data, SEED, LEVELS)
+		var options := {"vegetation": false, "natural_prefabs": false, "city": true, "walls": true}
+		var scenario := Example.compose("res://content", data, SEED, LEVELS, options)
 		if scenario.has("error"):
 			_fail(file + ": " + str(scenario["error"]))
 			return
 		scenario["world"] = data
-		scenario["configuration"] = {"levels": LEVELS}
+		scenario["configuration"] = {"levels": LEVELS, "vegetation": false, "natural_prefabs": false, "city": true, "walls": true}
 		await panel.render_archive(scenario, false)
 		var filename := file.get_basename() + ".png"
 		var path := OUTPUT + filename
@@ -61,7 +62,7 @@ func _run() -> void:
 		if colors.size() < 5:
 			_fail("Empty or invalid terrain rendering " + file)
 			return
-		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "biome": data["biomes"][0], "world": data, "server_seed": SEED, "world_seed": scenario["seed"], "building_levels": LEVELS, "sample_stride": panel._scenario["stride"]})
+		manifest.append({"resolution": [image.get_width(), image.get_height()], "file": filename, "biome": data["biomes"][0], "world": data, "server_seed": SEED, "world_seed": scenario["seed"], "building_levels": LEVELS, "options": options, "sample_stride": panel._scenario["stride"]})
 		count += 1
 		print("BIOME_EXPORT ", filename)
 		await process_frame
