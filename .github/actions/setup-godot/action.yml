@@ -1,0 +1,52 @@
+name: Set up pinned Godot
+description: Install the pinned engine, verify checksums, install SQLite and import the project.
+inputs:
+  install-templates:
+    description: Install export templates only for the packaging job.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Godot and optional export templates
+      shell: bash
+      env:
+        INSTALL_TEMPLATES: ${{ inputs.install-templates }}
+      run: |
+        set -euo pipefail
+        v="$GODOT_VERSION"
+        base="https://github.com/godotengine/godot-builds/releases/download/$v-stable"
+        cd "$RUNNER_TEMP"
+        editor="Godot_v$v-stable_linux.x86_64.zip"
+        templates="Godot_v$v-stable_export_templates.tpz"
+        files=("$editor" SHA512-SUMS.txt)
+        if [[ "$INSTALL_TEMPLATES" == "true" ]]; then files+=("$templates"); fi
+        for file in "${files[@]}"; do
+          curl -fsSL --retry 3 "$base/$file" -o "$file"
+        done
+        grep -F "$editor" SHA512-SUMS.txt | sha512sum -c -
+        unzip -q "$editor"
+        chmod +x "Godot_v$v-stable_linux.x86_64"
+        echo "GODOT=$RUNNER_TEMP/Godot_v$v-stable_linux.x86_64" >> "$GITHUB_ENV"
+        if [[ "$INSTALL_TEMPLATES" == "true" ]]; then
+          grep -F "$templates" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q "$templates"
+          mkdir -p "$HOME/.local/share/godot/export_templates/$v.stable"
+          mv templates/* "$HOME/.local/share/godot/export_templates/$v.stable/"
+        fi
+    - name: Install pinned SQLite extension
+      shell: bash
+      run: python3 tools/install_sqlite.py
+    - name: Prepare evidence directory
+      shell: bash
+      run: |
+        mkdir -p build/evidence
+        touch build/.gdignore
+    - name: Import and check source
+      shell: bash
+      run: |
+        set -o pipefail
+        # Godot #111048: immediate cold import exit can race extension documentation.
+        # Let the editor finish scanning and generating help before a normal exit.
+        "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
+        if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
