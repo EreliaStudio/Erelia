@@ -208,8 +208,12 @@ with tempfile.TemporaryDirectory() as temp:
         progression = temp / "portal-progression.json"
         progression.write_text(json.dumps([{"id": f"world-{i}", "name": f"World {i}"}
                                            for i in range(1, 4)]))
+        # A legacy save is discovered beside the database with a .json
+        # extension. Never use the catalog's basename for the state file.
+        progression_state = temp / "portal-progression-state.sqlite3"
+        assert progression_state.with_suffix(".json") != progression
         server_envs["A"].update(ERELIA_SERVER_CONFIG=str(progression),
-                                ERELIA_WORLD_STATE=str(temp / "portal-progression.sqlite3"))
+                                ERELIA_WORLD_STATE=str(progression_state))
         fixture = start([godot, "--headless", "--script", "tests/world_server_fixture.gd"],
                         "world-fixture", "SERVER_READY", server_envs["A"])
         if visual:

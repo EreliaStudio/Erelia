@@ -15,7 +15,7 @@ permissions:
 jobs:
   evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GODOT_VERSION: 4.5.1
     steps:
@@ -74,3 +74,5 @@ jobs:
             build/portal-evidence/portal-traversal.gif
             build/portal-evidence/frames/
           if-no-files-found: warn
+      - name: Run network, progression and storage regressions
+        run: python3 tests/run_network.py "$GODOT"
