@@ -60,6 +60,8 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 		_definitions[city_id] = loaded["data"]
 	var definition: Dictionary = _definitions[city_id]
 	var state := State.initial() if world.city_state.is_empty() else world.city_state
+	if not State.compatible(state, definition):
+		return _failure(id, "invalid_city_content")
 	if action == "list":
 		var lines := PackedStringArray()
 		for building in definition["buildings"]:

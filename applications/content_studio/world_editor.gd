@@ -9,6 +9,7 @@ const CityDefinition = preload("res://applications/server/world/city_definition.
 
 var _policy: Dictionary = {}
 var _city_interval := SpinBox.new()
+var _floor_cities := TextEdit.new()
 var _policy_dirty := false
 var _world: Dictionary = {}
 var _world_dirty := false
@@ -60,6 +61,12 @@ func _ready() -> void:
 	progression.add_child(_city_interval)
 	_button(progression, "Save interval", _save_policy)
 	_label(page, "City on floor 1, then every N + 1 floors. Every World supports cities.")
+	_label(page, "City catalog by floor (JSON; overrides the selected terrain template)")
+	_floor_cities.custom_minimum_size.y = 64
+	_floor_cities.text_changed.connect(func() -> void:
+		if not _rendering:
+			_policy_dirty = true)
+	page.add_child(_floor_cities)
 	var body := HBoxContainer.new()
 	page.add_child(body)
 	var left := VBoxContainer.new()
@@ -152,6 +159,7 @@ func open_workspace(path: String) -> void:
 		_policy = loaded["data"]
 	_rendering = true
 	_city_interval.value = _policy["worlds_between_cities"]
+	_floor_cities.text = JSON.stringify(_policy.get("city_definitions", {}), "  ")
 	_rendering = false
 	_policy_dirty = false
 	_world_dirty = false
@@ -358,6 +366,22 @@ func _save_policy() -> void:
 		return
 	var candidate := _policy.duplicate(true)
 	candidate["worlds_between_cities"] = int(_city_interval.value)
+	var cities: Variant = JSON.parse_string(_floor_cities.text)
+	if not cities is Dictionary:
+		_status.text = "Expected a JSON map of city catalogs by floor."
+		return
+	candidate.erase("city_definitions")
+	if not cities.is_empty():
+		candidate["city_definitions"] = cities
+	var validation := ServerConfig.validate(candidate)
+	if not validation.is_empty():
+		_status.text = validation
+		return
+	for reference in cities.values():
+		var loaded := CityDefinition.load_file(_root, {}, reference)
+		if loaded.has("error"):
+			_status.text = str(loaded["error"])
+			return
 	var folder := _root.path_join("servers")
 	if DirAccess.make_dir_recursive_absolute(folder) not in [OK, ERR_ALREADY_EXISTS]:
 		_status.text = "Cannot create policy directory."
@@ -366,7 +390,7 @@ func _save_policy() -> void:
 	if error.is_empty():
 		_policy = candidate
 		_policy_dirty = false
-	_status.text = "City interval saved for new servers." if error.is_empty() else error
+	_status.text = "City progression policy saved for new servers." if error.is_empty() else error
 
 
 func _preview_world() -> void:

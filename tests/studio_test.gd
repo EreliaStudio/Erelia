@@ -82,6 +82,23 @@ func _run() -> void:
 	if ServerConfig.compose(path, "seed", {}) != result:
 		_fail("deterministic selection")
 		return
+	var specialized: Dictionary = policy["data"].duplicate(true)
+	specialized["city_definitions"] = {"world-1": "cities/smithing.json", "world-4": "cities/arcane.json"}
+	if ServerConfig.save_file(path, specialized) != "" or not FileAccess.file_exists(workspace.path_join("cities/smithing.json")):
+		_fail("specialized policy authoring")
+		return
+	var special := ServerConfig.compose(path, "seed", {})
+	if special.has("error") or special["worlds"][0]["definition"].get("city_definition") != "cities/smithing.json" or special["worlds"][3]["definition"].get("city_definition") != "cities/arcane.json":
+		_fail("floor-specific city catalogs")
+		return
+	for i in range(7):
+		if special["worlds"][i]["definition"]["id"] != result["worlds"][i]["definition"]["id"]:
+			_fail("city specialization changes terrain selection")
+			return
+	specialized["city_definitions"]["world-2"] = "cities/arcane.json"
+	if ServerConfig.validate(specialized).is_empty() or ServerConfig.save_file(path, policy["data"]) != "":
+		_fail("reject non-city floor and restore policy")
+		return
 	var state_path := workspace.path_join("studio-test.sqlite3")
 	var registry := Registry.new()
 	if registry.initialize(path, state_path, "studio", "seed") != OK:

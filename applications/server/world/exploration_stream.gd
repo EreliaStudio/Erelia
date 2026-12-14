@@ -55,6 +55,8 @@ func _store(world: RefCounted) -> Dictionary:
 			var content := CityDefinition.for_world(_root, world.definition.generation)
 			if content.has("error"):
 				return {"error": content["error"]}
+			if not CityState.compatible(world.city_state, content["data"]):
+				return {"error": "Saved city does not match the configured catalog."}
 			_city_content[id] = content
 			var overlay := CityOverlay.new()
 			overlay.compose(store.terrain, _city_content[id], world.city_state)
