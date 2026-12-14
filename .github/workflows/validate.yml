@@ -5,7 +5,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Full visual regression, world exports and packaged-server tests exceed 20 minutes.
+    timeout-minutes: 40
     env:
       GODOT_VERSION: 4.5.1
     steps:
