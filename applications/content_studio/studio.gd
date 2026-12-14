@@ -97,8 +97,9 @@ func _workspace_selected(path: String) -> void:
 				_status.text = "Workspace already contains sample filenames; nothing overwritten."
 				return
 		for name in names:
-			var source := JsonFile.read("res://content/" + name)
-			if source.has("error") or not JsonFile.write(path.path_join(name), source["data"]).is_empty():
+			var limit := 0 if name.begins_with("prefabs/") else 262144
+			var source := JsonFile.read("res://content/" + name, limit)
+			if source.has("error") or not JsonFile.write(path.path_join(name), source["data"], "  ", limit).is_empty():
 				_status.text = "Cannot create sample workspace."
 				return
 		var image := TextureAsset.load_image("res://content/textures/images/sample.png")
