@@ -107,7 +107,8 @@ func _run() -> void:
 	if not (await registry.complete_grand_dungeon("world-1")).has("unlocked"):
 		_fail("unlock next floor")
 		return
-	if await registry.join("test-player", "Test") != OK or await registry.travel("test-player", "world-2") != "":
+	var arrival := Vector3(12.5, 8.0, 15.5)
+	if await registry.join("test-player", "Test") != OK or await registry.travel("test-player", "world-2", arrival) != "":
 		_fail("player travel")
 		return
 	var added := WorldConfig.create("new-template", "New template")
@@ -118,7 +119,7 @@ func _run() -> void:
 	if restored.initialize(path, state_path, "studio", "seed") != OK or restored.catalog() != registry.catalog():
 		_fail("saved plan must not reroll")
 		return
-	if await restored.join("test-player", "Test") != OK or restored.player("test-player").world_id != "world-2":
+	if await restored.join("test-player", "Test") != OK or restored.player("test-player").world_id != "world-2" or restored.player("test-player").saved_position != arrival:
 		_fail("restore membership")
 		return
 	for item in result["worlds"]:
