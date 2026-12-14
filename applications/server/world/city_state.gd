@@ -29,6 +29,24 @@ static func restore(value: Variant) -> Dictionary:
 	return state
 
 
+# Reject saved states that no longer fit their authored city catalog.
+static func compatible(state: Dictionary, definition: Dictionary) -> bool:
+	if state.is_empty():
+		return true
+	var buildings: Variant = state.get("buildings")
+	if not buildings is Dictionary:
+		return false
+	if not buildings.is_empty() and not buildings.has(Definition.HALL):
+		return false
+	for id in buildings:
+		if not definition["buildings"].has(id) or not buildings[id] is Dictionary:
+			return false
+		var value: Variant = buildings[id].get("level")
+		if not (value is int or value is float) or not is_finite(float(value)) or value != int(value) or value < 1 or value > definition["buildings"][id].size():
+			return false
+	return true
+
+
 static func level(state: Dictionary, id: String) -> int:
 	return int(state["buildings"].get(id, {}).get("level", 0))
 

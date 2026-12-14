@@ -53,6 +53,14 @@ func _run() -> void:
 	if first.has("error") or second.has("error") or first["overlay"].parcels.size() != 1 or second["overlay"].parcels.size() != 2 or first["seed"] != second["seed"]:
 		_fail("scenario state updates actual generation")
 		return
+	for i in range(panel._city_catalog.item_count):
+		if panel._city_catalog.get_item_text(i) == "cities/smithing.json":
+			panel._city_catalog.select(i)
+			panel._refresh_levels()
+			break
+	if panel._levels["forge"].max_value != 4 or panel._levels["mage-tower"].max_value != 2:
+		_fail("catalog-driven scenario levels")
+		return
 	print("WORLD_GENERATION_TEST_PASSED")
 	quit(0)
 

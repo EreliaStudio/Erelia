@@ -15,6 +15,8 @@ var _root := ""
 var _status: Label
 var _tabs := TabContainer.new()
 var _templates := OptionButton.new()
+var _city_catalog := OptionButton.new()
+var _building_fields := VBoxContainer.new()
 var _seed := LineEdit.new()
 var _size_x := SpinBox.new()
 var _size_z := SpinBox.new()
@@ -49,17 +51,16 @@ func _ready() -> void:
 	settings.name = "Configuration"
 	_tabs.add_child(settings)
 	_field(settings, "World template", _templates)
+	_templates.item_selected.connect(func(_index: int) -> void: _refresh_levels())
+	_field(settings, "City catalog override", _city_catalog)
+	_city_catalog.item_selected.connect(func(_index: int) -> void: _refresh_levels())
 	_seed.text = "preview-seed"
 	_field(settings, "Server seed", _seed)
 	_spin(_size_x, 4, 4096, 1024)
 	_spin(_size_z, 4, 4096, 1024)
 	_field(settings, "Width (chunks)", _size_x)
 	_field(settings, "Depth (chunks)", _size_z)
-	for id in ["guild-hall", "forge", "workshop", "mage-tower"]:
-		var field := SpinBox.new()
-		_spin(field, 0, 2, 2)
-		_levels[id] = field
-		_field(settings, id.replace("-", " ").capitalize() + " level", field)
+	settings.add_child(_building_fields)
 	_portal.add_item("Closed")
 	_portal.add_item("Open")
 	_field(settings, "Portal state (planned)", _portal)
@@ -156,6 +157,65 @@ func refresh_templates() -> void:
 				_templates.select(_templates.item_count - 1)
 	if _templates.selected < 0 and _templates.item_count > 0:
 		_templates.select(0)
+	_refresh_catalogs()
+	_refresh_levels()
+
+
+func _refresh_catalogs() -> void:
+	var previous := _city_catalog.get_item_text(_city_catalog.selected) if _city_catalog.selected >= 0 else ""
+	_city_catalog.clear()
+	_city_catalog.add_item("From world template")
+	_city_catalog.select(0)
+	var files := DirAccess.get_files_at(_root.path_join("cities"))
+	files.sort()
+	for file in files:
+		if file.ends_with(".json"):
+			var reference := "cities/" + file
+			_city_catalog.add_item(reference)
+			if reference == previous:
+				_city_catalog.select(_city_catalog.item_count - 1)
+
+
+func _selected_world() -> Dictionary:
+	if _templates.selected < 0:
+		return {"error": "Select a world template."}
+	var loaded := WorldConfig.load_file(_root.path_join("worlds").path_join(_templates.get_item_text(_templates.selected)))
+	if loaded.has("error"):
+		return loaded
+	var data: Dictionary = loaded["data"].duplicate(true)
+	if _city_catalog.selected > 0:
+		data["city_definition"] = _city_catalog.get_item_text(_city_catalog.selected)
+		data.erase("city_prefabs")
+	return {"data": data}
+
+
+func _refresh_levels() -> void:
+	var previous: Dictionary = {}
+	for id in _levels:
+		previous[id] = int(_levels[id].value)
+	_levels.clear()
+	for child in _building_fields.get_children():
+		_building_fields.remove_child(child)
+		child.queue_free()
+	var selected := _selected_world()
+	if selected.has("error"):
+		_description.text = str(selected["error"])
+		return
+	var content := Definition.for_world(_root, selected["data"])
+	if content.has("error"):
+		_description.text = str(content["error"])
+		return
+	var buildings: Dictionary = content["data"]["buildings"]
+	var ids := buildings.keys()
+	ids.sort()
+	ids.erase(Definition.HALL)
+	ids.push_front(Definition.HALL)
+	for id in ids:
+		var maximum: int = buildings[id].size()
+		var field := SpinBox.new()
+		_spin(field, 0, maximum, int(previous.get(id, maximum)))
+		_levels[id] = field
+		_field(_building_fields, id.replace("-", " ").capitalize() + " level", field)
 
 
 func _configuration() -> Dictionary:
@@ -168,7 +228,7 @@ func _configuration() -> Dictionary:
 func _generate_example() -> void:
 	if _busy or _templates.selected < 0:
 		return
-	var loaded := WorldConfig.load_file(_root.path_join("worlds").path_join(_templates.get_item_text(_templates.selected)))
+	var loaded := _selected_world()
 	if loaded.has("error"):
 		_description.text = str(loaded["error"])
 		return

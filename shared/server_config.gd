@@ -15,10 +15,21 @@ static func flags(city: bool, world: Dictionary) -> Dictionary:
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.size() != 4 or data.get("version") != 2 or not data.get("seed") is String or data["seed"].length() > 128:
+	if not data is Dictionary or data.size() != 4 + int(data.has("city_definitions")) or data.get("version") != 2 or not data.get("seed") is String or data["seed"].length() > 128:
 		return "Invalid progression policy."
 	if not _integer(data.get("floor_count"), 1, 12) or not _integer(data.get("worlds_between_cities"), 0, 100):
 		return "Invalid floor count or city interval."
+	var cities: Variant = data.get("city_definitions", {})
+	if not cities is Dictionary:
+		return "Expected city definitions by floor."
+	for id in cities:
+		if not id is String or not id.begins_with("world-") or not id.substr(6).is_valid_int():
+			return "Invalid city floor."
+		var floor := int(id.substr(6))
+		if id != "world-%d" % floor or floor < 1 or floor > int(data["floor_count"]) or (floor - 1) % (int(data["worlds_between_cities"]) + 1) != 0:
+			return "City definition must target a city floor."
+		if not JsonFile.valid_reference(cities[id], "cities"):
+			return "Invalid city definition reference."
 	return ""
 
 
@@ -87,6 +98,12 @@ static func compose(path: String, host_seed: String, existing: Dictionary) -> Di
 			if previous[index] != id or not by_id.has(id):
 				return {"error": "Cannot migrate existing floor " + str(previous[index])}
 			world = by_id[id]
+		var definitions: Dictionary = policy.get("city_definitions", {})
+		if definitions.has(id):
+			world = world.duplicate(true)
+			world["city_definition"] = definitions[id]
+			# An explicit floor catalog is authoritative for both rules and assets.
+			world.erase("city_prefabs")
 		resolved.append({"id": id, "name": world["name"], "definition": world, "features": flags(city, world)})
 	var plan := {"policy": policy, "worlds": resolved}
 	return {"worlds": resolved, "seed": seed, "plan": plan}
@@ -108,6 +125,9 @@ static func validate_plan(plan: Dictionary) -> String:
 		if not error.is_empty():
 			return error
 		var city := index % (int(policy["worlds_between_cities"]) + 1) == 0
+		var definitions: Dictionary = policy.get("city_definitions", {})
+		if definitions.has(item["id"]) and item["definition"].get("city_definition") != definitions[item["id"]]:
+			return "Invalid saved city definition."
 		if item.get("name") != item["definition"]["name"] or item.get("features") != flags(city, item["definition"]):
 			return "Invalid saved floor configuration."
 	return ""

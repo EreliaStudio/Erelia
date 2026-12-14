@@ -31,6 +31,9 @@ func _initialize() -> void:
 					if cell["position"] == marker and cell["voxel"] != "air":
 						_fail("blocked marker: " + id)
 						return
+	if not _specialized_catalogs(rules):
+		_fail("per-world progression catalogs")
+		return
 	var state := State.initial()
 	var hall := Rect2i(128, 128, 32, 32)
 	var bounds := Rect2i(0, 0, 320, 320)
@@ -107,6 +110,31 @@ func _initialize() -> void:
 		return
 	print("CITY_STATE_TEST_PASSED")
 	quit(0)
+
+
+func _specialized_catalogs(defaults: Dictionary) -> bool:
+	var smith := Definition.for_world("res://content", {"city_definition": "cities/smithing.json"})
+	var arcane := Definition.for_world("res://content", {"city_definition": "cities/arcane.json"})
+	if smith.has("error") or arcane.has("error"):
+		return false
+	var a: Dictionary = smith["data"]
+	var b: Dictionary = arcane["data"]
+	var hall := Rect2i(128, 128, 32, 32)
+	var bounds := Rect2i(0, 0, 320, 320)
+	var state: Dictionary = State.set_level(State.initial(), a, hall, bounds, Definition.HALL, 4)["state"]
+	var result := State.set_level(state, a, hall, bounds, "forge", 3)
+	if result.has("error") or State.construction_error(result["state"], a, "forge") != "":
+		return false
+	var upgrade := State.construct(result["state"], a, hall, bounds, "forge")
+	if upgrade.has("error") or State.level(upgrade["state"], "forge") != 4:
+		return false
+	if State.set_level(state, b, hall, bounds, "forge", 3).get("error") != "invalid_level":
+		return false
+	if State.set_level(state, defaults, hall, bounds, "forge", 3).get("error") != "invalid_level":
+		return false
+	if State.compatible(upgrade["state"], b) or not State.compatible(upgrade["state"], a):
+		return false
+	return State.set_level(state, a, hall, bounds, "mage-tower", 3).get("error") == "invalid_level" and not State.set_level(state, b, hall, bounds, "mage-tower", 4).has("error")
 
 
 func _fail(message: String) -> void:

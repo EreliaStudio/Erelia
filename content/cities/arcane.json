@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "cart": "prefabs/city-cart.json",
+  "buildings": {
+    "guild-hall": [
+      {
+        "prefab": "prefabs/city-guild-hall-1.json",
+        "cost": {},
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-guild-hall-2.json",
+        "cost": {},
+        "requires": {
+          "forge": 1,
+          "workshop": 1,
+          "mage-tower": 1
+        }
+      },
+      {
+        "prefab": "prefabs/city-guild-hall-2.json",
+        "cost": {},
+        "requires": {
+          "mage-tower": 2
+        }
+      },
+      {
+        "prefab": "prefabs/city-guild-hall-2.json",
+        "cost": {},
+        "requires": {
+          "mage-tower": 3
+        }
+      }
+    ],
+    "forge": [
+      {
+        "prefab": "prefabs/city-forge-1.json",
+        "cost": {},
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-forge-2.json",
+        "cost": {},
+        "requires": {}
+      }
+    ],
+    "workshop": [
+      {
+        "prefab": "prefabs/city-workshop-1.json",
+        "cost": {},
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-workshop-2.json",
+        "cost": {},
+        "requires": {}
+      }
+    ],
+    "mage-tower": [
+      {
+        "prefab": "prefabs/city-mage-tower-1.json",
+        "cost": {},
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-mage-tower-2.json",
+        "cost": {},
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-mage-tower-2.json",
+        "cost": {},
+        "requires": {}
+      },
+      {
+        "prefab": "prefabs/city-mage-tower-2.json",
+        "cost": {},
+        "requires": {}
+      }
+    ]
+  },
+  "interactions": {
+    "cart": {
+      "construction": "construction"
+    },
+    "guild-hall": {
+      "guild-desk": "construction"
+    },
+    "forge": {
+      "anvil": "smithing",
+      "smelter": "smelting"
+    }
+  },
+  "walls": [
+    {
+      "corner": [
+        "prefabs/city-wall-corner-1-a.json",
+        "prefabs/city-wall-corner-1-b.json"
+      ],
+      "straight": [
+        "prefabs/city-wall-straight-1-a.json",
+        "prefabs/city-wall-straight-1-b.json"
+      ],
+      "joint": [
+        "prefabs/city-wall-joint-1-a.json",
+        "prefabs/city-wall-joint-1-b.json"
+      ],
+      "gate": [
+        "prefabs/city-wall-gate-1-a.json",
+        "prefabs/city-wall-gate-1-b.json"
+      ]
+    },
+    {
+      "corner": [
+        "prefabs/city-wall-corner-2-a.json",
+        "prefabs/city-wall-corner-2-b.json"
+      ],
+      "straight": [
+        "prefabs/city-wall-straight-2-a.json",
+        "prefabs/city-wall-straight-2-b.json"
+      ],
+      "joint": [
+        "prefabs/city-wall-joint-2-a.json",
+        "prefabs/city-wall-joint-2-b.json"
+      ],
+      "gate": [
+        "prefabs/city-wall-gate-2-a.json",
+        "prefabs/city-wall-gate-2-b.json"
+      ]
+    },
+    {
+      "corner": [
+        "prefabs/city-wall-corner-2-a.json",
+        "prefabs/city-wall-corner-2-b.json"
+      ],
+      "straight": [
+        "prefabs/city-wall-straight-2-a.json",
+        "prefabs/city-wall-straight-2-b.json"
+      ],
+      "joint": [
+        "prefabs/city-wall-joint-2-a.json",
+        "prefabs/city-wall-joint-2-b.json"
+      ],
+      "gate": [
+        "prefabs/city-wall-gate-2-a.json",
+        "prefabs/city-wall-gate-2-b.json"
+      ]
+    },
+    {
+      "corner": [
+        "prefabs/city-wall-corner-2-a.json",
+        "prefabs/city-wall-corner-2-b.json"
+      ],
+      "straight": [
+        "prefabs/city-wall-straight-2-a.json",
+        "prefabs/city-wall-straight-2-b.json"
+      ],
+      "joint": [
+        "prefabs/city-wall-joint-2-a.json",
+        "prefabs/city-wall-joint-2-b.json"
+      ],
+      "gate": [
+        "prefabs/city-wall-gate-2-a.json",
+        "prefabs/city-wall-gate-2-b.json"
+      ]
+    }
+  ]
+}
