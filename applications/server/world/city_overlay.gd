@@ -145,7 +145,7 @@ func _build_access(route: Dictionary, level: int) -> void:
 	var wood: int = _codes["voxels/wood-block.json"]
 	var stone: int = _codes["voxels/stone-block.json"]
 	for offset in [-3, 3]:
-		var post := gate + side * offset
+		var post: Vector2i = gate + side * int(offset)
 		for y in range(5):
 			_cell(Vector3i(post.x, elevation + y, post.y), stone if level > 1 and y < 2 else wood)
 	for offset in range(-2, 3):
