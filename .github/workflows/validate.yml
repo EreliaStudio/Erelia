@@ -2,46 +2,18 @@ name: Validate and package Erelia
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+env:
+  GODOT_VERSION: 4.5.1
 jobs:
-  validate:
+  hosting:
+    name: Authentication and local hosting
     runs-on: ubuntu-latest
-    # Full visual regression, world exports and packaged-server tests exceed 20 minutes.
-    timeout-minutes: 40
-    env:
-      GODOT_VERSION: 4.5.1
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
       - name: Test direct account tickets
         run: python3 tests/direct_ticket_test.py
-      - name: Install pinned Godot and templates
-        shell: bash
-        run: |
-          set -euo pipefail
-          v="$GODOT_VERSION"
-          base="https://github.com/godotengine/godot-builds/releases/download/$v-stable"
-          cd "$RUNNER_TEMP"
-          editor="Godot_v$v-stable_linux.x86_64.zip"
-          templates="Godot_v$v-stable_export_templates.tpz"
-          for file in "$editor" "$templates" SHA512-SUMS.txt; do
-            curl -fsSL --retry 3 "$base/$file" -o "$file"
-          done
-          grep -F "$editor" SHA512-SUMS.txt | sha512sum -c -
-          grep -F "$templates" SHA512-SUMS.txt | sha512sum -c -
-          unzip -q "$editor"
-          chmod +x "Godot_v$v-stable_linux.x86_64"
-          echo "GODOT=$RUNNER_TEMP/Godot_v$v-stable_linux.x86_64" >> "$GITHUB_ENV"
-          unzip -q "$templates"
-          mkdir -p "$HOME/.local/share/godot/export_templates/$v.stable"
-          mv templates/* "$HOME/.local/share/godot/export_templates/$v.stable/"
-      - name: Install pinned SQLite extension
-        run: python3 tools/install_sqlite.py
-      - name: Import and check source
-        run: |
-          set -o pipefail
-          # Godot #111048: immediate cold import exit can race extension documentation.
-          # Let the editor finish scanning and generating help before a normal exit.
-          "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
-          if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
       - name: Test runtime endpoint configuration
         run: |
           set -o pipefail
@@ -67,20 +39,13 @@ jobs:
           name: Erelia-Hosting-Menus
           path: build/evidence/
           if-no-files-found: warn
-      - name: Test natural terrace ramps
-        run: |
-          set -o pipefail
-          mkdir -p build/evidence
-          touch build/.gdignore
-          xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --audio-driver Dummy --script tests/floating_world_test.gd 2>&1 | tee natural-ramps.log
-          grep -q FLOATING_WORLD_TEST_PASSED natural-ramps.log
-          if grep -E "SCRIPT ERROR|Parse Error" natural-ramps.log; then exit 1; fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Erelia-Natural-Terrace-Ramps
-          path: build/evidence/
-          if-no-files-found: warn
+  gameplay:
+    name: Gameplay and network regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
       - name: Test terraced street profiles and city overlays
         run: |
           set -o pipefail
@@ -111,20 +76,6 @@ jobs:
           path: |
             build/town-evidence/06-progressive-town-level-2.png
             build/town-evidence/07-town-exit-*.png
-          if-no-files-found: warn
-      - name: Test whole-world example generation and PNG exports
-        run: |
-          set -o pipefail
-          mkdir -p build/world-generation-evidence
-          touch build/.gdignore
-          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_generation_test.gd 2>&1 | tee world-generation.log
-          grep -q WORLD_GENERATION_TEST_PASSED world-generation.log
-          if grep -E "SCRIPT ERROR|Parse Error" world-generation.log; then exit 1; fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Erelia-World-Generation-Evidence
-          path: build/world-generation-evidence/
           if-no-files-found: warn
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
@@ -164,6 +115,29 @@ jobs:
           "$GODOT" --headless --script tests/city_commands_test.gd 2>&1 | tee city-commands.log
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
+      - name: Run real-client and server tests
+        run: python3 tests/run_network.py "$GODOT"
+  visuals:
+    name: Visual regression captures
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Test natural terrace ramps
+        run: |
+          set -o pipefail
+          mkdir -p build/evidence
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --audio-driver Dummy --script tests/floating_world_test.gd 2>&1 | tee natural-ramps.log
+          grep -q FLOATING_WORLD_TEST_PASSED natural-ramps.log
+          if grep -E "SCRIPT ERROR|Parse Error" natural-ramps.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-Natural-Terrace-Ramps
+          path: build/evidence/
+          if-no-files-found: warn
       - name: Test voxel occlusion and native physics course
         run: |
           set -o pipefail
@@ -172,8 +146,6 @@ jobs:
           mkdir -p build/evidence
           grep TRIANGLE_COUNT physics.log > build/evidence/triangle-counts.txt
           if grep -E "SCRIPT ERROR|Parse Error" physics.log; then exit 1; fi
-      - name: Run real-client and server tests
-        run: python3 tests/run_network.py "$GODOT"
       - name: Capture account and server selection menus
         run: |
           mkdir -p build/evidence
@@ -190,6 +162,27 @@ jobs:
         with:
           name: Erelia-Visual-Evidence
           path: build/evidence/
+          if-no-files-found: warn
+  world_exports:
+    name: World generation and biome exports
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Test whole-world example generation and PNG exports
+        run: |
+          set -o pipefail
+          mkdir -p build/world-generation-evidence
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --script tests/world_generation_test.gd 2>&1 | tee world-generation.log
+          grep -q WORLD_GENERATION_TEST_PASSED world-generation.log
+          if grep -E "SCRIPT ERROR|Parse Error" world-generation.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Erelia-World-Generation-Evidence
+          path: build/world-generation-evidence/
           if-no-files-found: warn
       - name: Export small worlds with independent seeds and dimensions
         run: |
@@ -233,6 +226,15 @@ jobs:
           name: Erelia-World-Biome-PNG
           path: build/world-biome-exports/
           if-no-files-found: warn
+  package:
+    name: Build and test installed applications
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+        with:
+          install-templates: 'true'
       - name: Package account service
         run: |
           mkdir -p build/account-server
@@ -280,3 +282,22 @@ jobs:
           name: EreliaContentStudio-Windows-x64
           path: build/content-studio/
           if-no-files-found: error
+  validate:
+    # Preserve the original required check and fail if any independent job did not pass.
+    needs: [hosting, gameplay, visuals, world_exports, package]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ["JOB_RESULTS"])
+          failed = {name: job["result"] for name, job in results.items() if job["result"] != "success"}
+          if failed:
+              raise SystemExit(f"Validation incomplete: {failed}")
+          print("All validation and packaging jobs passed.")
+          PY
