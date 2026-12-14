@@ -148,6 +148,25 @@ with tempfile.TemporaryDirectory() as temp:
             assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
             assert conn.execute("SELECT COUNT(*) FROM accounts WHERE password=?", (password,)).fetchone()[0] == 0
         print("ACCOUNT_API_TESTS_PASSED")
+        if not visual and not town_only:
+            # No provisioning or server credential is used for this instance.
+            direct_env = dict(env, ERELIA_SERVER_ID="direct-fixture",
+                              ERELIA_WORLD_STATE=str(temp / "direct-state.sqlite3"),
+                              ERELIA_SERVER_SEED="direct-fixture")
+            direct_env.pop("ERELIA_SERVER_SECRET", None)
+            direct_command = list(server_command)
+            if "--" not in direct_command:
+                direct_command.append("--")
+            direct_command.append("--port=8770")
+            direct = start(direct_command, "direct-game", "SERVER_READY", direct_env)
+            check_script("tests/direct_join_test.gd", "DIRECT_JOIN_TEST_PASSED", env)
+            stop(direct)
+            with sqlite3.connect(direct_env["ERELIA_WORLD_STATE"]) as state:
+                assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                assert state.execute("SELECT COUNT(*) FROM players").fetchone()[0] == 2
+            direct = start(direct_command, "direct-restart", "SERVER_READY", direct_env)
+            check_script("tests/direct_join_test.gd", "DIRECT_JOIN_TEST_PASSED", env)
+            stop(direct)
         if town_only:
             env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
             env["ERELIA_STREAM_RADIUS_XZ"] = "4"
