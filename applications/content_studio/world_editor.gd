@@ -27,6 +27,7 @@ var _overview := Overview.new()
 var _references: Dictionary = {}
 var _prefabs := TextEdit.new()
 var _city_prefabs := TextEdit.new()
+var _city_definition := LineEdit.new()
 var _world_file := ""
 var _root := "res://content"
 var _status: Label
@@ -127,6 +128,8 @@ func _ready() -> void:
 	_prefabs.custom_minimum_size.y = 72
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
+	_field(right, "City catalog (optional)", _city_definition)
+	_city_definition.placeholder_text = "cities/default.json"
 	_label(right, "City prefab overrides (JSON: buildings / walls; empty uses defaults)")
 	_city_prefabs.custom_minimum_size.y = 96
 	_city_prefabs.text_changed.connect(func() -> void: _changed())
@@ -266,6 +269,7 @@ func _render_world() -> void:
 		_references[key].text = ", ".join(_world[key]) if _world[key] is Array else _world[key]
 	_prefabs.text = JSON.stringify(_world["prefabs"], "  ")
 	_city_prefabs.text = JSON.stringify(_world.get("city_prefabs", {}), "  ")
+	_city_definition.text = _world.get("city_definition", "")
 	_rendering = false
 	_world_dirty = false
 
@@ -279,7 +283,8 @@ func _split(text: String) -> Array[String]:
 
 
 func _default_city_prefabs() -> void:
-	var loaded := CityDefinition.load_file(_root)
+	var reference := _city_definition.text.strip_edges()
+	var loaded := CityDefinition.load_file(_root, {}, CityDefinition.DEFAULT_REFERENCE if reference.is_empty() else reference)
 	if loaded.has("error"):
 		_status.text = str(loaded["error"])
 		return
@@ -303,6 +308,9 @@ func _collect_world() -> Dictionary:
 	data["minor_dungeons"] = _split(_references["minor_dungeons"].text)
 	data["grand_dungeon"] = _references["grand_dungeon"].text.strip_edges()
 	data["prefabs"] = JSON.parse_string(_prefabs.text)
+	var reference := _city_definition.text.strip_edges()
+	if not reference.is_empty():
+		data["city_definition"] = reference
 	var city: Variant = JSON.parse_string(_city_prefabs.text)
 	if city != {}:
 		data["city_prefabs"] = city
@@ -323,8 +331,8 @@ func _save_world() -> void:
 	if not error.is_empty():
 		_status.text = error
 		return
-	if data.has("city_prefabs"):
-		var content := CityDefinition.load_file(_root, data["city_prefabs"])
+	if data.has("city_prefabs") or data.has("city_definition"):
+		var content := CityDefinition.for_world(_root, data)
 		if content.has("error"):
 			_status.text = str(content["error"])
 			return

@@ -54,7 +54,7 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 	if not _worlds.is_unlocked(city_id):
 		return _failure(id, "city_locked")
 	if not _definitions.has(city_id):
-		var loaded := Definition.load_file(_root, world.definition.generation.get("city_prefabs", {}))
+		var loaded := Definition.for_world(_root, world.definition.generation)
 		if loaded.has("error"):
 			return Protocol.failure(id, "invalid_city_content", str(loaded["error"]))
 		_definitions[city_id] = loaded["data"]

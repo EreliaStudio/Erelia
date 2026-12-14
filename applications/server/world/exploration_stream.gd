@@ -52,7 +52,7 @@ func _store(world: RefCounted) -> Dictionary:
 		if not error.is_empty():
 			return {"error": error}
 		if world.definition.features.get("city", false):
-			var content := CityDefinition.load_file(_root, world.definition.generation.get("city_prefabs", {}))
+			var content := CityDefinition.for_world(_root, world.definition.generation)
 			if content.has("error"):
 				return {"error": content["error"]}
 			_city_content[id] = content

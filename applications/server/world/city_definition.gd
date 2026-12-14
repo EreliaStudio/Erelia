@@ -8,8 +8,17 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const HALL := "guild-hall"
 
 
-static func load_file(root: String, overrides: Dictionary = {}) -> Dictionary:
-	var loaded := JsonFile.read(root.path_join("cities/default.json"))
+const DEFAULT_REFERENCE := "cities/default.json"
+
+
+static func for_world(root: String, config: Dictionary) -> Dictionary:
+	return load_file(root, config.get("city_prefabs", {}), config.get("city_definition", DEFAULT_REFERENCE))
+
+
+static func load_file(root: String, overrides: Dictionary = {}, catalog_reference: String = DEFAULT_REFERENCE) -> Dictionary:
+	if not JsonFile.valid_reference(catalog_reference, "cities"):
+		return {"error": "Invalid city definition reference."}
+	var loaded := JsonFile.read(root.path_join(catalog_reference))
 	if loaded.has("error"):
 		return loaded
 	var data: Variant = loaded["data"]
@@ -49,6 +58,8 @@ static func load_file(root: String, overrides: Dictionary = {}) -> Dictionary:
 		var levels: Variant = buildings[id]
 		if not JsonFile.valid_id(id) or not levels is Array or levels.is_empty() or levels.size() > 16:
 			return {"error": "Invalid building levels."}
+		if id != HALL and buildings[HALL] is Array and levels.size() > buildings[HALL].size():
+			return {"error": "Building level exceeds maximum Guild Hall level: " + id}
 		var parcel := Layout.HALL_SIZE if id == HALL else Layout.BUILDING_SIZE
 		for level in levels:
 			if not level is Dictionary or not level.get("requires") is Dictionary or not level.get("cost") is Dictionary:
