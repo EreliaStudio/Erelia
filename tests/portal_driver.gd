@@ -107,8 +107,12 @@ func approach(destination: String) -> bool:
 	var outside := arrival - normal * 3.0
 	if position.distance_to(arrival) < 0.4:
 		return true
+	var side := Vector3(normal.z, 0, -normal.x)
+	# A rejected transfer leaves us inside the opening. Back out before
+	# approaching it again; moving sideways here would hit the frame.
+	if absf((position - entry).dot(side)) < 0.8 and absf((position - entry).dot(normal)) < 1.0:
+		return await move_to(arrival)
 	if (position - entry).dot(normal) >= -0.5:
-		var side := Vector3(normal.z, 0, -normal.x)
 		if (position - entry).dot(side) < 0:
 			side = -side
 		var bypass := entry + side * 6.0

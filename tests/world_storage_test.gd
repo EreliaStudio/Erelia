@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Probe = preload("res://tests/world_probe.gd")
+const PortalDriver = preload("res://tests/portal_driver.gd")
 
 
 func _initialize() -> void:
@@ -31,8 +32,8 @@ func _run() -> void:
 		quit(1)
 		return
 	var portal := b.driver.portal("world-2")
-	var entry := b.driver.point(portal["entry"])
-	var normal := (entry - b.driver.point(portal["arrival"])).normalized()
+	var entry := PortalDriver.point(portal["entry"])
+	var normal := (entry - PortalDriver.point(portal["arrival"])).normalized()
 	if not await b.driver.move_to(entry - normal * 0.85):
 		quit(1)
 		return
@@ -44,7 +45,8 @@ func _run() -> void:
 	b.driver.input(Vector2(normal.x, normal.z))
 	# The external SQLite connection is holding the write lock. Other clients
 	# must still be serviced while the database worker is waiting.
-	await create_timer(0.20).timeout
+	if not await _wait(func() -> bool: return (b.driver.position - entry).dot(normal) > -0.5, 800):
+		return
 	var started := Time.get_ticks_msec()
 	var ping := a.request("command.execute", {"text": "/ping"})
 	if not await _wait(func() -> bool: return a.answered(ping, ""), 750):
