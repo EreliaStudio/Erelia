@@ -72,15 +72,15 @@ static func construction_error(state: Dictionary, definition: Dictionary, id: St
 
 # Cost-free construction is an explicit content rule, not an inventory bypass.
 # Return a candidate; only publish after successful persistent storage.
-static func construct(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, terrain_cost: Callable = Callable()) -> Dictionary:
+static func construct(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, terrain_cost: Callable = Callable(), street_gap: int = 4) -> Dictionary:
 	var error := construction_error(state, definition, id)
 	if not error.is_empty():
 		return {"error": error}
-	return set_level(state, definition, hall, bounds, id, level(state, id) + 1, terrain_cost)
+	return set_level(state, definition, hall, bounds, id, level(state, id) + 1, terrain_cost, street_gap)
 
 
 # Administrative edits bypass economic rules but not structural placement.
-static func set_level(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, target: int, terrain_cost: Callable = Callable()) -> Dictionary:
+static func set_level(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, target: int, terrain_cost: Callable = Callable(), street_gap: int = 4) -> Dictionary:
 	var catalog: Dictionary = definition["buildings"]
 	if not catalog.has(id):
 		return {"error": "unknown_building"}
@@ -98,7 +98,7 @@ static func set_level(state: Dictionary, definition: Dictionary, hall: Rect2i, b
 			for existing in buildings:
 				if existing != Definition.HALL:
 					occupied.append(rectangle(buildings[existing], Layout.BUILDING_SIZE))
-			parcel = Layout.find_site(hall, occupied, bounds, 4, terrain_cost)
+			parcel = Layout.find_site(hall, occupied, bounds, street_gap, terrain_cost)
 		if not parcel.has_area() or not bounds.encloses(parcel):
 			return {"error": "no_available_parcel"}
 		buildings[id] = {"level": target, "position": [parcel.position.x, parcel.position.y]}

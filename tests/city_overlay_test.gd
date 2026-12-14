@@ -6,13 +6,24 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const Definition = preload("res://applications/server/world/city_definition.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
+const Enclosure = preload("res://applications/server/world/city_enclosure.gd")
 const State = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 
 
 func _initialize() -> void:
+	if not _simplified_enclosure():
+		_fail("enclosure simplifies the city without cutting protected streets or filling a large corner")
+		return
+	if not _street_flights():
+		_fail("level streets and continuous stair flights")
+		return
+	if not _local_terraces():
+		_fail("local parcel levels and terrain-preserving roads")
+		return
 	if not _modular_perimeter():
 		_fail("wall modules cover the rectangular perimeter")
 		return
@@ -58,10 +69,19 @@ func _initialize() -> void:
 	state["buildings"]["forge"] = {"level": 1, "position": [position.x, position.y]}
 	var detached := Overlay.new()
 	detached.compose(terrain, content, state)
-	var middle := Vector3i(hall.end.x + 10, detached.elevation - 1, hall.get_center().y)
-	if _cell(detached, terrain, middle) != codes["voxels/dirt-block.json"] or _cell(detached, terrain, middle + Vector3i.UP) != 0:
-		_fail("road corridor after removal of intervening parcel")
+	if detached.street_links.size() != 1 or detached.unconnected_lots != 0:
+		_fail("missing road corridor after removal of intervening parcel")
 		return
+	var link: Dictionary = detached.street_links[0]
+	var from: Vector2i = link["from"]
+	var to: Vector2i = link["to"]
+	var direction := Vector2i(signi(to.x - from.x), signi(to.y - from.y))
+	for distance in range(1, absi(to.x - from.x) + absi(to.y - from.y)):
+		var p := from + direction * distance
+		var middle := Vector3i(p.x, detached.elevation - 1, p.y)
+		if _cell(detached, terrain, middle) != codes["voxels/dirt-block.json"] or _cell(detached, terrain, middle + Vector3i.UP) != 0:
+			_fail("blocked road corridor at %s: surface %d, clearance %d" % [str(middle), _cell(detached, terrain, middle), _cell(detached, terrain, middle + Vector3i.UP)])
+			return
 	for id in ["forge", "workshop", "mage-tower"]:
 		var candidate := State.set_level(state, content["data"], hall, Rect2i(0, 0, 256, 256), id, 2)
 		if candidate.has("error"):
@@ -122,6 +142,100 @@ func _initialize() -> void:
 		return
 	print("CITY_OVERLAY_TEST_PASSED")
 	quit(0)
+
+
+class TerracedTerrain extends RefCounted:
+	var dimensions := Vector3i(256, 128, 256)
+	var seed := "terrace-test"
+	var codes: Dictionary
+
+	func spawn() -> Vector3:
+		return Vector3(128.5, 40, 128.5)
+
+	func column_sampler() -> Callable:
+		return func(x: int, _z: int) -> Dictionary:
+			return {"height": 40 if x < 146 else 46, "bottom": 8}
+
+
+func _street_flights() -> bool:
+	var sample := func(x: int, _z: int) -> Dictionary: return {"height": 40 if x < 20 else 46}
+	var bounds := Rect2i(0, 0, 64, 64)
+	var lots: Array[Rect2i] = [Rect2i(4, 8, 10, 12), Rect2i(26, 8, 10, 12)]
+	var levels := {lots[0]: 40, lots[1]: 46}
+	var plan := Streets.plan(lots, levels, bounds, sample)
+	if plan["unconnected"] != 0 or plan["links"].size() != 1 or plan["links"][0]["stairs"] != 6:
+		return false
+	var link: Dictionary = plan["links"][0]
+	var start: Vector2i = link["from"]
+	var finish: Vector2i = link["to"]
+	var stairs := 0
+	var previous := 40
+	for x in range(start.x + 1, finish.x):
+		var p := Vector2i(x, start.y)
+		var column: Dictionary = plan["columns"][p]
+		var height := int(column["height"])
+		for offset in range(-2, 3):
+			var other: Dictionary = plan["columns"][p + Vector2i(0, offset)]
+			if other["height"] != height or other["shape"] != column["shape"]:
+				return false
+		if column["shape"] == "stair":
+			if height != previous + 1 or column["orientation"] != 0:
+				return false
+			stairs += 1
+		elif height != previous:
+			return false
+		previous = height
+	if previous != 46 or stairs != 6:
+		return false
+	var reverse := Streets.flight(finish, start, 46, 40, lots, bounds, sample)
+	return not reverse.is_empty() and reverse["stairs"] == 6 and plan == Streets.plan(lots, levels, bounds, sample)
+
+
+func _local_terraces() -> bool:
+	var terrain := TerracedTerrain.new()
+	terrain.codes = Chunk.catalog("res://content")["codes"]
+	var content := Definition.load_file("res://content")
+	var state := State.initial()
+	state["buildings"] = {"guild-hall": {"level": 2, "position": [112, 112]}, "forge": {"level": 2, "position": [156, 120]}}
+	var overlay := Overlay.new()
+	overlay.compose(terrain, content, state, false)
+	if overlay.parcels["guild-hall"]["elevation"] != 40 or overlay.parcels["forge"]["elevation"] != 46:
+		return false
+	if overlay.surface_at(158, 128, 46) != 46 or overlay.unconnected_lots != 0 or overlay.street_links.size() != 1:
+		return false
+	var sample := terrain.column_sampler()
+	if Layout.preparation_cost(Rect2i(156, 120, 16, 16), sample, 40) != 0:
+		return false
+	if not overlay.markers.has("forge:anvil"):
+		return false
+	var marker: Vector3 = overlay.markers["forge:anvil"]["position"]
+	return marker.y >= 46
+
+
+func _simplified_enclosure() -> bool:
+	var urban: Dictionary = {}
+	for rect: Rect2i in [Rect2i(16, 16, 24, 64), Rect2i(40, 16, 40, 24), Rect2i(40, 44, 4, 4), Rect2i(40, 56, 4, 4)]:
+		for z in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				urban[Vector2i(x, z)] = {"height": 20, "shape": "flat"}
+	var bounds := Rect2i(0, 0, 128, 128)
+	var sample := func(_x: int, _z: int) -> Dictionary: return {"height": 20}
+	var outline := Enclosure.plan(urban, bounds, sample)
+	if outline.is_empty() or outline.has(Vector2i(76, 76)) or Enclosure.corners(outline) >= Enclosure.corners(urban) or Enclosure.corners(outline) <= 4:
+		return false
+	for p in urban:
+		if not outline.has(p):
+			return false
+	var gates := Access.plan_enclosure(outline, urban, bounds, sample)
+	if gates.is_empty() or gates != Access.plan_enclosure(outline, urban, bounds, sample):
+		return false
+	for gate in gates:
+		if gate["approach"].is_empty() or not outline.has(gate["point"]):
+			return false
+		for p in gate["approach"]:
+			if urban.has(p) or not outline.has(p):
+				return false
+	return outline == Enclosure.plan(urban, bounds, sample)
 
 
 func _modular_perimeter() -> bool:
@@ -201,7 +315,7 @@ func _access_profiles() -> bool:
 			if column["shape"] == "flat":
 				continue
 			transitions += 1
-			if column["orientation"] != (0 if delta > 0 else 2) or column["shape"] != ("stair" if absi(delta) > 2 else "slope"):
+			if column["orientation"] != (0 if delta > 0 else 2) or column["shape"] != "stair":
 				return false
 		if transitions != absi(delta) * Access.WIDTH:
 			return false

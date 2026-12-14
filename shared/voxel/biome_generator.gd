@@ -87,7 +87,7 @@ static func _influences(graph: Dictionary, contexts: Dictionary, x: int, z: int)
 	return result
 
 
-static func _context(data: Dictionary, stream: String) -> Dictionary:
+static func _context(data: Dictionary, stream: String, patch_scale: float = 1.0) -> Dictionary:
 	var height: Dictionary = data["height"]
 	var thickness: Array[FastNoiseLite] = []
 	var material: Array[FastNoiseLite] = []
@@ -98,7 +98,7 @@ static func _context(data: Dictionary, stream: String) -> Dictionary:
 	var patches: Dictionary = {}
 	for rule in data.get("sub_biomes", []):
 		var child: String = rule["biome"].get_file().get_basename()
-		patches[child] = _noise(stream + ":patch:" + child, rule["frequency"], 2)
+		patches[child] = _noise(stream + ":patch:" + child, float(rule["frequency"]) / patch_scale, 2)
 	return {"data": data, "stream": stream,
 		"height": _noise(stream + ":height", height["frequency"], int(height["octaves"])),
 		"thickness": thickness, "material": material, "patches": patches}
@@ -138,7 +138,7 @@ static func contexts_for(prepared: Dictionary, seed: String) -> Dictionary:
 	var order: Array = graph["order"]
 	for id in order:
 		var stream: String = seed if id == order[0] else seed + ":biome:" + str(id)
-		contexts[id] = _context(graph["definitions"][id], stream)
+		contexts[id] = _context(graph["definitions"][id], stream, float(prepared.get("patch_scale", 1.0)))
 	return contexts
 
 
@@ -241,29 +241,21 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 			var stream: String = context["stream"] + ":prefab:" + str(index)
 			for grid_x in range(floori(float(first.x - jitter) / spacing), floori(float(last.x + jitter) / spacing) + 1):
 				for grid_z in range(floori(float(first.y - jitter) / spacing), floori(float(last.y + jitter) / spacing) + 1):
-					var chance := _sample(stream + ":chance", grid_x, grid_z)
-					if chance >= float(rule["probability"]):
+					var site := _prefab_site(rule, stream, grid_x, grid_z)
+					if site.is_empty():
 						continue
-					var x := grid_x * spacing + floori(_sample(stream + ":x", grid_x, grid_z) * (2 * jitter + 1)) - jitter
-					var z := grid_z * spacing + floori(_sample(stream + ":z", grid_x, grid_z) * (2 * jitter + 1)) - jitter
-					if x < first.x or x > last.x or z < first.y or z > last.y:
+					var column: Vector2i = site["column"]
+					if column.x < first.x or column.x > last.x or column.y < first.y or column.y > last.y:
 						continue
-					var column := Vector2i(x, z)
 					if not samples.has(column):
-						samples[column] = sampler.call(x, z) if sampler.is_valid() else sample_column(graph, contexts, x, z, int(bounds.end.y))
+						samples[column] = sampler.call(column.x, column.y) if sampler.is_valid() else sample_column(graph, contexts, column.x, column.y, int(bounds.end.y))
 					var sample: Dictionary = samples[column]
-					if sample["height"] <= 0 or (reserve.is_valid() and reserve.call(x, z)):
+					var selection := _prefab_selection(prepared, id, rule, stream, grid_x, grid_z, site, sample, reserve)
+					if selection.is_empty():
 						continue
-					# Reserve both corridor and landing columns for traversal.
-					if sample.get("passage", false):
-						continue
-					var influence: float = sample["weights"].get(id, 0.0)
-					if chance >= float(rule["probability"]) * influence:
-						continue
-					var reference := _choice(rule["choices"], _sample(stream + ":choice", grid_x, grid_z), "prefab")
-					var rotations: Array = rule["rotations"]
-					var turn := int(rotations[floori(_sample(stream + ":rotation", grid_x, grid_z) * rotations.size())])
-					var anchor := Vector3i(x, sample["height"], z)
+					var reference: String = selection["prefab"]
+					var turn: int = selection["rotation"]
+					var anchor: Vector3i = selection["anchor"]
 					var placed := Prefab.placement(prepared["prefabs"][reference], anchor, turn)
 					if placed.is_empty():
 						continue
@@ -311,6 +303,35 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 			placements.append({"prefab": candidate["prefab"], "anchor": candidate["anchor"] - origin,
 				"rotation": candidate["rotation"], "biome": candidate["biome"]})
 	return placements
+
+
+# Shared candidate identity and selection. Archive sites are a deterministic
+# subset of these candidates; full placement still validates every voxel
+# and arbitrates overlaps below.
+static func _prefab_site(rule: Dictionary, stream: String, grid_x: int, grid_z: int) -> Dictionary:
+	var chance := _sample(stream + ":chance", grid_x, grid_z)
+	if chance >= float(rule["probability"]):
+		return {}
+	var spacing := int(rule["spacing"])
+	var jitter := int(rule["jitter"])
+	var x := grid_x * spacing + floori(_sample(stream + ":x", grid_x, grid_z) * (2 * jitter + 1)) - jitter
+	var z := grid_z * spacing + floori(_sample(stream + ":z", grid_x, grid_z) * (2 * jitter + 1)) - jitter
+	return {"chance": chance, "column": Vector2i(x, z)}
+
+
+static func _prefab_selection(prepared: Dictionary, id: String, rule: Dictionary, stream: String, grid_x: int, grid_z: int, site: Dictionary, sample: Dictionary, reserve: Callable) -> Dictionary:
+	var column: Vector2i = site["column"]
+	if int(sample["height"]) <= 0 or sample.get("passage", false) or (reserve.is_valid() and reserve.call(column.x, column.y)):
+		return {}
+	var influence: float = sample["weights"].get(id, 0.0)
+	if float(site["chance"]) >= float(rule["probability"]) * influence:
+		return {}
+	var reference := _choice(rule["choices"], _sample(stream + ":choice", grid_x, grid_z), "prefab")
+	if prepared.get("excluded_prefabs", {}).has(reference):
+		return {}
+	var rotations: Array = rule["rotations"]
+	var turn := int(rotations[floori(_sample(stream + ":rotation", grid_x, grid_z) * rotations.size())])
+	return {"prefab": reference, "anchor": Vector3i(column.x, sample["height"], column.y), "rotation": turn}
 
 
 static func _inside(point: Vector3i, origin: Vector3i, size: Vector3i) -> bool:

@@ -11,8 +11,8 @@ var visual := Geometry.new()
 var _materials: Dictionary = {}
 
 
-func configure() -> String:
-	var error := geometry.configure(root, references)
+func configure(include_collision: bool = true) -> String:
+	var error := geometry.configure(root, references) if include_collision else ""
 	return visual.configure(root, references, false) if error.is_empty() else error
 
 
@@ -37,7 +37,7 @@ func _material(key: String) -> StandardMaterial3D:
 	return material
 
 
-func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary = {}) -> Node3D:
+func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary = {}, include_collision: bool = true) -> Node3D:
 	var node := Node3D.new()
 	node.position = Vector3(coordinate * Chunk.SIDE)
 	var mesh := ArrayMesh.new()
@@ -62,7 +62,7 @@ func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary =
 		visible_mesh.name = "VisualMesh"
 		visible_mesh.mesh = mesh
 		node.add_child(visible_mesh)
-	var faces := geometry.faces(bytes, neighbors)
+	var faces := geometry.faces(bytes, neighbors) if include_collision else PackedVector3Array()
 	if not faces.is_empty():
 		var shape := Geometry.shape(faces)
 		var body := StaticBody3D.new()

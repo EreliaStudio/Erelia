@@ -2,6 +2,7 @@ extends RefCounted
 
 const WIDTH := 5
 const MAX_LENGTH := 24
+const MAX_APPROACH := 32
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
 
 
@@ -11,7 +12,7 @@ const EXTRA_GATE_SPACING := 24
 
 # Give each viable side an access first, then fill long perimeter sections.
 # Gate count follows usable perimeter rather than the Guild Hall level.
-static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable) -> Array[Dictionary]:
+static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable, local_height: Callable = Callable()) -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
 	var points := footprint.keys()
 	for direction: Vector2i in DIRECTIONS:
@@ -21,9 +22,89 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 				continue
 			if not _edge(footprint, point, direction, side):
 				continue
-			var candidate := _route(footprint, bounds, elevation, sample, point, direction)
+			var height := int(local_height.call(point)) if local_height.is_valid() else elevation
+			if height <= 0:
+				continue
+			if local_height.is_valid() and not _flat_gate(footprint, point, direction, height, local_height):
+				continue
+			var candidate := _route(footprint, bounds, height, sample, point, direction)
 			if not candidate.is_empty():
+				candidate["elevation"] = height
 				candidates.append(candidate)
+	return _choose(candidates)
+
+
+# Gates are on the simplified enclosure, not on the raw street boundary.
+# A five-wide approach must meet an existing flat street without crossing
+# a building or a stair flight. Only the approach is terraced.
+static func plan_enclosure(footprint: Dictionary, urban: Dictionary, bounds: Rect2i, sample: Callable) -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	for direction: Vector2i in DIRECTIONS:
+		var side := Vector2i(-direction.y, direction.x)
+		for point: Vector2i in footprint:
+			if footprint.has(point + direction) or posmod(point.x * side.x + point.y * side.y, 3) != 0:
+				continue
+			if not _edge(footprint, point, direction, side):
+				continue
+			var straight := true
+			for offset in range(-5, 6):
+				if not footprint.has(point + side * offset) or footprint.has(point + side * offset + direction):
+					straight = false
+					break
+			if not straight:
+				continue
+			var approach := _approach(footprint, urban, sample, point, direction)
+			if approach.is_empty():
+				continue
+			var height: int = approach["height"]
+			var candidate := _route(footprint, bounds, height, sample, point, direction)
+			if candidate.is_empty():
+				continue
+			candidate["elevation"] = height
+			candidate["approach"] = approach["columns"]
+			candidate["score"] += approach["score"]
+			candidates.append(candidate)
+	return _choose(candidates)
+
+
+static func _approach(footprint: Dictionary, urban: Dictionary, sample: Callable, point: Vector2i, direction: Vector2i) -> Dictionary:
+	var side := Vector2i(-direction.y, direction.x)
+	var rows: Array[Vector2i] = []
+	for distance in range(MAX_APPROACH + 1):
+		var touched := 0
+		var height := -1
+		var valid := true
+		for offset in range(-2, 3):
+			var p := point - direction * distance + side * offset
+			if not footprint.has(p):
+				return {}
+			if urban.has(p):
+				touched += 1
+				var profile: Dictionary = urban[p]
+				if height < 0:
+					height = int(profile["height"])
+				if profile.get("shape", "") != "flat" or int(profile["height"]) != height:
+					valid = false
+			if touched == 0 and int(sample.call(p.x, p.y)["height"]) <= 0:
+				return {}
+		if touched > 0:
+			if touched != WIDTH or not valid or distance == 0:
+				return {}
+			var columns: Dictionary = {}
+			var score := distance * WIDTH
+			for p in rows:
+				var natural := int(sample.call(p.x, p.y)["height"])
+				if natural <= 0 or absi(height - natural) > 9:
+					return {}
+				score += absi(height - natural)
+				columns[p] = {"height": height, "shape": "flat", "orientation": 0}
+			return {"columns": columns, "height": height, "score": score}
+		for offset in range(-2, 3):
+			rows.append(point - direction * distance + side * offset)
+	return {}
+
+
+static func _choose(candidates: Array[Dictionary]) -> Array[Dictionary]:
 	candidates.sort_custom(_before)
 	var result: Array[Dictionary] = []
 	var occupied: Dictionary = {}
@@ -38,6 +119,16 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 		if _available(candidate, result, occupied, EXTRA_GATE_SPACING):
 			_select(candidate, result, occupied)
 	return result
+
+
+static func _flat_gate(footprint: Dictionary, point: Vector2i, direction: Vector2i, height: int, local_height: Callable) -> bool:
+	var side := Vector2i(-direction.y, direction.x)
+	for depth in range(2):
+		for offset in range(-2, 3):
+			var p := point - direction * depth + side * offset
+			if not footprint.has(p) or int(local_height.call(p)) != height or footprint[p].get("shape", "flat") != "flat":
+				return false
+	return true
 
 
 static func _before(a: Dictionary, b: Dictionary) -> bool:
@@ -59,12 +150,17 @@ static func _available(candidate: Dictionary, selected: Array[Dictionary], occup
 	for column in candidate["columns"]:
 		if occupied.has(column):
 			return false
+	for column in candidate.get("approach", {}):
+		if occupied.has(column):
+			return false
 	return true
 
 
 static func _select(candidate: Dictionary, selected: Array[Dictionary], occupied: Dictionary) -> void:
 	selected.append(candidate)
 	for column in candidate["columns"]:
+		occupied[column] = true
+	for column in candidate.get("approach", {}):
 		occupied[column] = true
 
 
@@ -121,7 +217,7 @@ static func _profile(point: Vector2i, direction: Vector2i, rows: Array[Array], e
 	var length := rows.size()
 	var orientation := DIRECTIONS.find(direction if rise > 0 else -direction)
 	var score := length * 5 + absi(delta) * 4
-	var transition := "flat" if delta == 0 else ("slope" if absi(delta) <= 2 else "stair")
+	var transition := "flat" if delta == 0 else "stair"
 	for distance in range(1, length + 1):
 		var previous := elevation + rise * clampi(distance - 2, 0, absi(delta))
 		var next := elevation + rise * clampi(distance - 1, 0, absi(delta))

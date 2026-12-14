@@ -27,12 +27,18 @@ func _configuration() -> Dictionary:
 
 
 func _run() -> void:
+	if not _test_long_passages():
+		_fail("longitudinal ramp contract")
+		return
 	if not _test_passages():
 		_fail("terrace passage contract")
 		return
 	_catalog = Chunk.catalog("res://content")
 	if not await _test_traversal():
 		_fail("native three-voxel terrace traversal")
+		return
+	if not await _test_long_traversal():
+		_fail("native six-voxel longitudinal traversal")
 		return
 	var config := _configuration()
 	var terrain := Terrain.new()
@@ -214,6 +220,54 @@ func _fail(reason: String) -> void:
 # Explicit straight boundary crossing a chunk seam (x=16), with all four
 # orientations checked independently. The procedural test above still checks
 # exact byte equality across horizontal and vertical chunk boundaries.
+func _test_long_passages() -> bool:
+	for orientation in range(4):
+		var direction: Vector2i = Passages.DIRECTIONS[orientation]
+		for sign_value: int in [-1, 1]:
+			var side := Vector2i(-direction.y, direction.x) * sign_value
+			for rise: int in [6, 9, 15]:
+				var start := Vector2i(18, 18) - direction * ((rise + 3) / 2)
+				var base := func(x: int, z: int) -> Dictionary:
+					var offset := Vector2i(x, z) - start
+					return {"height": 30 + rise if offset.x * side.x + offset.y * side.y >= 1 else 30, "bottom": 20}
+				var reserve := func(_x: int, _z: int) -> bool: return false
+				var planner := Passages.new()
+				planner.configure(base, reserve, "long-passage-test")
+				var region := Rect2i(0, 0, 36, 36)
+				var result := planner._long_candidate(start, orientation, side, region)
+				if result.size() != (rise + 4) * 2 + 4:
+					return false
+				for distance in range(rise + 4):
+					for lane in range(2):
+						var p := start + direction * distance + side * lane
+						var column: Dictionary = result[p]
+						var height := 30 + clampi(distance - 1, 0, rise)
+						if int(column["height"]) != height or not column["passage"]:
+							return false
+						if distance >= 2 and distance < rise + 2:
+							if column.get("transition") != "slope" or int(column["orientation"]) != orientation:
+								return false
+						elif column.has("transition"):
+							return false
+				var blocked := func(x: int, z: int) -> bool: return Vector2i(x, z) == start + direction * 2
+				planner.configure(base, blocked, "long-passage-test")
+				if not planner._long_candidate(start, orientation, side, region).is_empty():
+					return false
+	var base := func(x: int, _z: int) -> Dictionary: return {"height": 30 if x < 18 else 39, "bottom": 20}
+	var reserve := func(_x: int, _z: int) -> bool: return false
+	var planner := Passages.new()
+	planner.configure(base, reserve, "long-passage-test")
+	var changes := 0
+	for z in range(36):
+		for x in range(36):
+			var column := planner.sample(x, z)
+			if column.has("transition"):
+				changes += 1
+				if int(column["orientation"]) not in [1, 3]:
+					return false
+	return changes == 18
+
+
 func _test_passages() -> bool:
 	for orientation in range(4):
 		var direction: Vector2i = Passages.DIRECTIONS[orientation]
@@ -335,7 +389,67 @@ func _test_traversal() -> bool:
 	return passed
 
 
-func _capture_terraces(bytes: PackedByteArray) -> bool:
+func _test_long_traversal() -> bool:
+	var base := func(x: int, _z: int) -> Dictionary: return {"height": 4 if x < 8 else 10, "bottom": 0}
+	var reserve := func(_x: int, _z: int) -> bool: return false
+	var planner := Passages.new()
+	planner.configure(base, reserve, "native-long-course")
+	var changes := planner._long_candidate(Vector2i(7, 2), 3, Vector2i.RIGHT, Rect2i(0, 0, 16, 16))
+	if changes.size() != 24:
+		return false
+	var cells: Dictionary = {}
+	var mapping := {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/stone-stair.json"],
+		"voxels/stone-block.json": ["voxels/stone-slope.json", "voxels/stone-stair.json"]}
+	for z in range(16):
+		for x in range(16):
+			var sample: Dictionary = base.call(x, z)
+			sample.merge(changes.get(Vector2i(x, z), {}), true)
+			var height := int(sample["height"])
+			for y in range(height):
+				cells[Vector3i(x, y, z)] = {"voxel": "voxels/grass-block.json" if y == height - 1 else "voxels/stone-block.json", "orientation": 0}
+			Generator._apply_transition(cells, Vector3i(x, height - 1, z), sample, mapping)
+	var bytes := Chunk.encode(cells, _catalog["codes"])
+	var geometry := Geometry.new()
+	if bytes.size() != Chunk.BYTE_COUNT or not geometry.configure("res://content", _catalog["references"]).is_empty():
+		return false
+	var store := Store.new()
+	store.geometry = geometry
+	store.terrain.dimensions = Vector3i(16, 16, 16)
+	store._publish(Vector3i.ZERO, bytes, Chunk.wire(bytes), geometry.faces(bytes))
+	var motion := Motion.new()
+	motion.attach(store.physics.space)
+	await physics_frame
+	await physics_frame
+	var passed := motion.place(Vector3(6.5, 4.05, 2.8))
+	# Approach the low landing from the side, climb along the cliff,
+	# turn onto the upper terrace, and return along the same ramp.
+	var targets: Array[Vector3] = [Vector3(7.7, 4, 2.8), Vector3(7.7, 10, 10.8), Vector3(10.2, 10, 10.8), Vector3(7.7, 10, 10.8), Vector3(7.7, 4, 2.8), Vector3(6.2, 4, 2.8)]
+	for target in targets:
+		if not passed:
+			break
+		passed = await _walk_to(motion, target)
+		print("LONG_TERRACE target=%s position=%s" % [target, motion.position])
+	motion.close()
+	store.shutdown()
+	if passed and DisplayServer.get_name() != "headless":
+		passed = await _capture_terraces(bytes, "terrace-longitudinal", Vector3(8, 6, 8), 23.0)
+	return passed
+
+
+func _walk_to(motion: Motion, target: Vector3) -> bool:
+	for i in range(160):
+		var difference := Vector2(target.x - motion.position.x, target.z - motion.position.z)
+		if difference.length() <= 0.12:
+			break
+		await physics_frame
+		motion.step(difference.limit_length(0.5), false, 0.05)
+	for i in range(10):
+		await physics_frame
+		motion.step(Vector2.ZERO, false, 0.05)
+	return Vector2(target.x - motion.position.x, target.z - motion.position.z).length() <= 0.25 and absf(motion.position.y - target.y) <= 0.18
+
+
+func _capture_terraces(bytes: PackedByteArray, name: String = "terrace-passages", target: Vector3 = Vector3(6, 4, 6), extent: float = 18.0) -> bool:
 	root.size = Vector2i(1280, 800)
 	var scene := Node3D.new()
 	root.add_child(scene)
@@ -366,17 +480,17 @@ func _capture_terraces(bytes: PackedByteArray) -> bool:
 	var camera := Camera3D.new()
 	scene.add_child(camera)
 	camera.position = Vector3(-12, 16, 18)
-	camera.look_at(Vector3(6, 4, 6))
+	camera.look_at(target)
 	camera.current = true
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 18.0
+	camera.size = extent
 	for layer in [1, 2]:
 		camera.cull_mask = layer
 		for i in range(2):
 			await process_frame
 			await RenderingServer.frame_post_draw
 		var image := root.get_texture().get_image()
-		if image == null or image.save_png("res://build/evidence/terrace-passages-" + ("normal" if layer == 1 else "colliders") + ".png") != OK:
+		if image == null or image.save_png("res://build/evidence/" + name + "-" + ("normal" if layer == 1 else "colliders") + ".png") != OK:
 			scene.queue_free()
 			return false
 	scene.queue_free()

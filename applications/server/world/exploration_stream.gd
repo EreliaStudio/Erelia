@@ -9,6 +9,7 @@ const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
 const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 const CityState = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const MAX_IN_FLIGHT := 2
 const TICK := 0.05
 
@@ -262,7 +263,7 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	var sample: Callable = store.terrain.column_sampler()
 	var elevation := store.city.elevation
 	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
-	return CityState.construct(state, definition, hall, bounds, id, cost)
+	return CityState.construct(state, definition, hall, bounds, id, cost, Streets.TERRACED_GAP if store.terrain.floating else 4)
 
 
 func _entries(state: Dictionary, definition: Dictionary) -> Array:

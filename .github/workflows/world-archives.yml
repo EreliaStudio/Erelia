@@ -1,0 +1,86 @@
+name: Export biome world PNGs
+on:
+  push:
+    branches: [feat/world-generation-preview]
+    paths:
+      - '.github/workflows/world-archives.yml'
+      - 'tests/world_biome_exports.gd'
+      - 'applications/server/world/city_*.gd'
+      - 'shared/voxel/terrace_passages.gd'
+      - 'applications/content_studio/world_example.gd'
+      - 'applications/content_studio/world_generation.gd'
+  workflow_dispatch:
+    inputs:
+      chunks:
+        description: Horizontal chunks per side
+        default: '300'
+        required: true
+      seed:
+        description: Base seed (each biome gets a distinct suffix)
+        default: 'world-300'
+        required: true
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        biome: [forest, forest-region, highlands, highlands-region, meadow, meadow-region]
+    env:
+      GODOT_VERSION: 4.5.1
+      CHUNKS: ${{ inputs.chunks || '300' }}
+      BASE_SEED: ${{ inputs.seed || 'world-300' }}
+      BIOME: ${{ matrix.biome }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="$GODOT_VERSION"
+          base="https://github.com/godotengine/godot-builds/releases/download/$v-stable"
+          cd "$RUNNER_TEMP"
+          editor="Godot_v$v-stable_linux.x86_64.zip"
+          curl -fsSL --retry 3 "$base/$editor" -o "$editor"
+          curl -fsSL --retry 3 "$base/SHA512-SUMS.txt" -o SHA512-SUMS.txt
+          grep -F "$editor" SHA512-SUMS.txt | sha512sum -c -
+          unzip -q "$editor"
+          chmod +x "Godot_v$v-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/Godot_v$v-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Install pinned SQLite extension
+        run: python3 tools/install_sqlite.py
+      - name: Import source
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --editor --max-fps 30 --quit-after 600 2>&1 | tee import.log
+          if grep -E 'SCRIPT ERROR|Parse Error' import.log; then exit 1; fi
+      - name: Generate actual world and city archive
+        run: |
+          set -o pipefail
+          mkdir -p build/world-biome-exports
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --audio-driver Dummy --script tests/world_biome_exports.gd -- "--chunks=$CHUNKS" "--seed=$BASE_SEED" "--biome=$BIOME" --decorated --independent-seeds --city-closeup 2>&1 | tee biome-exports.log
+          grep -q WORLD_BIOME_EXPORTS_PASSED biome-exports.log
+          if grep -E "SCRIPT ERROR|Parse Error" biome-exports.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world-${{ env.CHUNKS }}-${{ matrix.biome }}
+          path: build/world-biome-exports/
+          if-no-files-found: error
+  collect:
+    needs: export
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: world-*
+          merge-multiple: true
+          path: archives
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Erelia-World-Biomes-${{ inputs.chunks || '300' }}-HD
+          path: archives/
+          if-no-files-found: error

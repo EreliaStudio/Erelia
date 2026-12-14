@@ -5,6 +5,7 @@ const Registry = preload("res://applications/server/world/world_registry.gd")
 const Definition = preload("res://applications/server/world/city_definition.gd")
 const State = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 
@@ -108,7 +109,7 @@ func _set_level(world: RefCounted, state: Dictionary, definition: Dictionary, id
 	var sample := terrain.column_sampler()
 	var elevation := clampi(int(sample.call(hall.get_center().x, hall.get_center().y)["height"]), 4, terrain.dimensions.y - 1)
 	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
-	return State.set_level(state, definition, hall, bounds, id, target, cost)
+	return State.set_level(state, definition, hall, bounds, id, target, cost, Streets.TERRACED_GAP if terrain.floating else 4)
 
 
 func _failure(id: String, code: String) -> Dictionary:
