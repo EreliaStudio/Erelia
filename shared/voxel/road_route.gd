@@ -119,7 +119,7 @@ func _search(start: Vector2i, finish: Vector2i, allowed: Dictionary, tile: int) 
 	var distance: Dictionary = {start: 0}
 	var previous: Dictionary = {}
 	var closed: Dictionary = {}
-	_push(start, _estimate(start, finish))
+	_push(start, _estimate(start, finish), _estimate(start, finish))
 	while not _heap.is_empty() and closed.size() < MAX_VISITS:
 		var point := _pop()
 		if closed.has(point):
@@ -161,7 +161,7 @@ func _relax(from: Vector2i, to: Vector2i, finish: Vector2i, cost: int, distance:
 		return
 	distance[to] = total
 	previous[to] = from
-	_push(to, total + _estimate(to, finish))
+	_push(to, total + _estimate(to, finish), _estimate(to, finish))
 
 
 func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dictionary:
@@ -191,12 +191,12 @@ func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dicti
 
 
 func _before(a: Array, b: Array) -> bool:
-	return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1])
+	return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2])))
 
 
-func _push(point: Vector2i, priority: int) -> void:
+func _push(point: Vector2i, priority: int, remaining: int) -> void:
 	_sequence += 1
-	var item: Array = [priority, _sequence, point]
+	var item: Array = [priority, remaining, _sequence, point]
 	_heap.append(item)
 	var index := _heap.size() - 1
 	while index > 0:
@@ -209,7 +209,7 @@ func _push(point: Vector2i, priority: int) -> void:
 
 
 func _pop() -> Vector2i:
-	var result: Vector2i = _heap[0][2]
+	var result: Vector2i = _heap[0][3]
 	var last: Array = _heap.pop_back()
 	if _heap.is_empty():
 		return result

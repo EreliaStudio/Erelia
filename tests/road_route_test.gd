@@ -28,8 +28,8 @@ func _run() -> void:
 		if reserved.call(point):
 			_fail("reserved structure overwritten")
 			return
-	var void := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x == 24 else 12, "bottom": 2}
-	if not planner.plan(size, void, a, b, 3).has("error"):
+	var gap := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x == 24 else 12, "bottom": 2}
+	if not planner.plan(size, gap, a, b, 3).has("error"):
 		_fail("one-voxel void crossing accepted")
 		return
 	var terrace := func(x: int, _z: int) -> Dictionary: return {"height": 12 if x < 24 else 15, "bottom": 2}
