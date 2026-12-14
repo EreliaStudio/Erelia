@@ -23,6 +23,7 @@ var _clock := 0.0
 var _jump_pending := false
 var _last_direction := Vector2.ZERO
 var _chunk_bytes: Dictionary = {}
+var _dirty_chunks: Dictionary = {}
 var _yaw := 0.75
 var _pitch := 0.42
 var _distance := 7.0
@@ -133,6 +134,7 @@ func change_world(id: String) -> void:
 		node.queue_free()
 	_chunks.clear()
 	_chunk_bytes.clear()
+	_dirty_chunks.clear()
 	_last_direction = Vector2.ZERO
 	_avatars.clear()
 	_targets.clear()
@@ -169,7 +171,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 			if not _vector(data.get("coordinate")) or not data.get("cells") is String:
 				return
 			var coordinate := Chunk.point(data["coordinate"])
-			if _chunks.has(coordinate):
+			if _chunk_bytes.has(coordinate):
 				return
 			var bytes := Chunk.decode(data["cells"], _renderer.references.size())
 			if bytes.is_empty():
@@ -186,8 +188,9 @@ func apply_event(event: String, data: Dictionary) -> void:
 				_scene.remove_child(node)
 				node.queue_free()
 				_chunks.erase(coordinate)
-				_chunk_bytes.erase(coordinate)
-				_rebuild_around(coordinate)
+			_chunk_bytes.erase(coordinate)
+			_dirty_chunks.erase(coordinate)
+			_rebuild_around(coordinate)
 		"exploration.players":
 			if not _vector(data.get("position")) or not data.get("ready") is bool or not data.get("players") is Array:
 				return
@@ -372,6 +375,7 @@ func _camera_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_flush_meshes()
 	_update_city_prompt()
 	_triangle_clock += delta
 	if _triangle_clock >= 0.25:
@@ -429,10 +433,32 @@ func _physics_process(_delta: float) -> void:
 	_camera.look_at(target)
 
 
+# Coalesce neighboring chunk updates and keep the network and input loop
+# responsive during large terrain changes. Every queued mesh uses the newest
+# local bytes and neighbor bytes when it is rebuilt.
 func _rebuild_around(coordinate: Vector3i) -> void:
-	_rebuild(coordinate)
+	if _chunk_bytes.has(coordinate):
+		_dirty_chunks[coordinate] = true
 	for side in Geometry.DIRECTIONS:
-		_rebuild(coordinate + side)
+		if _chunk_bytes.has(coordinate + side):
+			_dirty_chunks[coordinate + side] = true
+
+
+func _flush_meshes() -> void:
+	if _dirty_chunks.is_empty():
+		return
+	var center := Chunk.coordinate(_position)
+	var ordered := _dirty_chunks.keys()
+	ordered.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return Vector3(a - center).length_squared() < Vector3(b - center).length_squared())
+	var deadline := Time.get_ticks_usec() + 8000
+	var count := 0
+	for coordinate in ordered:
+		if count >= 4 or (count > 0 and Time.get_ticks_usec() >= deadline):
+			break
+		_dirty_chunks.erase(coordinate)
+		_rebuild(coordinate)
+		count += 1
 
 
 func _rebuild(coordinate: Vector3i) -> void:

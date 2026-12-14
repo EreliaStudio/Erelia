@@ -48,15 +48,36 @@ func _run() -> void:
 	if _content.has("error"):
 		_fail(str(_content["error"]))
 		return
+	var restarting := OS.get_environment("TEST_TOWN_RESTART") == "1"
+	if not restarting:
+		_peer = Probe.new(root)
+		_peer.client.received.connect(_record_peer)
+		if not await _peer.join(root, 1, "A"):
+			_fail("second client connection")
+			return
+		if not await _wait(func() -> bool: return not _peer.identity.is_empty(), "peer authenticated"):
+			return
 	var ticket := await Fixtures.ticket(root, 0, "A")
 	_view = ChatView.new()
 	_view.configure("ws://127.0.0.1:8765", ticket)
 	root.add_child(_view)
 	_view._connection.received.connect(_record)
 	var exploration := _view._exploration
+	if not await _wait(func() -> bool: return not _view._identity.is_empty(), "primary authenticated"):
+		return
+	if not restarting:
+		var enter := _peer.request("exploration.enter", {"revision": Chunk.catalog("res://content")["revision"]})
+		if not await _wait(func() -> bool: return _peer.replies.has(enter), "peer exploration"):
+			return
+		if not _peer.answered(enter, ""):
+			_fail("peer exploration: " + str(_peer.replies[enter]))
+			return
+		var forbidden := _peer.request("command.execute", {"text": "/cityManager setLevel guild-hall 2"})
+		if not await _wait(func() -> bool: return _peer.answered(forbidden, "permission_denied"), "admin permission"):
+			return
 	if not await _wait(func() -> bool: return exploration._ready_to_move and not exploration._city_markers.is_empty(), "city spawn"):
 		return
-	if OS.get_environment("TEST_TOWN_RESTART") == "1":
+	if restarting:
 		if _level("forge") != 2 or _level("guild-hall") != 2 or _level("workshop") != 1 or _level("mage-tower") != 1:
 			_fail("persisted city levels")
 			return
@@ -73,22 +94,6 @@ func _run() -> void:
 		_fail("initial cart construction")
 		return
 	if not await _capture("01-cart-construction-menu"):
-		return
-	_peer = Probe.new(root)
-	_peer.client.received.connect(_record_peer)
-	if not await _peer.join(root, 1, "A"):
-		_fail("second client")
-		return
-	if not await _wait(func() -> bool: return not _peer.identity.is_empty(), "peer authenticated"):
-		return
-	var enter := _peer.request("exploration.enter", {"revision": Chunk.catalog("res://content")["revision"]})
-	if not await _wait(func() -> bool: return _peer.replies.has(enter), "peer exploration"):
-		return
-	if not _peer.answered(enter, ""):
-		_fail("peer exploration: " + str(_peer.replies[enter]))
-		return
-	var forbidden := _peer.request("command.execute", {"text": "/cityManager setLevel guild-hall 2"})
-	if not await _wait(func() -> bool: return _peer.answered(forbidden, "permission_denied"), "admin permission"):
 		return
 	if not await _build("guild-hall", 1):
 		return
@@ -254,6 +259,8 @@ func _wait(condition: Callable, reason: String) -> bool:
 func _capture(filename: String) -> bool:
 	if DisplayServer.get_name() == "headless":
 		return true
+	if not await _wait(func() -> bool: return _view._exploration._dirty_chunks.is_empty(), "render queue"):
+		return false
 	await process_frame
 	await RenderingServer.frame_post_draw
 	await create_timer(0.35).timeout
@@ -268,6 +275,6 @@ func _capture(filename: String) -> bool:
 
 func _fail(reason: String) -> void:
 	if _view != null:
-		print("TOWN_DIAGNOSTIC position=", _view._exploration._position, " markers=", _view._exploration._city_markers, " parcels=", _view._exploration._city_parcels, " chunks=", _view._exploration._chunk_bytes.size(), " peer_chunks=", _peer_chunks.size())
+		print("TOWN_DIAGNOSTIC position=", _view._exploration._position, " markers=", _view._exploration._city_markers, " parcels=", _view._exploration._city_parcels, " chunks=", _view._exploration._chunk_bytes.size(), " dirty=", _view._exploration._dirty_chunks.size(), " peer_chunks=", _peer_chunks.size())
 	push_error("Town story: " + reason)
 	quit(1)

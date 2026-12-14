@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory() as temp:
         if town_only:
             env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
             env["ERELIA_STREAM_RADIUS_XZ"] = "4"
-            env["ERELIA_STREAM_RADIUS_Y"] = "2"
+            env["ERELIA_STREAM_RADIUS_Y"] = "1"
         for key, credentials, port in [("A", a, 8765), ("B", b, 8766)]:
             server_env = dict(env, ERELIA_SERVER_ID=credentials["server_id"],
                               ERELIA_SERVER_SECRET=credentials["server_secret"],
