@@ -48,6 +48,22 @@ func _run() -> void:
 	if await restored.join("account", "Player") != OK or restored.player("account").saved_position != null:
 		_fail("travel clears old checkpoint")
 		return
+	var arrival := Vector3(12.5, 15.0, 27.5)
+	if await restored.travel("account", "world-1", Vector3(INF, 0.0, 0.0)) != "invalid_arrival" or restored.player("account").world_id != "world-2":
+		_fail("reject invalid arrival without changing membership")
+		return
+	if await restored.travel("account", "world-1", arrival) != "" or restored.player("account").saved_position != arrival:
+		_fail("arrival updates live membership and position")
+		return
+	restored.leave("account")
+	var arrival_restored := Registry.new()
+	if arrival_restored.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK or await arrival_restored.join("account", "Player") != OK:
+		_fail("restart after arrival")
+		return
+	if arrival_restored.player("account").world_id != "world-1" or arrival_restored.player("account").saved_position != arrival:
+		_fail("restore destination and arrival together")
+		return
+	arrival_restored.leave("account")
 	var incompatible := Registry.new()
 	if incompatible.initialize("res://content/worlds.json", path, "unit", "other-seed") == OK:
 		_fail("reject changed seed")

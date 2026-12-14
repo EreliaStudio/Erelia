@@ -214,9 +214,15 @@ func restore_player(account_id: String) -> Dictionary:
 	return await _run(_restore.bind(account_id))
 
 
-func save_location(account_id: String, world_id: String) -> Error:
+func save_location(account_id: String, world_id: String, arrival: Variant = null) -> Error:
+	if arrival != null:
+		if not arrival is Vector3:
+			return ERR_INVALID_PARAMETER
+		var position: Vector3 = arrival
+		if not position.is_finite():
+			return ERR_INVALID_PARAMETER
 	await _wait_positions(account_id)
-	var result := await _run(_save.bind(account_id, world_id))
+	var result := await _run(_save.bind(account_id, world_id, arrival))
 	return result["error"]
 
 
@@ -261,10 +267,17 @@ func _restore(db: Object, account_id: String) -> Dictionary:
 	return {"error": OK, "world_id": _starting_world}
 
 
-func _save(db: Object, account_id: String, world_id: String) -> Dictionary:
+func _save(db: Object, account_id: String, world_id: String, arrival: Variant) -> Dictionary:
 	if not db.query("BEGIN IMMEDIATE;"):
 		return {"error": ERR_CANT_CREATE}
-	if not db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id]) or not db.query_with_bindings("DELETE FROM player_positions WHERE account_id=?;", [account_id]) or not db.query("COMMIT;"):
+	if not db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id]) or not db.query_with_bindings("DELETE FROM player_positions WHERE account_id=?;", [account_id]):
+		db.query("ROLLBACK;")
+		return {"error": ERR_CANT_CREATE}
+	if arrival != null:
+		if _save_position(db, account_id, world_id, arrival)["error"] != OK:
+			db.query("ROLLBACK;")
+			return {"error": ERR_CANT_CREATE}
+	if not db.query("COMMIT;"):
 		db.query("ROLLBACK;")
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK}
