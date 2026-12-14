@@ -77,7 +77,7 @@ func _spawn(store: Store) -> void:
 				var gz := floori(base.z) + z
 				if gx < 0 or gz < 0 or gx >= store.terrain.dimensions.x or gz >= store.terrain.dimensions.z:
 					continue
-				var height := store.terrain.surface_at(gx, gz)
+				var height := store.surface_at(gx, gz)
 				if height <= 0:
 					continue
 				for y in range(9):

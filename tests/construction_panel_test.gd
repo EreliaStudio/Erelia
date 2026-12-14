@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Panel = preload("res://applications/client/ui/construction_panel.gd")
+const ConstructionPanel = preload("res://applications/client/ui/construction_panel.gd")
 var _requested := ""
 
 
@@ -9,7 +9,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	var panel := Panel.new()
+	var panel := ConstructionPanel.new()
 	root.add_child(panel)
 	panel.construction_requested.connect(func(id: String) -> void: _requested = id)
 	panel.display([{"id": "guild-hall", "name": "Guild Hall", "level": 0, "error": ""}])

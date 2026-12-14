@@ -17,6 +17,10 @@ static func fits_prefab(parcel_size: Vector2i, prefab: Dictionary) -> bool:
 		var relative := Prefab.coordinate(cell["position"]) - anchor
 		if not bounds.has_point(Vector2i(relative.x, relative.z)):
 			return false
+	for point in prefab.get("markers", {}).values():
+		var relative := Prefab.coordinate(point) - anchor
+		if not bounds.has_point(Vector2i(relative.x, relative.z)):
+			return false
 	return true
 
 

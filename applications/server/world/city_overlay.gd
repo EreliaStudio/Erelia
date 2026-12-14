@@ -1,0 +1,155 @@
+extends RefCounted
+
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const Prefab = preload("res://shared/voxel/prefab.gd")
+const Layout = preload("res://applications/server/world/city_layout.gd")
+const State = preload("res://applications/server/world/city_state.gd")
+const Definition = preload("res://applications/server/world/city_definition.gd")
+
+var patches: Dictionary = {}
+var markers: Dictionary = {}
+var parcels: Dictionary = {}
+var elevation := 0
+var spawn := Vector3.ZERO
+var _columns: Dictionary = {}
+var _bounds: Rect2i
+var _dimensions: Vector3i
+var _codes: Dictionary
+
+
+func compose(terrain: RefCounted, content: Dictionary, state: Dictionary) -> void:
+	_dimensions = terrain.dimensions
+	_codes = terrain.codes
+	_bounds = Rect2i(0, 0, _dimensions.x, _dimensions.z)
+	var initial: Vector3 = terrain.spawn()
+	var hall := Layout.hall_site(_bounds, Vector2i(floori(initial.x), floori(initial.z)))
+	spawn = initial
+	if not hall.has_area():
+		return
+	var center := hall.get_center()
+	elevation = clampi(terrain.surface_at(center.x, center.y), 4, _dimensions.y - 1)
+	var buildings: Dictionary = state.get("buildings", {})
+	var definition: Dictionary = content["data"]
+	if buildings.is_empty():
+		var cart := Rect2i(center - Vector2i(5, 5), Vector2i(11, 11))
+		_ground(cart, "voxels/grass-block.json")
+		_place(content["prefabs"]["cart"], hall, {"construction": "construction"})
+	else:
+		var lots: Array[Rect2i] = []
+		for id in buildings:
+			var size := Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE
+			var lot := State.rectangle(buildings[id], size)
+			lots.append(lot)
+			parcels[id] = {"position": [lot.position.x, lot.position.y], "size": [lot.size.x, lot.size.y], "level": State.level(state, id)}
+		if lots.size() > 1:
+			_streets(lots)
+		for lot in lots:
+			_ground(lot, "voxels/grass-block.json")
+		for id in buildings:
+			var lot := State.rectangle(buildings[id], Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE)
+			var reference: String = definition["buildings"][id][State.level(state, id) - 1]["prefab"]
+			var bindings := {"guild-desk": "construction"} if id == Definition.HALL else {}
+			_place(content["prefabs"][reference], lot, bindings)
+		if lots.size() > 1:
+			_walls(lots, State.level(state, Definition.HALL), center)
+	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
+	_compile_columns()
+
+
+func _ground(rect: Rect2i, reference: String) -> void:
+	var clipped := rect.intersection(_bounds)
+	var code: int = _codes[reference]
+	for z in range(clipped.position.y, clipped.end.y):
+		for x in range(clipped.position.x, clipped.end.x):
+			_columns[Vector2i(x, z)] = code
+
+
+func _streets(lots: Array[Rect2i]) -> void:
+	for lot in lots:
+		_ground(lot.grow(3), "voxels/dirt-block.json")
+
+
+func _walls(lots: Array[Rect2i], level: int, center: Vector2i) -> void:
+	var footprint: Dictionary = {}
+	for lot in lots:
+		var expanded := lot.grow(3).intersection(_bounds)
+		for z in range(expanded.position.y, expanded.end.y):
+			for x in range(expanded.position.x, expanded.end.x):
+				footprint[Vector2i(x, z)] = true
+	for point: Vector2i in footprint:
+		var boundary := false
+		for side in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			if not footprint.has(point + side):
+				boundary = true
+				break
+		if not boundary or absi(point.x - center.x) <= 1 or absi(point.y - center.y) <= 1:
+			continue
+		for y in range(2 if level == 1 else 3):
+			var reference := "voxels/stone-block.json" if level > 1 and y == 0 else "voxels/wood-block.json"
+			_cell(Vector3i(point.x, elevation + y, point.y), _codes[reference])
+
+
+func _place(prefab: Dictionary, lot: Rect2i, bindings: Dictionary) -> void:
+	var center := lot.get_center()
+	var origin := Vector3i(center.x, elevation, center.y)
+	for cell in Prefab.placement(prefab, origin, 0):
+		var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
+		_cell(Prefab.coordinate(cell["position"]), code)
+	var anchor := Prefab.coordinate(prefab["anchor"])
+	for id in prefab.get("markers", {}):
+		var position := origin + Prefab.coordinate(prefab["markers"][id]) - anchor
+		if Prefab.in_bounds(position, _dimensions):
+			markers[id] = {"position": Vector3(position) + Vector3(0.5, 0, 0.5), "service": bindings.get(id, "")}
+
+
+func _patch(coordinate: Vector3i) -> Dictionary:
+	if not patches.has(coordinate):
+		patches[coordinate] = {"columns": {}, "cells": {}, "height": elevation, "stone": _codes["voxels/stone-block.json"]}
+	return patches[coordinate]
+
+
+func _cell(point: Vector3i, code: int) -> void:
+	if not Prefab.in_bounds(point, _dimensions):
+		return
+	var coordinate := Chunk.coordinate(Vector3(point))
+	var patch := _patch(coordinate)
+	patch["cells"][Chunk.index(point - coordinate * Chunk.SIDE)] = code
+
+
+func _compile_columns() -> void:
+	for point: Vector2i in _columns:
+		for y in range(maxi(0, elevation - 4) / Chunk.SIDE, ceili(float(_dimensions.y) / Chunk.SIDE)):
+			var coordinate := Vector3i(point.x / Chunk.SIDE, y, point.y / Chunk.SIDE)
+			var local := point - Vector2i(coordinate.x, coordinate.z) * Chunk.SIDE
+			_patch(coordinate)["columns"][local] = _columns[point]
+
+
+static func apply(bytes: PackedByteArray, coordinate: Vector3i, patch: Dictionary) -> PackedByteArray:
+	if patch.is_empty() or bytes.size() != Chunk.BYTE_COUNT:
+		return bytes
+	var height: int = patch["height"]
+	for point: Vector2i in patch["columns"]:
+		for y in range(Chunk.SIDE):
+			var global_y := coordinate.y * Chunk.SIDE + y
+			if global_y < height - 4:
+				continue
+			var code := 0
+			if global_y < height:
+				code = patch["columns"][point] if global_y == height - 1 else patch["stone"]
+			bytes.encode_u16(Chunk.index(Vector3i(point.x, y, point.y)) * 2, code)
+	for index in patch["cells"]:
+		bytes.encode_u16(int(index) * 2, patch["cells"][index])
+	return bytes
+
+
+func nearest(position: Vector3, distance: float = 4.0) -> String:
+	var best := ""
+	for id in markers:
+		if markers[id]["service"] != "construction":
+			continue
+		var point: Vector3 = markers[id]["position"]
+		var current := position.distance_to(point)
+		if current <= distance:
+			best = id
+			distance = current
+	return best

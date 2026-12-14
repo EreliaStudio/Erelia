@@ -16,6 +16,7 @@ var _orientation := OptionButton.new()
 var _rotation := OptionButton.new()
 var _summary := Label.new()
 var _pick_anchor := Button.new()
+var _marker_input := LineEdit.new()
 
 
 func _init() -> void:
@@ -74,6 +75,12 @@ func build_fields() -> void:
 	_pick_anchor.toggle_mode = true
 	_pick_anchor.toggled.connect(_anchor_mode)
 	anchors.add_child(_pick_anchor)
+	var markers := _toolbar(view_column)
+	_caption(markers, "Markers", 82)
+	_marker_input.placeholder_text = '{"guild-desk":[32,1,16]}'
+	_marker_input.size_flags_horizontal = SIZE_EXPAND_FILL
+	markers.add_child(_marker_input)
+	button(markers, "Apply", _apply_markers)
 	var paint := _toolbar(view_column)
 	_caption(paint, "Orientation")
 	for flip in range(2):
@@ -175,7 +182,23 @@ func _sync_fields() -> void:
 		_anchor_fields[axis].max_value = _document.size[axis] - 1
 		_anchor_fields[axis].value = _document.anchor[axis]
 	_layer.max_value = _document.size.y - 1
+	_marker_input.text = JSON.stringify(_document.markers)
 	rendering = previous
+
+
+func _apply_markers() -> void:
+	var value: Variant = JSON.parse_string(_marker_input.text)
+	if not value is Dictionary:
+		status.text = "Expected a marker ID to coordinate mapping."
+		return
+	var candidate := _document.snapshot()
+	candidate["markers"] = value
+	var error := Prefab.validate(workspace, candidate)
+	if not error.is_empty():
+		status.text = error
+		return
+	if _document.set_markers(value):
+		_modified()
 
 
 func _resize() -> void:
