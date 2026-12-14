@@ -10,7 +10,12 @@ func _init(players: Callable) -> void:
 	_commands = {"ping": _ping, "help": _help, "players": _list_players, "echo": _echo}
 
 
-func execute(_identity: String, id: String, params: Dictionary) -> Dictionary:
+func register(command: String, handler: Callable) -> void:
+	assert(not _commands.has(command))
+	_commands[command] = handler
+
+
+func execute(identity: String, id: String, params: Dictionary) -> Dictionary:
 	if params.size() != 1 or not Protocol.valid_text(params.get("text")):
 		return Protocol.failure(id, "invalid_arguments", "Expected a command.")
 	var text: String = params["text"]
@@ -21,22 +26,22 @@ func execute(_identity: String, id: String, params: Dictionary) -> Dictionary:
 		return Protocol.failure(id, "unknown_command", "Unknown command. Try /help.")
 	var arguments := parts[1] if parts.size() > 1 else ""
 	var handler: Callable = _commands[parts[0]]
-	return handler.call(id, arguments)
+	return await handler.call(identity, id, arguments)
 
 
-func _ping(id: String, arguments: String) -> Dictionary:
+func _ping(_identity: String, id: String, arguments: String) -> Dictionary:
 	return _no_args(id, arguments, "Pong")
 
 
-func _help(id: String, arguments: String) -> Dictionary:
+func _help(_identity: String, id: String, arguments: String) -> Dictionary:
 	return _no_args(id, arguments, "/ping, /help, /players, /echo <text>")
 
 
-func _list_players(id: String, arguments: String) -> Dictionary:
+func _list_players(_identity: String, id: String, arguments: String) -> Dictionary:
 	return _no_args(id, arguments, ", ".join(_players.call()))
 
 
-func _echo(id: String, arguments: String) -> Dictionary:
+func _echo(_identity: String, id: String, arguments: String) -> Dictionary:
 	if not Protocol.valid_text(arguments):
 		return Protocol.failure(id, "invalid_arguments", "Usage: /echo <text>")
 	return Protocol.response(id, {"text": arguments})

@@ -20,16 +20,32 @@ func _initialize() -> void:
 	var hall := Rect2i(128, 128, 64, 32)
 	var bounds := Rect2i(0, 0, 320, 320)
 	var occupied: Array[Rect2i] = []
-	var first := Layout.find_site(hall, occupied, bounds, 3)
-	if first != Rect2i(92, 92, 32, 32) or not occupied.is_empty():
-		_fail("first clockwise parcel and no mutation")
+	var first := Layout.find_site(hall, occupied, bounds)
+	if not first.has_area() or not occupied.is_empty():
+		_fail("first adjacent parcel and no mutation")
+		return
+	var preferred := func(parcel: Rect2i) -> int: return 0 if parcel.position.x >= hall.end.x else 100
+	var east := Layout.find_site(hall, occupied, bounds, 4, preferred)
+	if east.position.x < hall.end.x:
+		_fail("terrain preference overrides symmetric layout")
+		return
+	var east_only := Rect2i(hall.position, Vector2i(64 + 36 * 3, 32))
+	var chain: Array[Rect2i] = []
+	for i in range(3):
+		var next := Layout.find_site(hall, chain, east_only)
+		if next.position != Vector2i(hall.end.x + 4 + 36 * i, hall.position.y):
+			_fail("grow along current city edge without concentric rings")
+			return
+		chain.append(next)
+	if Layout.find_site(hall, chain, east_only).has_area():
+		_fail("finite corridor exhausted")
 		return
 	for i in range(10):
-		var next := Layout.find_site(hall, occupied, bounds, 3)
+		var next := Layout.find_site(hall, occupied, bounds)
 		if next.size != Layout.BUILDING_SIZE or not bounds.encloses(next) or next.grow(4).intersects(hall):
 			_fail("bounded parcel and Hall clearance")
 			return
-		if next != Layout.find_site(hall, occupied, bounds, 3):
+		if next != Layout.find_site(hall, occupied, bounds):
 			_fail("repeatable fixed-orientation search")
 			return
 		for previous in occupied:
@@ -37,11 +53,12 @@ func _initialize() -> void:
 				_fail("overlap or missing road clearance")
 				return
 		occupied.append(next)
-	if Layout.find_site(hall, occupied, bounds, 1).has_area():
-		_fail("first ring exhausted after ten parcels")
-		return
-	if Layout.find_site(hall, [], hall, 3).has_area():
+	if Layout.find_site(hall, [], hall).has_area():
 		_fail("finite bounds exhausted")
+		return
+	var sample := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x < 32 else 48}
+	if Layout.preparation_cost(Rect2i(0, 0, 32, 32), sample, 48) <= Layout.preparation_cost(Rect2i(32, 0, 32, 32), sample, 48):
+		_fail("prefer solid terrain over void")
 		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)

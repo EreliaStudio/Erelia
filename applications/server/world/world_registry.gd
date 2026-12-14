@@ -15,6 +15,7 @@ var _players: Dictionary[String, Player] = {}
 var _state := State.new()
 var _pending: Dictionary[String, bool] = {}
 var _unlock_pending := false
+var _city_pending: Dictionary = {}
 
 
 func initialize(config_path: String, state_path: String, server_id: String, seed: String) -> Error:
@@ -162,8 +163,16 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 	return {"unlocked": next}
 
 
+func is_unlocked(world_id: String) -> bool:
+	return _state.is_unlocked(world_id)
+
+
 func save_city(world_id: String, candidate: Dictionary) -> Error:
+	if _city_pending.has(world_id):
+		return ERR_BUSY
+	_city_pending[world_id] = true
 	var error := await _state.save_city(world_id, candidate)
+	_city_pending.erase(world_id)
 	if error == OK:
 		_worlds[world_id].city_state = candidate
 	return error

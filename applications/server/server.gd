@@ -4,6 +4,7 @@ const Protocol = preload("res://shared/protocol.gd")
 const Session = preload("res://applications/server/session.gd")
 const Router = preload("res://applications/server/request_router.gd")
 const Commands = preload("res://applications/server/commands.gd")
+const CityCommands = preload("res://applications/server/city_commands.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
 const Exploration = preload("res://applications/server/world/exploration_stream.gd")
@@ -17,6 +18,7 @@ var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _router := Router.new()
 var _commands: Commands
+var _city_commands: CityCommands
 var _worlds := WorldRegistry.new()
 var _exploration := Exploration.new()
 
@@ -48,6 +50,8 @@ func start(port: int, address: String) -> Error:
 		push_error(exploration_error)
 		return ERR_INVALID_DATA
 	_commands = Commands.new(_player_names)
+	_city_commands = CityCommands.new(_worlds, content_root, OS.get_environment("ERELIA_ADMIN_ACCOUNT_IDS"))
+	_commands.register("cityManager", _city_commands.execute)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
 	_router.register("world.travel", _travel)

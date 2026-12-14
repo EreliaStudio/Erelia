@@ -33,10 +33,22 @@ static func construction_error(state: Dictionary, definition: Dictionary, id: St
 
 # Cost-free construction is an explicit content rule, not an inventory bypass.
 # Return a candidate; only publish after successful persistent storage.
-static func construct(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String) -> Dictionary:
+static func construct(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, terrain_cost: Callable = Callable()) -> Dictionary:
 	var error := construction_error(state, definition, id)
 	if not error.is_empty():
 		return {"error": error}
+	return set_level(state, definition, hall, bounds, id, level(state, id) + 1, terrain_cost)
+
+
+# Administrative edits bypass economic rules but not structural placement.
+static func set_level(state: Dictionary, definition: Dictionary, hall: Rect2i, bounds: Rect2i, id: String, target: int, terrain_cost: Callable = Callable()) -> Dictionary:
+	var catalog: Dictionary = definition["buildings"]
+	if not catalog.has(id):
+		return {"error": "unknown_building"}
+	if target < 1 or target > catalog[id].size():
+		return {"error": "invalid_level"}
+	if id != Definition.HALL and level(state, Definition.HALL) == 0:
+		return {"error": "hall_not_constructed"}
 	var current := level(state, id)
 	var candidate := state.duplicate(true)
 	var buildings: Dictionary = candidate["buildings"]
@@ -47,12 +59,24 @@ static func construct(state: Dictionary, definition: Dictionary, hall: Rect2i, b
 			for existing in buildings:
 				if existing != Definition.HALL:
 					occupied.append(rectangle(buildings[existing], Layout.BUILDING_SIZE))
-			parcel = Layout.find_site(hall, occupied, bounds, 32)
+			parcel = Layout.find_site(hall, occupied, bounds, 4, terrain_cost)
 		if not parcel.has_area() or not bounds.encloses(parcel):
 			return {"error": "no_available_parcel"}
-		buildings[id] = {"level": 1, "position": [parcel.position.x, parcel.position.y]}
+		buildings[id] = {"level": target, "position": [parcel.position.x, parcel.position.y]}
 	else:
-		buildings[id]["level"] = current + 1
+		buildings[id]["level"] = target
+	return {"state": candidate}
+
+
+static func destroy(state: Dictionary, definition: Dictionary, id: String) -> Dictionary:
+	if not definition["buildings"].has(id):
+		return {"error": "unknown_building"}
+	if not state["buildings"].has(id):
+		return {"error": "building_not_constructed"}
+	if id == Definition.HALL and state["buildings"].size() > 1:
+		return {"error": "hall_has_other_buildings"}
+	var candidate := state.duplicate(true)
+	candidate["buildings"].erase(id)
 	return {"state": candidate}
 
 

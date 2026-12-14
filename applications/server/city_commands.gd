@@ -1,0 +1,112 @@
+extends RefCounted
+
+const Protocol = preload("res://shared/protocol.gd")
+const Registry = preload("res://applications/server/world/world_registry.gd")
+const Definition = preload("res://applications/server/world/city_definition.gd")
+const State = preload("res://applications/server/world/city_state.gd")
+const Layout = preload("res://applications/server/world/city_layout.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
+
+const USAGE := "/cityManager setLevel <buildingId> <level> [cityId] | destroy <buildingId> [cityId] | list [cityId]"
+
+var _worlds: Registry
+var _root: String
+var _admins: Dictionary = {}
+var _definition: Dictionary = {}
+
+
+func _init(worlds: Registry, root: String, admin_ids: String) -> void:
+	_worlds = worlds
+	_root = root
+	for value in admin_ids.split(",", false):
+		var id := value.strip_edges()
+		if not id.is_empty():
+			_admins[id] = true
+
+
+func execute(account_id: String, id: String, arguments: String) -> Dictionary:
+	if not _admins.has(account_id):
+		return _failure(id, "permission_denied")
+	var player := _worlds.player(account_id)
+	if player == null:
+		return _failure(id, "unknown_player")
+	var parts := arguments.split(" ", false)
+	if parts.is_empty() or (parts.size() == 1 and parts[0] == "help"):
+		return Protocol.response(id, {"text": USAGE})
+	var action := parts[0]
+	var count := 0
+	match action:
+		"setLevel":
+			count = 3
+		"destroy":
+			count = 2
+		"list":
+			count = 1
+		_:
+			return Protocol.failure(id, "invalid_arguments", USAGE)
+	if parts.size() != count and parts.size() != count + 1:
+		return Protocol.failure(id, "invalid_arguments", USAGE)
+	var city_id: String = parts[count] if parts.size() > count else player.world_id
+	var world := _worlds.world(city_id)
+	if world == null or not world.definition.features.get("city", false):
+		return _failure(id, "unknown_city")
+	if not _worlds.is_unlocked(city_id):
+		return _failure(id, "city_locked")
+	if _definition.is_empty():
+		var loaded := Definition.load_file(_root)
+		if loaded.has("error"):
+			return Protocol.failure(id, "invalid_city_content", str(loaded["error"]))
+		_definition = loaded["data"]
+	var state := State.initial() if world.city_state.is_empty() else world.city_state
+	if action == "list":
+		var lines := PackedStringArray()
+		for building in _definition["buildings"]:
+			lines.append("%s: %d" % [building, State.level(state, building)])
+		return Protocol.response(id, {"text": city_id + " — " + ", ".join(lines)})
+	var building_id := parts[1]
+	if not _definition["buildings"].has(building_id):
+		return _failure(id, "unknown_building")
+	var candidate: Dictionary
+	if action == "destroy":
+		candidate = State.destroy(state, _definition, building_id)
+	else:
+		if not parts[2].is_valid_int() or parts[2].length() > 3:
+			return _failure(id, "invalid_level")
+		var target := int(parts[2])
+		if target < 1 or target > _definition["buildings"][building_id].size():
+			return _failure(id, "invalid_level")
+		candidate = _set_level(world, state, building_id, target)
+	if candidate.has("error"):
+		return _failure(id, str(candidate["error"]))
+	var result := await _worlds.save_city(city_id, candidate["state"])
+	if result == ERR_BUSY:
+		return _failure(id, "city_update_pending")
+	if result != OK:
+		return _failure(id, "storage_unavailable")
+	var final_level := State.level(candidate["state"], building_id)
+	print("CITY_ADMIN %s %s %s %d" % [account_id, city_id, building_id, final_level])
+	return Protocol.response(id, {"text": "%s: %s is now level %d." % [city_id, building_id, final_level]})
+
+
+func _set_level(world: RefCounted, state: Dictionary, id: String, target: int) -> Dictionary:
+	var catalog := Chunk.catalog(_root)
+	if catalog.has("error"):
+		return {"error": "invalid_terrain"}
+	var terrain := Terrain.new()
+	var error := terrain.configure(_root, world.definition.generation, world.definition.seed, catalog)
+	if not error.is_empty():
+		return {"error": "invalid_terrain"}
+	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
+	var spawn := terrain.spawn()
+	var hall := Layout.hall_site(bounds, Vector2i(floori(spawn.x), floori(spawn.z)))
+	if State.level(state, Definition.HALL) > 0:
+		hall = State.rectangle(state["buildings"][Definition.HALL], Layout.HALL_SIZE)
+	var sample := terrain.column_sampler()
+	var elevation := int(sample.call(hall.get_center().x, hall.get_center().y)["height"])
+	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
+	return State.set_level(state, _definition, hall, bounds, id, target, cost)
+
+
+func _failure(id: String, code: String) -> Dictionary:
+	return Protocol.failure(id, code, code.replace("_", " ").capitalize() + ".")

@@ -28,8 +28,6 @@ static func load_file(root: String) -> Dictionary:
 		for level in levels:
 			if not level is Dictionary or not level.get("requires") is Dictionary or not level.get("cost") is Dictionary:
 				return {"error": "Invalid level definition."}
-			if level["cost"].is_empty():
-				return {"error": "Empty construction cost."}
 			for resource in level["cost"]:
 				if not JsonFile.valid_id(resource) or not _integer(level["cost"][resource], 1, 1000000):
 					return {"error": "Invalid construction cost."}

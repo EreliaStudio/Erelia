@@ -66,6 +66,25 @@ func _initialize() -> void:
 	if State.construction_error(funded["state"], rules, "workshop") != "inventory_not_available":
 		_fail("nonfree project cannot bypass inventory")
 		return
+	var admin := State.set_level(funded["state"], rules, hall, bounds, "forge", 2)
+	if admin.has("error") or State.level(admin["state"], "forge") != 2:
+		_fail("admin bypasses progression")
+		return
+	var position: Array = admin["state"]["buildings"]["forge"]["position"]
+	var downgraded := State.set_level(admin["state"], rules, hall, bounds, "forge", 1)
+	if downgraded.has("error") or downgraded["state"]["buildings"]["forge"]["position"] != position:
+		_fail("admin downgrade preserves parcel")
+		return
+	if State.set_level(admin["state"], rules, hall, bounds, "forge", 3).get("error") != "invalid_level" or State.set_level(admin["state"], rules, hall, bounds, "missing", 1).get("error") != "unknown_building":
+		_fail("admin validates requested level and ID")
+		return
+	if State.destroy(admin["state"], rules, Definition.HALL).get("error") != "hall_has_other_buildings":
+		_fail("no implicit destruction")
+		return
+	var removed := State.destroy(downgraded["state"], rules, "forge")
+	if removed.has("error") or State.level(removed["state"], "forge") != 0:
+		_fail("admin destroys selected building")
+		return
 	print("CITY_STATE_TEST_PASSED")
 	quit(0)
 
