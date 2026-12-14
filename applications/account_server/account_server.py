@@ -136,7 +136,7 @@ class Store:
             conn.execute("DELETE FROM direct_tickets WHERE expires<=?", (now,))
             conn.execute("INSERT INTO sessions VALUES (?, ?, ?)",
                          (digest(session), account, now + SESSION_TTL))
-        return {"session": session, "name": name}
+        return {"session": session, "name": name, "account_id": account}
 
     @staticmethod
     def account(conn, session):

@@ -16,6 +16,7 @@ var _listener := TCPServer.new()
 var _sessions: Array[Session] = []
 var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
+var _local_owner := ""
 var _router := Router.new()
 var _commands: Commands
 var _city_commands: CityCommands
@@ -23,16 +24,22 @@ var _worlds := WorldRegistry.new()
 var _exploration := Exploration.new()
 
 
-func start(port: int, address: String) -> Error:
-	if _server_id.is_empty() or _server_secret.is_empty() or address != "127.0.0.1":
-		push_error("Server credentials and a loopback listener are required. Use a WSS reverse proxy for remote access.")
+func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "") -> Error:
+	if address != "127.0.0.1":
+		push_error("A loopback listener is required. Use a WSS reverse proxy for remote access.")
 		return ERR_INVALID_PARAMETER
+	_local_owner = local_owner
+	if not local_id.is_empty():
+		_server_id = local_id
+		_server_secret = ""
+	if _server_id.is_empty():
+		_server_id = "dedicated-" + str(port)
 	var config := OS.get_environment("ERELIA_SERVER_CONFIG")
 	if config.is_empty():
 		config = OS.get_environment("ERELIA_WORLD_CONFIG")
 	if config.is_empty():
 		config = ContentRoot.installed().path_join("servers/official.json")
-	var state_path := OS.get_environment("ERELIA_WORLD_STATE")
+	var state_path := local_state if not local_state.is_empty() else OS.get_environment("ERELIA_WORLD_STATE")
 	if state_path.is_empty():
 		state_path = "user://servers/" + _server_id.sha256_text() + "/world-state.sqlite3"
 	var seed := OS.get_environment("ERELIA_SERVER_SEED")
@@ -149,6 +156,9 @@ func _poll_session(session: Session) -> void:
 	socket.poll()
 	match socket.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
+			if not session.challenge_sent:
+				session.challenge_sent = true
+				_send(session, Protocol.make_notification("session.challenge", {"challenge": session.proof.sha256_text()}))
 			if not session.opened and Time.get_ticks_msec() - session.created_at > HANDSHAKE_TIMEOUT_MS:
 				socket.close(1008, "Authentication timeout")
 				return
@@ -189,16 +199,24 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 		return
 	var params: Dictionary = message["params"]
 	var ticket: Variant = params.get("ticket")
-	if session.authenticating or params.size() != 1 or not ticket is String or ticket.length() != 43:
+	var direct: bool = params.get("direct", false) == true
+	if session.authenticating or params.size() != (2 if direct else 1) or not ticket is String or ticket.length() != 43 or (not direct and _server_secret.is_empty()):
 		_send(session, Protocol.failure(id, "invalid_ticket", "Invalid join request."))
 		return
 	session.authenticating = true
-	var result := await Accounts.post(self, "/redeem", {"server_id": _server_id, "ticket": ticket}, _server_secret)
+	var result: Dictionary
+	if direct:
+		result = await Accounts.post(self, "/direct-redeem", {"proof": session.proof, "ticket": ticket})
+	else:
+		result = await Accounts.post(self, "/redeem", {"server_id": _server_id, "ticket": ticket}, _server_secret)
 	session.authenticating = false
 	if not _sessions.has(session) or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
 	if result.has("error") or not result.get("account_id") is String or not result.get("name") is String:
 		_send(session, Protocol.failure(id, "invalid_ticket", "Ticket rejected or authority unavailable."))
+		return
+	if not _local_owner.is_empty() and result["account_id"] != _local_owner:
+		_send(session, Protocol.failure(id, "access_denied", "This local game is private."))
 		return
 	for other in _sessions:
 		if other.opened and other.account_id == result["account_id"]:
