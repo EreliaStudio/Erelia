@@ -6,6 +6,7 @@ const Definition = preload("res://applications/server/world/city_definition.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
+const Flight = preload("res://applications/content_studio/world_flight.gd")
 
 const WORLD_RESOLUTION := Vector2i(4096, 3072)
 const CITY_RESOLUTION := Vector2i(2048, 1536)
@@ -26,6 +27,10 @@ var _camps := SpinBox.new()
 var _dungeons := SpinBox.new()
 var _points := SpinBox.new()
 var _generate := Button.new()
+var _export_world_button := Button.new()
+var _flight := Flight.new()
+var _composed: Dictionary = {}
+var _composition_key := ""
 var _description := Label.new()
 var _world_image := TextureRect.new()
 var _city_image := TextureRect.new()
@@ -71,11 +76,18 @@ func _ready() -> void:
 	hint.text = "Terrain and towns use game generation. Portal, camps, dungeons and points of interest are scenario parameters only until their generators exist. Level 0 means absent; Hall level 0 shows the installation cart."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	settings.add_child(hint)
-	_generate.text = "Generate example"
-	_generate.pressed.connect(_generate_example)
-	settings.add_child(_generate)
+	var actions := HBoxContainer.new()
+	settings.add_child(actions)
+	_generate.text = "Visualize"
+	_generate.pressed.connect(_visualize)
+	actions.add_child(_generate)
+	_export_world_button.text = "Export isometric PNG"
+	_export_world_button.pressed.connect(_export_world)
+	actions.add_child(_export_world_button)
 	_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	settings.add_child(_description)
+	_tabs.add_child(_flight)
+	_flight.export_requested.connect(_export_world)
 	_add_preview("World", "world", _world_image)
 	_add_preview("City", "city", _city_image)
 	add_child(_export)
@@ -137,6 +149,9 @@ func _add_preview(title: String, key: String, image: TextureRect) -> void:
 
 
 func open_workspace(path: String) -> void:
+	_flight.clear()
+	_composed.clear()
+	_composition_key = ""
 	_root = path
 	_images.clear()
 	_world_image.texture = null
@@ -146,6 +161,8 @@ func open_workspace(path: String) -> void:
 
 
 func refresh_templates() -> void:
+	_composed = {}
+	_composition_key = ""
 	var previous := _templates.get_item_text(_templates.selected) if _templates.selected >= 0 else ""
 	_templates.clear()
 	var files := DirAccess.get_files_at(_root.path_join("worlds"))
@@ -225,29 +242,76 @@ func _configuration() -> Dictionary:
 	return {"levels": levels, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "points_of_interest": int(_points.value)}
 
 
-func _generate_example() -> void:
-	if _busy or _templates.selected < 0:
-		return
+# The two actions share a single immutable composed scenario. Flight uses
+# actual generated chunks; the archive uses a fixed sampled global camera.
+func _compose_selected() -> Dictionary:
 	var loaded := _selected_world()
 	if loaded.has("error"):
-		_description.text = str(loaded["error"])
-		return
+		return loaded
 	var data: Dictionary = loaded["data"].duplicate(true)
 	data["size"][0] = int(_size_x.value) * Chunk.SIDE
 	data["size"][2] = int(_size_z.value) * Chunk.SIDE
 	var configuration := _configuration()
+	var key := JSON.stringify([_root, data, _seed.text, configuration], "", true)
+	if key == _composition_key and not _composed.is_empty():
+		return _composed
+	var scenario := Example.compose(_root, data, _seed.text, configuration["levels"])
+	if scenario.has("error"):
+		return scenario
+	_composition_key = key
+	_composed = scenario
+	_composed["configuration"] = configuration
+	_composed["world"] = data
+	return _composed
+
+
+func _visualize() -> void:
+	if _busy or _templates.selected < 0:
+		return
 	_busy = true
 	_generate.disabled = true
+	_export_world_button.disabled = true
+	_description.text = "Generating playable terrain preview..."
+	await get_tree().process_frame
+	var scenario := _compose_selected()
+	if scenario.has("error"):
+		_finish(str(scenario["error"]))
+		return
+	var error := _flight.show_world(_root, scenario)
+	if not error.is_empty():
+		_finish(error)
+		return
+	_tabs.current_tab = 1
+	_flight._view.grab_focus()
+	_finish("Fly around the generated world. Exact voxel chunks load around the camera.")
+
+
+func _export_world() -> void:
+	if _busy:
+		return
+	await _generate_example()
+	if _images.has("world"):
+		_choose_export("world")
+
+
+func _generate_example() -> void:
+	if _busy or _templates.selected < 0:
+		return
+	_busy = true
+	_generate.disabled = true
+	_export_world_button.disabled = true
 	_images.clear()
 	_world_image.texture = null
 	_city_image.texture = null
 	_scenario.clear()
-	_description.text = "Generating world and town..."
+	_description.text = "Generating isometric archive..."
 	await get_tree().process_frame
-	var scenario := Example.compose(_root, data, _seed.text, configuration["levels"])
+	var scenario := _compose_selected()
 	if scenario.has("error"):
 		_finish(str(scenario["error"]))
 		return
+	var data: Dictionary = scenario["world"]
+	var configuration: Dictionary = scenario["configuration"]
 	var terrain: Terrain = scenario["terrain"]
 	var overlay: Overlay = scenario["overlay"]
 	var profiles := Example.columns(overlay)
@@ -288,7 +352,7 @@ func _generate_example() -> void:
 		var city_target := Vector3(region.get_center().x, overlay.elevation + 4, region.get_center().y) - origin
 		await _capture("city", CITY_RESOLUTION, city_target, float(region.size.x + region.size.y) * 0.55 + 12.0)
 		coarse_node.show()
-		_tabs.current_tab = 1
+		_tabs.current_tab = 2
 	_finish("%d × %d chunks | world sample stride %d voxels | %d buildings | %d gates. Natural passage details are omitted at overview scale; city structures use the generated voxel assets. Planned features are not rendered." % [int(_size_x.value), int(_size_z.value), stride, overlay.parcels.size(), overlay.exits.size()])
 
 
@@ -325,6 +389,7 @@ func _capture(key: String, resolution: Vector2i, target: Vector3, extent: float)
 func _finish(message: String) -> void:
 	_busy = false
 	_generate.disabled = false
+	_export_world_button.disabled = false
 	_description.text = message
 	_status.text = message
 

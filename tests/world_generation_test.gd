@@ -19,7 +19,31 @@ func _run() -> void:
 	if panel._size_x.value != 1024 or panel._size_z.value != 1024:
 		_fail("default scale")
 		return
+	await panel._visualize()
+	if panel._tabs.current_tab != 1 or panel._flight._terrain == null:
+		_fail("interactive world preview")
+		return
+	var flight := panel._flight
+	var initial := flight._camera.position
+	flight.move_camera(Vector3(0, 1, -1), 0.5)
+	if flight._camera.position.y <= initial.y or flight._camera.position.distance_to(initial) < 1:
+		_fail("free flight movement")
+		return
+	flight.reset_camera()
+	if not await _wait_for_chunks(flight):
+		_fail("actual voxel chunks streamed to the flight panel")
+		return
+	var preview_seed: String = panel._composed["seed"]
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if root.get_texture().get_image().save_png("res://build/world-generation-evidence/flight.png") != OK:
+			_fail("flight screenshot")
+			return
+	var before_export := flight._camera.position
 	await panel._generate_example()
+	if flight._camera.position != before_export or panel._scenario.get("seed") != preview_seed:
+		_fail("independent archive camera and shared world")
+		return
 	if panel._scenario.is_empty() or panel._scenario["parcels"].size() != 4 or panel._scenario["world"]["size"][0] != 16384:
 		_fail("large world and four buildings: " + panel._description.text)
 		return
@@ -27,7 +51,7 @@ func _run() -> void:
 		_fail("bounded overview sampling")
 		return
 	if DisplayServer.get_name() != "headless":
-		for key in ["world", "city"]:
+		for key: String in ["world", "city"]:
 			var path := "res://build/world-generation-evidence/" + key + ".png"
 			if panel.export_png(key, path) != OK:
 				_fail("PNG export " + key)
@@ -63,6 +87,22 @@ func _run() -> void:
 		return
 	print("WORLD_GENERATION_TEST_PASSED")
 	quit(0)
+
+
+func _wait_for_chunks(flight: Control) -> bool:
+	var deadline := Time.get_ticks_msec() + 90000
+	while Time.get_ticks_msec() < deadline:
+		var visible_meshes := 0
+		for node in flight._nodes.values():
+			if node.has_node("VisualMesh"):
+				visible_meshes += 1
+		if visible_meshes >= 12 and flight._pending.is_empty() and flight._dirty.is_empty() and flight._bytes.size() == flight._wanted.size():
+			var coordinate: Vector3i = flight._bytes.keys()[0]
+			var expected: PackedByteArray = flight._terrain.generate(coordinate)
+			expected = flight._overlay.apply(expected, coordinate, flight._overlay.patches.get(coordinate, {}))
+			return flight._bytes[coordinate] == expected
+		await process_frame
+	return false
 
 
 func _fail(reason: String) -> void:
