@@ -107,7 +107,8 @@ static func parcel_cost(terrain: RefCounted, elevation: int, roads: Dictionary =
 		for clearance in clearances:
 			if clearance.intersects(parcel):
 				return -1
-		if intersects_road(parcel, roads) or intersects_road(parcel, approaches):
+		var street_area := parcel.grow(3) if parcel.size == BUILDING_SIZE else parcel
+		if intersects_road(parcel, roads) or intersects_road(street_area, approaches):
 			return -1
 		return preparation_cost(parcel, sample, elevation)
 
