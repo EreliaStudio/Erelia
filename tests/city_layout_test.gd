@@ -167,6 +167,9 @@ func _initialize() -> void:
 	if not _proven_approach_activation():
 		_fail("portal proof must be revalidated and only published on activation")
 		return
+	if not _reserved_approach_profiles():
+		_fail("secondary road must preserve reserved future profiles")
+		return
 	if not _town_access_grade():
 		_fail("town connection must match the actual constructed landing")
 		return
@@ -313,7 +316,8 @@ func _proven_approach_activation() -> bool:
 		centers.append(Vector2i(b.x, z))
 	var roads := Roads.new()
 	roads._terrain = JunctionTerrain.new()
-	roads._proof_routes = [{"centers": centers, "width": 5}]
+	var middle := centers.size() / 2
+	roads._proof_routes = [{"centers": centers.slice(0, middle + 1), "width": 5}, {"centers": centers.slice(middle), "width": 5}]
 	roads._trees[0] = [b]
 	var site := {"id": "air-1-b", "access": a}
 	if roads._site_width(site) != 5 or roads._site_width({"id": "camp-0", "access": a}) != 3:
@@ -331,6 +335,27 @@ func _proven_approach_activation() -> bool:
 	fallback._reserved.append(Rect2i(obstacle, Vector2i.ONE))
 	fallback._attach(a, 5, "forward")
 	return fallback.issues.is_empty() and fallback.routes.size() == 1 and fallback.routes[0]["centers"] != centers and not fallback.columns.has(obstacle)
+
+
+func _reserved_approach_profiles() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var a := Vector2i(12, 40)
+	var b := Vector2i(36, 40)
+	var reserved_point := Vector2i(24, 40)
+	# A future raised pad forces compatible grading at this point;
+	# it must not appear in the visible network merely by being reserved.
+	roads._proof_columns[reserved_point] = {"height": 13, "orientation": -1, "base": 11, "natural": 12}
+	var prior := roads._proof_columns.duplicate(true)
+	roads._trees[0] = [b]
+	if not roads.columns.is_empty() or roads._planning_profiles() != prior:
+		return false
+	roads._attach(a, 3, "camp-0")
+	if not roads.issues.is_empty() or roads.routes.size() != 1 or roads._proof_columns != prior:
+		return false
+	if roads.columns.has(reserved_point) and roads.columns[reserved_point] != prior[reserved_point]:
+		return false
+	return true
 
 
 func _town_access_grade() -> bool:
