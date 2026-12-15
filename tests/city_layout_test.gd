@@ -158,6 +158,9 @@ func _initialize() -> void:
 	if not _road_landings():
 		_fail("town access must provide a complete supported road landing")
 		return
+	if not _supported_junction_search():
+		_fail("invalid wide junctions must not exhaust the route search budget")
+		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)
 
@@ -199,6 +202,48 @@ func _road_landings() -> bool:
 		var blocked := func(p: Vector2i) -> bool:
 			return access["columns"].has(p) and access["columns"][p]["shape"] != "flat"
 		if planner.plan(Vector3i(48, 48, 48), flat, endpoint, endpoint, 5, blocked).has("error"):
+			return false
+	return true
+
+
+class JunctionIsland extends RefCounted:
+	func island(_point: Vector2i) -> int:
+		return 0
+
+
+class JunctionTerrain extends RefCounted:
+	var dimensions := Vector3i(64, 48, 64)
+	var portals: Array[Dictionary] = []
+	var exterior := JunctionIsland.new()
+
+	func column_sampler(_include_passages: bool = true) -> Callable:
+		return func(x: int, z: int) -> Dictionary:
+			var hole := x in [22, 32] and z in [20, 30]
+			return {"height": 0, "bottom": 0} if hole else {"height": 12, "bottom": 2}
+
+
+func _supported_junction_search() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var source := Vector2i(25, 25)
+	var valid := Vector2i(45, 25)
+	var targets: Array[Vector2i] = [Vector2i(20, 20), Vector2i(20, 30), Vector2i(30, 20), Vector2i(30, 30), valid]
+	roads._trees[0] = targets
+	# All five existing junctions support three-wide roads. Four cannot
+	# accommodate the wider town link because their outer lane is void.
+	for target in targets:
+		for z in range(-1, 2):
+			for x in range(-1, 2):
+				roads.columns[target + Vector2i(x, z)] = {"height": 12, "orientation": -1, "base": 11, "natural": 12}
+	var prior := roads.columns.duplicate(true)
+	roads._attach(source, 5, "town")
+	if not roads.issues.is_empty() or roads.routes.size() != 1:
+		return false
+	var centers: Array = roads.routes[0]["centers"]
+	if centers.front() != source or centers.back() != valid:
+		return false
+	for point in prior:
+		if roads.columns[point] != prior[point]:
 			return false
 	return true
 
