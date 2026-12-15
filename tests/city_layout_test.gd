@@ -5,6 +5,7 @@ const Walls = preload("res://applications/server/world/city_walls.gd")
 
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const Roads = preload("res://shared/voxel/road_network.gd")
 const Route = preload("res://shared/voxel/road_route.gd")
 
@@ -170,8 +171,8 @@ func _initialize() -> void:
 	if not _reserved_approach_profiles():
 		_fail("secondary road must preserve reserved future profiles")
 		return
-	if not _reserved_town_gate():
-		_fail("town gate must preserve a reserved exterior grade")
+	if not _reserved_town_gate() or not _reserved_streets():
+		_fail("town gates and streets must preserve reserved exterior grades")
 		return
 	if not _town_access_grade():
 		_fail("town connection must match the actual constructed landing")
@@ -378,6 +379,29 @@ func _reserved_town_gate() -> bool:
 		return false
 	reserved[point + Vector2i(8, 2)]["height"] = 20
 	return Access.compatible_profiles(route, reserved)
+
+
+func _reserved_streets() -> bool:
+	var a := Rect2i(4, 8, 8, 8)
+	var b := Rect2i(24, 8, 8, 8)
+	var lots: Array[Rect2i] = [a, b]
+	var levels := {a: 20, b: 20}
+	var bounds := Rect2i(0, 0, 40, 32)
+	var sample := func(_x: int, _z: int) -> Dictionary: return {"height": 20, "bottom": 2}
+	var reserved: Dictionary = {}
+	for z in range(8, 16):
+		reserved[Vector2i(18, z)] = {"height": 20, "orientation": -1}
+	if Streets.plan(lots, levels, bounds, sample, reserved)["unconnected"] != 0:
+		return false
+	for point in reserved:
+		reserved[point]["orientation"] = 0
+	var blocked := Streets.plan(lots, levels, bounds, sample, reserved)
+	if blocked["unconnected"] != 1:
+		return false
+	for point in reserved:
+		if blocked["columns"].has(point):
+			return false
+	return true
 
 
 func _town_access_grade() -> bool:
