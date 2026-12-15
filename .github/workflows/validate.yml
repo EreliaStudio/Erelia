@@ -211,6 +211,13 @@ jobs:
           name: Erelia-Natural-Terrace-Ramps
           path: build/evidence/
           if-no-files-found: warn
+      - name: Test physical portal motion for all prefab orientations
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/portal_motion_test.gd 2>&1 | tee portal-motion.log
+          grep -q "PORTAL_MOTION_TEST_PASSED cases=12" portal-motion.log
+          test "$(grep -c '^PORTAL_MOTION_CASE_PASSED ' portal-motion.log)" -eq 12
+          if grep -E "SCRIPT ERROR|Parse Error" portal-motion.log; then exit 1; fi
       - name: Test voxel occlusion and native physics course
         run: |
           set -o pipefail
