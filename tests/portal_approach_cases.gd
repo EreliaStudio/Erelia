@@ -47,7 +47,7 @@ static func _narrow_pass() -> String:
 	var site := {"origin": Vector3i(13, 8, 32), "access": start, "footprint": Rect2i(10, 29, 7, 7)}
 	var approach := Approach.new()
 	approach.configure(size, sample, sample, {"point": finish}, [], [], [])
-	if not approach.connect(site).is_empty():
+	if not approach.prove_connection(site).is_empty():
 		return "portal accepted a passage narrower than five voxels"
 	return ""
 
@@ -64,10 +64,10 @@ static func _alternate_orientation(prefab: Dictionary) -> String:
 	var blocked: Array[Rect2i] = [Rect2i(access - Vector2i.ONE * 2, Vector2i.ONE * 5)]
 	var approach := Approach.new()
 	approach.configure(size, sample, sample, {"point": target}, [], [], blocked)
-	if not approach.connect(preferred).is_empty():
+	if not approach.prove_connection(preferred).is_empty():
 		return "blocked preferred orientation accepted"
 	for i in range(1, sites.size()):
-		var proof := approach.connect(sites[i])
+		var proof := approach.prove_connection(sites[i])
 		if not proof.is_empty():
 			if not _pad(proof["columns"], sites[i]["access"], 8):
 				return "alternative orientation lost a lane"
@@ -142,10 +142,10 @@ static func _airport_chain() -> String:
 	var site := {"origin": Vector3i(83, 8, 32), "access": Vector2i(75, 32), "footprint": Rect2i(80, 29, 7, 7)}
 	var approach := Approach.new()
 	approach.configure(size, sample, sample, {"point": root}, centers, [], [])
-	if not approach.connect(site).is_empty():
+	if not approach.prove_connection(site).is_empty():
 		return "unlinked island accepted"
 	approach.configure(size, sample, sample, {"point": root}, centers, airports, [])
-	var proof := approach.connect(site)
+	var proof := approach.prove_connection(site)
 	if proof.is_empty():
 		return "valid airport pair and ground approaches rejected"
 	var columns: Dictionary = proof["columns"]
@@ -158,7 +158,7 @@ static func _airport_chain() -> String:
 	var blocked := func(x: int, z: int) -> Dictionary:
 		return {"height": 0, "bottom": 0} if x >= 20 and x <= 22 else sample.call(x, z)
 	approach.configure(size, blocked, blocked, {"point": root}, centers, airports, [])
-	if not approach.connect(site).is_empty():
+	if not approach.prove_connection(site).is_empty():
 		return "airport pair accepted without reachable parent access"
 	return ""
 
@@ -179,7 +179,7 @@ static func _three_islands() -> String:
 	var site := {"origin": Vector3i(131, 8, 32), "access": Vector2i(123, 32), "footprint": Rect2i(128, 29, 7, 7)}
 	var approach := Approach.new()
 	approach.configure(size, sample, sample, {"point": root}, centers, airports, [])
-	var proof := approach.connect(site)
+	var proof := approach.prove_connection(site)
 	if proof.is_empty():
 		return "valid chained airport approaches rejected"
 	var columns: Dictionary = proof["columns"]
@@ -195,7 +195,7 @@ static func _three_islands() -> String:
 	var disconnected := func(x: int, z: int) -> Dictionary:
 		return {"height": 0, "bottom": 0} if x >= 72 and x <= 74 else sample.call(x, z)
 	approach.configure(size, disconnected, disconnected, {"point": root}, centers, airports, [])
-	if not approach.connect(site).is_empty():
+	if not approach.prove_connection(site).is_empty():
 		return "chained airport proof accepted disconnected intermediate land"
 	return ""
 
