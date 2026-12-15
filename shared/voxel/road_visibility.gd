@@ -3,7 +3,7 @@ extends RefCounted
 # A completed branch can join the future exit road. Reveal the common
 # approach only as far as the last active junction. Keep the final lane
 # profiles so opening the exit never requires regrading existing paths.
-static func before_exit(routes: Array[Dictionary], profiles: Dictionary, finish: Vector2i) -> Dictionary:
+static func before_exit(routes: Array[Dictionary], profiles: Dictionary, finish: Vector2i, active_accesses: Array[Vector2i] = []) -> Dictionary:
 	var main := -1
 	for i in range(routes.size()):
 		if routes[i]["id"] == "forward":
@@ -15,11 +15,15 @@ static func before_exit(routes: Array[Dictionary], profiles: Dictionary, finish:
 	if centers.front() == finish:
 		centers.reverse()
 	var last := -1
+	# A completed site can already be on the planned main route. It needs
+	# no duplicate branch, but its access must still become visible.
+	for access in active_accesses:
+		last = maxi(last, centers.find(access))
 	for i in range(main + 1, routes.size()):
 		var branch: Array = routes[i]["centers"]
 		last = maxi(last, centers.find(branch.front()))
 		last = maxi(last, centers.find(branch.back()))
-	if last < 1:
+	if last < 0:
 		routes.remove_at(main)
 	else:
 		centers.resize(last + 1)
