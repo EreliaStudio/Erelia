@@ -13,6 +13,7 @@ var air_required: Array[int] = []
 var _landings: Dictionary = {}
 var _trees: Dictionary = {}
 var _reserved: Array[Rect2i] = []
+var _access_slopes: Dictionary = {}
 var _terrain: RefCounted
 var _layout := Layout.new()
 var material := "voxels/dirt-block.json"
@@ -50,11 +51,27 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	for gate in city.exits:
 		var p := Vector2i(gate.position[0], gate.position[2])
 		gates.append(p + Vector2i(gate.direction[0], gate.direction[1]) * int(gate.length))
+	_restore(city.road_history)
+	# Keep saved exterior profiles authoritative. For new links, the
+	# actual constructed town access determines the landing grade.
+	var dirt := int(terrain.codes["voxels/dirt-block.json"])
+	for point: Vector2i in city.exterior_access_profiles():
+		if columns.has(point):
+			continue
+		var profile: Dictionary = city.exterior_access_profiles()[point]
+		if int(profile["code"]) == dirt:
+			_landings[point] = int(profile["height"])
+		else:
+			_access_slopes[point] = true
+	var supported_gates: Array[Vector2i] = []
+	for gate in gates:
+		if _endpoint_supported(gate, 5):
+			supported_gates.append(gate)
+	gates = supported_gates
 	if gates.is_empty() and not hall.is_empty():
-		gates.append(Vector2i(hall.position[0] + 16, hall.position[1] - 3))
+		issues.append("town: no_supported_road_endpoint")
 	if start == spawn and not gates.is_empty():
 		start = gates[0]
-	_restore(city.road_history)
 	if _trees.is_empty():
 		_attach(start, 5, "origin")
 	if not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
@@ -171,6 +188,8 @@ func _protect_prefabs(terrain: RefCounted, city: RefCounted) -> void:
 
 
 func _blocked(p: Vector2i) -> bool:
+	if _access_slopes.has(p):
+		return true
 	for area in _reserved:
 		if area.has_point(p):
 			return true
@@ -185,9 +204,21 @@ func _on_apron(endpoint: Vector2i, p: Vector2i) -> bool:
 	return false
 
 
+func _endpoint_supported(point: Vector2i, width: int) -> bool:
+	var planner := Route.new()
+	planner.existing = columns
+	planner.landings = _landings
+	var blocked := func(p: Vector2i) -> bool:
+		return _blocked(p) and not _on_apron(point, p)
+	return not planner.plan(_terrain.dimensions, _terrain.column_sampler(), point, point, width, blocked).has("error")
+
+
 func _attach(point: Vector2i, width: int, id: String) -> void:
 	var island: int = _terrain.exterior.island(point)
 	if not _trees.has(island):
+		if not _endpoint_supported(point, width):
+			issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
+			return
 		_trees[island] = [point]
 		if island != 0:
 			air_required.append(island)
