@@ -146,6 +146,11 @@ func road_footprint() -> Dictionary:
 	return result
 
 
+# Exterior routes must join the constructed access, not regrade its stairs.
+func exterior_access_profiles() -> Dictionary:
+	return _access_columns
+
+
 func _local_roads() -> Dictionary:
 	var result: Dictionary = {}
 	for point: Vector2i in _columns:
