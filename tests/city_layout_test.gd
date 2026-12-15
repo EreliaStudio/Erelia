@@ -165,6 +165,9 @@ func _initialize() -> void:
 	if not _widen_registered_center():
 		_fail("a registered narrow center must not count as a five-wide connection")
 		return
+	if not _primary_root_connection():
+		_fail("primary road must reach the original portal")
+		return
 	if not _proven_approach_activation():
 		_fail("portal proof must be revalidated and only published on activation")
 		return
@@ -277,6 +280,24 @@ func _supported_junction_search() -> bool:
 		if roads.columns[point] != prior[point]:
 			return false
 	return true
+
+
+# A primary link must reach the original portal rather than only a
+# closer, three-wide branch attached to that portal.
+func _primary_root_connection() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var root := Vector2i(12, 40)
+	var spur := Vector2i(36, 40)
+	var destination := Vector2i(40, 45)
+	roads._departures[root] = Vector2i.RIGHT
+	roads._attach(root, 5, "origin")
+	roads._attach(spur, 3, "camp-0")
+	roads._attach(destination, 5, "forward")
+	if not roads.issues.is_empty() or roads.routes.size() != 2:
+		return false
+	var primary: Array = roads.routes.back()["centers"]
+	return primary.has(root) and primary.has(destination) and roads.routes.back()["width"] == 5
 
 
 func _widen_registered_center() -> bool:
