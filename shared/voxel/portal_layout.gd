@@ -74,7 +74,7 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			if approach.exhausted():
 				break
 			if first.is_empty():
-				var proof := approach.connect(site)
+				var proof := approach.prove_connection(site)
 				if proof.is_empty():
 					continue
 				first = site
@@ -89,7 +89,7 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			var distance := Vector2(footprint.get_center()).distance_to(Vector2(first_footprint.get_center()))
 			if distance <= greatest_distance:
 				continue
-			var proof := approach.connect(site, first, first_proof)
+			var proof := approach.prove_connection(site, first, first_proof)
 			if proof.is_empty():
 				continue
 			second = site
@@ -135,12 +135,12 @@ static func _alternative_pair(candidates: Array[Dictionary], approach: Approach)
 			break
 		var first := candidates[pair[0]]
 		if not proofs.has(pair[0]):
-			proofs[pair[0]] = approach.connect(first)
+			proofs[pair[0]] = approach.prove_connection(first)
 		var proof: Dictionary = proofs[pair[0]]
 		if proof.is_empty():
 			continue
 		var second := candidates[pair[1]]
-		var combined := approach.connect(second, first, proof)
+		var combined := approach.prove_connection(second, first, proof)
 		if not combined.is_empty():
 			return {"first": first, "second": second, "proof": combined}
 	return {}
