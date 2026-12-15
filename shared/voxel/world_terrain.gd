@@ -18,6 +18,8 @@ var flat := true
 var floating := false
 var layout := Islands.new()
 var transitions: Dictionary = {}
+const Sites = preload("res://shared/voxel/world_sites.gd")
+var exterior := Sites.new()
 var portals: Array[Dictionary] = []
 var _portal_patches: Dictionary = {}
 var _portal_prefabs: Dictionary = {}
@@ -29,6 +31,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 		return validation
 	prepared.clear()
 	transitions.clear()
+	exterior = Sites.new()
 	portals.clear()
 	_portal_patches.clear()
 	_portal_prefabs.clear()
@@ -125,10 +128,29 @@ func configure_portals(root: String, previous: String, following: String, reserv
 	return ""
 
 
+func assemble(root: String, config: Dictionary, previous: String, following: String, city: bool, show_portals: bool = true) -> String:
+	var initial := spawn()
+	var center := Vector2i(floori(initial.x), floori(initial.z))
+	var radius := 48 if city else 12
+	var reserved: Array[Rect2i] = [Rect2i(center - Vector2i.ONE * radius, Vector2i.ONE * (2 * radius))]
+	var diameter := float(mini(dimensions.x, dimensions.z))
+	if floating:
+		diameter = 2.0 * minf(layout.radii[0].x, layout.radii[0].y)
+	var error := configure_portals(root, previous, following, reserved, diameter * 0.4)
+	if not error.is_empty():
+		return error
+	if not show_portals:
+		_portal_patches.clear()
+	return exterior.configure(root, self, config, reserved)
+
+
 func _reserved(x: int, z: int) -> bool:
 	if floating and layout.spawn_reserved(x, z):
 		return true
 	var point := Vector2i(x, z)
+	for site in exterior.sites:
+		if site["footprint"].has_point(point):
+			return true
 	for portal in portals:
 		var footprint: Rect2i = portal["footprint"]
 		if footprint.has_point(point):
@@ -157,7 +179,11 @@ func surface_at(x: int, z: int) -> int:
 
 
 # Worker-only generation; published bytes are immutable.
-func generate(coordinate: Vector3i) -> PackedByteArray:
+func generate(coordinate: Vector3i, sampler: Callable = Callable(), mask: Dictionary = {}) -> PackedByteArray:
+	return Portal.apply(_natural(coordinate, sampler, mask), exterior.patches.get(coordinate, {}))
+
+
+func _natural(coordinate: Vector3i, sampler: Callable, mask: Dictionary) -> PackedByteArray:
 	if not contains(coordinate):
 		return PackedByteArray()
 	var origin := coordinate * Chunk.SIDE
@@ -173,8 +199,12 @@ func generate(coordinate: Vector3i) -> PackedByteArray:
 				for z in range(size.z):
 					bytes.encode_u16(Chunk.index(Vector3i(x, y, z)) * 2, code)
 		return Portal.apply(bytes, _portal_patches.get(coordinate, {}))
-	var sampler := column_sampler() if floating else Callable()
+	if floating and not sampler.is_valid():
+		sampler = column_sampler()
 	var reserve := _reserved if floating or not portals.is_empty() else Callable()
+	if not mask.is_empty():
+		reserve = func(x: int, z: int) -> bool:
+			return mask.has(Vector2i(x, z)) or _reserved(x, z)
 	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)), sampler, reserve, transitions)
 	if result.has("error"):
 		return PackedByteArray()

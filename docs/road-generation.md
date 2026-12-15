@@ -1,11 +1,67 @@
-# Exterior road generation — implementation stages
+# World assembly and exterior roads
 
-The world generator is not the chunk generator. Establish the seeded terrain layout and sample its horizontal surface metadata before creating road corridors. Chunk workers eventually consume a frozen road overlay; generating a road must never require generating all voxel chunks.
+WorldTerrain resolves the seeded island layout and biome samplers before chunk
+requests. The server and Content Studio reserve space for the town, place
+adjacent-world portals, select supported camp and dungeon entrances, and pair
+airports on neighboring islands. The island planner uses column metadata.
+Dungeon interiors use separate empty rectangles inside the same finite World.
+Only the occupied cells, reserved columns, and travel destinations are needed
+before streaming starts.
 
-1. **World metadata and candidate corridors**: sample natural height and support on a bounded horizontal grid (at most 128 by 128 samples, minimum stride four). Build a deterministic cardinal graph with terrain-variation weights and screen broad voids and implausible height changes. This increment returns provisional corridor centers only.
-2. **Detailed routing**: refine candidate corridors using actual per-column heights, natural passage orientation, required road width, 45-degree grade and a three-voxel local cut/fill limit. Search alternate corridors where necessary. Never interpret a coarse candidate as proof of physical accessibility. Distinguish an exhausted search budget from a proven disconnected land component.
-3. **Network activation**: resolve stable portal and actual city access endpoints, allow shared segments and T/Y branches, activate and upgrade roads on the approved progression events. Keep future airport links separate from ground paths.
-4. **Voxel overlay**: publish sparse immutable chunk edits, protect other terrain and structures, update affected loaded chunks and collisions. Server and Content Studio use the same plan.
-5. **Acceptance**: deterministic routes across seeds and generation order, real physical traversal, seam and width validation, city gates, no unsupported void crossing, and explicitly requested visual evidence.
+## Content
 
-The coarse sampling resolution and weights are implementation defaults, not new gameplay rules. A coarse graph may miss a narrow land bridge or natural ramp, or fail to see a narrow gap. Its results are provisional. The next stages must refine and retry before reporting a required road as impossible. No roads are activated or rendered by this initial increment.
+- World height is limited to 256 voxels. The three-island example uses a
+  512 by 512 footprint to leave space for the town and airport approaches.
+- Set `camps` in the World editor. Each camp uses a seeded, constrained 2 by 2
+  arrangement of four authored modules. Every layout contains a watch post,
+  shelter and provisions. The repeated module occupies opposite corners.
+- Minor and Grand Dungeon references resolve under `content/dungeons`.
+  Each definition specifies a room count including the last room, a pool of
+  compatible rooms and an end room. The first format uses 7 by 7 rooms with
+  aligned west and east openings. The linked gates are separate from the room
+  count. Only the final room needs no east opening.
+- Airports are independent of town level. A supported pad identifies the
+  construction site. Press F nearby to activate both buildings, then F on
+  either side for instant travel. Walk through a dungeon gate to enter or
+  leave. Arrival is two cells away from the destination trigger.
+- With no enemy system, F at a camp or in the last room records completion.
+  The server resolves the interaction from the observed position. Requests
+  carry no site ID, coordinates or destination. Grand Dungeon completion opens
+  the next World for all players. Ordinary local transfers do not unlock it.
+
+## Roads
+
+The layout graph samples up to 128 by 128 points. Its corridors guide a
+bounded search for supported flat landings and straight 45-degree flights.
+The detailed pass checks each lane against natural heights and the three-cell
+earthwork limit. Separate islands have separate trees. The planner connects
+new branches to existing landings, preserves compatible profiles and reports
+unresolved connections. It never substitutes a bridge.
+
+Main roads are five cells wide and branches three. Flat surfaces change from
+dirt to stone at Guild Hall level two. The server rebuilds the overlay from
+the saved city, unlocked Worlds and ordered site events. A changed gate or
+new backbone can reroute a branch. Terrain workers read a snapshot of the
+patches. Changed chunks are unloaded, remeshed and recooked for collision.
+Natural prefab placement excludes the entire road footprint across seams.
+
+## Verification
+
+Run the following from the project root after installing the SQLite extension
+and importing the project.
+
+    godot --headless --script tests/world_assembly_test.gd
+    godot --headless --script tests/road_route_test.gd
+    godot --headless --script tests/portal_table_test.gd
+
+The integration test drives a server observer at known interaction points.
+For actual client movement, run the network suite. On a graphical desktop,
+run the following explicitly to generate evidence.
+
+    godot --audio-driver Dummy --script tests/world_assembly_capture.gd
+    python3 tests/run_network.py godot --portal-only --visual
+
+The first command renders game chunks with the client renderer for seed
+`erelia`. It writes PNGs to build/world-assembly. The second records the
+client walking between two flat fixture Worlds. Neither command runs during
+normal world generation.

@@ -9,6 +9,8 @@ var previous_id := ""
 var following_id := ""
 var portal_table := PortalTable.new()
 var portals_linked := false
+var completed: Dictionary = {}
+var exit_open := false
 var city_state: Dictionary = {}
 var definition: Definition
 var members: Dictionary[String, Player] = {}

@@ -33,6 +33,10 @@ var _natural_prefabs := CheckBox.new()
 var _city_enabled := CheckBox.new()
 var _walls_enabled := CheckBox.new()
 var _levels: Dictionary = {}
+var _portals := CheckBox.new()
+var _roads := CheckBox.new()
+var _completed := CheckBox.new()
+var _role := OptionButton.new()
 var _portal := OptionButton.new()
 var _camps := SpinBox.new()
 var _dungeons := SpinBox.new()
@@ -96,21 +100,26 @@ func _ready() -> void:
 	_field(settings, "Island relief (256-voxel world)", _relief)
 	var features := VBoxContainer.new()
 	settings.add_child(features)
-	for entry in [[_vegetation, "Vegetation"], [_natural_prefabs, "Rocks and other natural prefabs"], [_city_enabled, "City (buildings, roads and terrain preparation)"], [_walls_enabled, "City walls and gates"]]:
+	for entry in [[_portals, "Physical portals"], [_roads, "Exterior roads"], [_completed, "Completed sites and active airports"], [_vegetation, "Vegetation"], [_natural_prefabs, "Rocks and other natural prefabs"], [_city_enabled, "City (buildings, roads and terrain preparation)"], [_walls_enabled, "City walls and gates"]]:
 		var checkbox: CheckBox = entry[0]
 		checkbox.text = entry[1]
 		checkbox.button_pressed = true
 		features.add_child(checkbox)
+	_completed.button_pressed = false
 	_city_enabled.toggled.connect(_city_toggled)
 	settings.add_child(_building_fields)
 	_portal.add_item("Closed")
 	_portal.add_item("Open")
-	_field(settings, "Portal state (planned)", _portal)
-	for item in [[_camps, "Monster camps (planned)"], [_dungeons, "Dungeons (planned)"], [_points, "Points of interest (planned)"]]:
-		_spin(item[0], 0, 10000, 0)
+	for role in ["First", "Intermediate", "Last"]:
+		_role.add_item(role)
+	_role.select(0)
+	_field(settings, "World position", _role)
+	_field(settings, "Exit portal state", _portal)
+	for item in [[_camps, "Camps"], [_dungeons, "Minor dungeons"], [_points, "Points of interest (planned)"]]:
+		_spin(item[0], 0, 64, 0 if item[0] == _points else 1)
 		_field(settings, item[1], item[0])
 	var hint := Label.new()
-	hint.text = "Terrain and towns use game generation. Portal, camps, dungeons and points of interest are scenario parameters only until their generators exist. Level 0 means absent; Hall level 0 shows the installation cart."
+	hint.text = "Visualize streams game chunks. Generic points of interest are reserved. Level 0 means absent; Hall level 0 shows the installation cart."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	settings.add_child(hint)
 	var actions := HBoxContainer.new()
@@ -305,7 +314,7 @@ func _configuration() -> Dictionary:
 	var levels: Dictionary = {}
 	for id in _levels:
 		levels[id] = int(_levels[id].value)
-	return {"levels": levels, "vegetation": _vegetation.button_pressed, "natural_prefabs": _natural_prefabs.button_pressed, "city": _city_enabled.button_pressed, "walls": _city_enabled.button_pressed and _walls_enabled.button_pressed, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "points_of_interest": int(_points.value)}
+	return {"portals": _portals.button_pressed, "roads": _roads.button_pressed, "completed": _completed.button_pressed, "role": _role.selected, "levels": levels, "vegetation": _vegetation.button_pressed, "natural_prefabs": _natural_prefabs.button_pressed, "city": _city_enabled.button_pressed, "walls": _city_enabled.button_pressed and _walls_enabled.button_pressed, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "points_of_interest": int(_points.value)}
 
 
 # The two actions share a single immutable composed scenario. Flight uses
@@ -351,7 +360,9 @@ func _visualize() -> void:
 		return
 	_tabs.current_tab = 1
 	_flight._view.grab_focus()
-	_finish("Fly around the generated world. Exact voxel chunks load around the camera.")
+	var warnings: Array = scenario["terrain"].exterior.issues.duplicate()
+	warnings.append_array(scenario["roads"].issues)
+	_finish("Fly around the generated world. Exact voxel chunks load around the camera." if warnings.is_empty() else " ".join(warnings))
 
 
 func _export_world() -> void:
@@ -392,6 +403,12 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 	var overlay: Overlay = scenario["overlay"]
 	var profiles := Example.columns(overlay)
 	var region := Example.city_region(terrain, overlay, profiles)
+	if scenario.has("roads"):
+		for point: Vector2i in scenario.roads.columns:
+			if not profiles.has(point):
+				var profile: Dictionary = scenario.roads.columns[point].duplicate()
+				profile["code"] = terrain.codes[scenario.roads.material]
+				profiles[point] = profile
 	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	var stride := maxi(1, ceili(float(maxi(bounds.size.x, bounds.size.y)) / SAMPLE_LIMIT))
 	# Replace coarse tiles around the city with an aligned, full-resolution region.
@@ -414,7 +431,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 			if fine.encloses(block):
 				continue
 			var halo := block.grow(stride).intersection(bounds)
-			var samples := Example.sample_grid(terrain, halo, stride, {})
+			var samples := Example.sample_grid(terrain, halo, stride, profiles)
 			if samples.is_empty():
 				continue
 			var mesh := Example.terrain_mesh(terrain, halo, stride, samples, origin, fine, block)
@@ -422,12 +439,12 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 				var node := MeshInstance3D.new()
 				node.mesh = mesh
 				coarse_node.add_child(node)
-			var sites := Example.archive_sites(terrain, block, halo, stride, samples, proxies, fine, {})
+			var sites := Example.archive_sites(terrain, block, halo, stride, samples, proxies, fine, profiles)
 			decoration_count += _add_proxies(coarse_node, sites, proxies, origin)
 		await get_tree().process_frame
 	var fine_samples := Example.sample_grid(terrain, fine, 1, profiles)
 	var detail := Example.terrain_mesh(terrain, fine, 1, fine_samples, origin)
-	var city := Example.city_meshes(_root, overlay, scenario["catalog"]["references"], origin)
+	var city := Example.city_meshes(_root, overlay, scenario["catalog"]["references"], origin, terrain)
 	if city.has("error"):
 		_finish(str(city["error"]))
 		return
@@ -458,7 +475,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 			if not _images.has("city"):
 				return
 		_tabs.current_tab = 2
-	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates. Natural assets use sampled proxies; exact voxels are available in Visualize. Planned features are not rendered." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, resolution.x, resolution.y, stride, overlay.parcels.size(), overlay.exits.size()])
+	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates. Natural assets use sampled proxies; exact voxels are available in Visualize. Use Visualize for exact chunk geometry." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, resolution.x, resolution.y, stride, overlay.parcels.size(), overlay.exits.size()])
 
 
 func _add_proxies(parent: Node3D, sites: Dictionary, proxies: Dictionary, origin: Vector3) -> int:

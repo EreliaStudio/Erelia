@@ -63,17 +63,16 @@ func _store(world: RefCounted) -> Dictionary:
 			var overlay := CityOverlay.new()
 			overlay.compose(store.terrain, _city_content[id], world.city_state)
 			store.replace_city(overlay, world.city_state)
-		var initial := store.terrain.spawn()
-		var center := Vector2i(floori(initial.x), floori(initial.z))
-		var reserved: Array[Rect2i] = [Rect2i(center - Vector2i(12, 12), Vector2i(24, 24))]
-		if store.city != null:
-			var bounds := Rect2i(0, 0, store.terrain.dimensions.x, store.terrain.dimensions.z)
-			reserved.append(Layout.hall_site(bounds, center).grow(32))
-		var diameter := float(mini(store.terrain.dimensions.x, store.terrain.dimensions.z))
-		if store.terrain.floating:
-			var radii: Vector2 = store.terrain.layout.radii[0]
-			diameter = 2.0 * minf(radii.x, radii.y)
-		error = store.terrain.configure_portals(_root, world.previous_id, world.following_id, reserved, diameter * 0.4)
+		error = store.terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, store.city != null)
+		for issue in store.terrain.exterior.issues:
+			push_warning(issue)
+		if error.is_empty() and (world.exit_open or not world.completed.is_empty() or (store.city != null and not store.city.parcels.is_empty())):
+			if store.city == null:
+				store.city = CityOverlay.new()
+				store.city.spawn = store.terrain.spawn()
+			store.completed = world.completed.duplicate()
+			store.exit_open = world.exit_open
+			Store.Roads.new().build(store.terrain, store.city, store.completed, store.exit_open)
 		if not error.is_empty():
 			return {"error": error}
 		_stores[id] = store
@@ -105,12 +104,15 @@ func _connect_portals(world: RefCounted, worlds: RefCounted) -> String:
 			return "Missing reciprocal portal."
 		if table.register(portal["id"], portal["trigger_cells"], destination_id, reciprocal["arrival"]) != OK:
 			return "Invalid portal table."
+	for link in store.terrain.exterior.links:
+		if table.register(link["id"], link["cells"], world.definition.id, link["arrival"]) != OK:
+			return "Invalid local portal table."
 	world.portal_table = table
 	world.portals_linked = true
 	return ""
 
 
-func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, previous: Vector3, transfer: Callable) -> void:
+func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, previous: Vector3, transfer: Callable, send: Callable) -> void:
 	var world = worlds.world(observer.world_id)
 	if not world.portals_linked:
 		return
@@ -118,6 +120,11 @@ func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, 
 	var offset := Vector3.UP * 0.8
 	var link: Dictionary = world.portal_table.entry(previous + offset, observer.position + offset)
 	if link.is_empty():
+		return
+	if link["world_id"] == observer.world_id:
+		var error := await _relocate(session, observer, worlds, send, link["position"])
+		if not error.is_empty():
+			_send(send, session, "portal.failed", {"world_id": observer.world_id, "code": error})
 		return
 	observer.portal_pending = true
 	observer.direction = Vector2.ZERO
@@ -243,10 +250,9 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 		var store: Store = _stores[id]
 		var wanted: Dictionary = interests.get(id, {})
 		var world = worlds.world(id)
-		if store.city != null and world.city_state != store.city_state:
-			var overlay := CityOverlay.new()
-			overlay.compose(store.terrain, _city_content[id], world.city_state)
-			var changed := store.replace_city(overlay, world.city_state)
+		var update := store.refresh(world, _city_content.get(id, {}))
+		if update.has("changed"):
+			var changed: Dictionary = update["changed"]
 			for session in _observers:
 				var observer: Observer = _observers[session]
 				if observer.world_id != id:
@@ -278,7 +284,7 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 			var was_ready := observer.ready
 			observer.step(store, TICK)
 			if transfer.is_valid() and was_ready and observer.ready and previous.distance_to(observer.position) <= 1.5:
-				_portal_entry(session, observer, worlds, previous, transfer)
+				_portal_entry(session, observer, worlds, previous, transfer, send)
 		# Stream only desired chunks. No client can request arbitrary coordinates.
 		for coordinate in observer.sent.keys():
 			if not observer.wanted.has(coordinate):
@@ -307,13 +313,58 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 
 
 func _publish_city(session: RefCounted, store: Store, id: String, send: Callable) -> void:
-	if store.city == null:
-		return
 	var markers: Dictionary = {}
-	for key in store.city.markers:
-		var marker: Dictionary = store.city.markers[key]
-		markers[key] = {"position": _position(marker["position"]), "service": marker["service"], "name": marker["name"]}
-	_send(send, session, "city.changed", {"world_id": id, "markers": markers, "parcels": store.city.parcels, "exits": store.city.exits})
+	if store.city != null:
+		for key in store.city.markers:
+			var marker: Dictionary = store.city.markers[key]
+			markers[key] = {"position": _position(marker["position"]), "service": marker["service"], "name": marker["name"]}
+	for site in store.terrain.exterior.sites:
+		var active := store.completed.has(site["event"])
+		var airport: bool = site.has("arrival")
+		if active and not airport:
+			continue
+		var label := "Complete dungeon" if site.has("objective") else "Secure camp"
+		if airport:
+			label = "Travel by air" if active else "Build linked airports"
+		markers[site["id"]] = {"position": _position(site.get("objective", site["marker"])), "service": "site", "name": label}
+	_send(send, session, "city.changed", {"world_id": id, "markers": markers, "parcels": store.city.parcels if store.city != null else {}, "exits": store.city.exits if store.city != null else []})
+
+
+func interact_site(session: RefCounted, worlds: RefCounted, send: Callable) -> String:
+	var observer: Observer = _observers.get(session)
+	if observer == null or not observer.ready or observer.portal_pending:
+		return "not_exploring"
+	var id := observer.world_id
+	var store: Store = _stores[id]
+	var world = worlds.world(id)
+	for site in store.terrain.exterior.sites:
+		if observer.position.distance_to(site.get("objective", site["marker"])) > 4.0:
+			continue
+		var event: String = site["event"]
+		if world.completed.has(event):
+			if not site.has("arrival"):
+				continue
+			return await _relocate(session, observer, worlds, send, site["arrival"])
+		if event == "grand":
+			var result: Dictionary = await worlds.complete_grand_dungeon(id)
+			if result.has("error"):
+				return result["error"]
+		if await worlds.complete_site(id, event) != OK:
+			return "storage_unavailable"
+		return ""
+	return "interaction_out_of_range"
+
+
+func _relocate(session: RefCounted, observer: Observer, worlds: RefCounted, send: Callable, arrival: Vector3) -> String:
+	var id := observer.world_id
+	observer.portal_pending = true
+	observer.direction = Vector2.ZERO
+	observer.jump = false
+	var error: String = await worlds.travel(session.account_id, id, arrival, true)
+	if error.is_empty() and _observers.get(session) == observer:
+		_reset(session, observer, _stores[id], id, send, arrival)
+	observer.portal_pending = false
+	return error
 
 
 func construction(session: RefCounted, world: RefCounted, params: Dictionary, build: bool) -> Dictionary:
@@ -323,7 +374,7 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	if not observer.ready or observer.world_id != world.definition.id:
 		return {"error": "not_exploring"}
 	var store: Store = _stores[observer.world_id]
-	if store.city == null:
+	if not _city_content.has(observer.world_id) or store.city == null:
 		return {"error": "unknown_city"}
 	if store.city_state != world.city_state:
 		return {"error": "city_update_pending"}

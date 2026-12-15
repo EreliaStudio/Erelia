@@ -49,6 +49,8 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 	if error == OK:
 		for id in _worlds:
 			_worlds[id].city_state = _state.city_state(id)
+			_worlds[id].completed = _state.events(id)
+			_worlds[id].exit_open = _state.is_unlocked(_worlds[id].following_id)
 	return error
 
 
@@ -116,7 +118,19 @@ func seed_for(world_id: String) -> String:
 	return _worlds[world_id].definition.seed
 
 
-func travel(account_id: String, destination: String, arrival: Vector3) -> String:
+func complete_site(world_id: String, site: String) -> Error:
+	if not _worlds.has(world_id) or not is_unlocked(world_id) or site.is_empty():
+		return ERR_INVALID_PARAMETER
+	var current := _worlds[world_id]
+	if current.completed.has(site):
+		return OK
+	var error := await _state.record_site(world_id, site)
+	if error == OK:
+		current.completed[site] = true
+	return error
+
+
+func travel(account_id: String, destination: String, arrival: Vector3, local: bool = false) -> String:
 	var member := player(account_id)
 	if member == null:
 		return "unknown_player"
@@ -124,7 +138,7 @@ func travel(account_id: String, destination: String, arrival: Vector3) -> String
 		return "unknown_world"
 	if not _state.is_unlocked(destination):
 		return "world_locked"
-	if absi(_order.find(destination) - _order.find(member.world_id)) != 1:
+	if absi(_order.find(destination) - _order.find(member.world_id)) != (0 if local else 1):
 		return "invalid_transition"
 	if _pending.has(account_id):
 		return "travel_pending"
@@ -137,10 +151,11 @@ func travel(account_id: String, destination: String, arrival: Vector3) -> String
 		return "storage_unavailable"
 	if player(account_id) != member:
 		return "disconnected"
-	_worlds[member.world_id].members.erase(account_id)
-	member.world_id = destination
 	member.saved_position = arrival
-	_worlds[destination].members[account_id] = member
+	if not local:
+		_worlds[member.world_id].members.erase(account_id)
+		member.world_id = destination
+		_worlds[destination].members[account_id] = member
 	return ""
 
 
@@ -166,6 +181,7 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 	_unlock_pending = false
 	if result != OK:
 		return {"error": "storage_unavailable"}
+	_worlds[world_id].exit_open = true
 	return {"unlocked": next}
 
 

@@ -7,6 +7,9 @@ const EARTHWORK := 3
 const MAX_RISE := 6
 const MAX_VISITS := 60000
 
+var landings: Dictionary = {}
+var existing: Dictionary = {}
+var _rejected: Dictionary = {}
 var _bounds: Rect2i
 var _ceiling: int
 var _sample: Callable
@@ -26,6 +29,7 @@ func plan(size: Vector3i, sample: Callable, start: Vector2i, finish: Vector2i, w
 	_sample = sample
 	_blocked = blocked
 	_radius = width / 2
+	_rejected.clear()
 	_samples.clear()
 	_pads.clear()
 	_heap.clear()
@@ -46,7 +50,14 @@ func plan(size: Vector3i, sample: Callable, start: Vector2i, finish: Vector2i, w
 			var result := _search(start, finish, allowed, tile)
 			if not result.has("error"):
 				return result
-	return _search(start, finish, {}, 16)
+	for retry in range(8):
+		var result := _search(start, finish, {}, 16)
+		if not result.has("conflict"):
+			return result
+		# A hairpin may overlap the preceding ramp. Exclude only the
+		# offending approach so another turn can still reach this landing.
+		_rejected[result["conflict"]] = true
+	return {"error": "conflicting_road_surface"}
 
 
 func _column(point: Vector2i) -> Dictionary:
@@ -59,6 +70,12 @@ func _column(point: Vector2i) -> Dictionary:
 
 
 func _profile(point: Vector2i, height: int, orientation: int = -1) -> Dictionary:
+	if landings.has(point) and (height != landings[point] or orientation != -1):
+		return {}
+	if existing.has(point):
+		var prior: Dictionary = existing[point]
+		if prior["height"] != height or prior["orientation"] != orientation:
+			return {}
 	var natural := _column(point)
 	var surface := int(natural.get("height", 0))
 	var bottom := int(natural.get("bottom", 0))
@@ -155,13 +172,37 @@ func _estimate(a: Vector2i, b: Vector2i) -> int:
 	return (absi(a.x - b.x) + absi(a.y - b.y)) * 10
 
 
+# A landing shared by two flights cannot turn back into the previous
+# sloping rows. Permit a switchback after clearing the full lane width.
+func _overlaps_flight(from: Vector2i, to: Vector2i, previous: Dictionary) -> bool:
+	var step := to - from
+	var flight := step.length_squared() > 1
+	var cursor := from
+	for i in range(2 * _radius + 1):
+		if not previous.has(cursor):
+			return false
+		var prior: Vector2i = previous[cursor]
+		var incoming := cursor - prior
+		var was_flight := incoming.length_squared() > 1
+		if (flight or was_flight) and incoming.x * step.x + incoming.y * step.y < 0:
+			return true
+		if was_flight:
+			break
+		cursor = prior
+	return false
+
+
 func _relax(from: Vector2i, to: Vector2i, finish: Vector2i, cost: int, distance: Dictionary, previous: Dictionary) -> void:
+	if not _rejected.is_empty() and _rejected.has(Vector4i(from.x, from.y, to.x, to.y)):
+		return
 	var total := int(distance[from]) + cost
 	if total >= int(distance.get(to, 2147483647)):
 		return
+	if _overlaps_flight(from, to, previous):
+		return
 	distance[to] = total
 	previous[to] = from
-	_push(to, total + _estimate(to, finish), _estimate(to, finish))
+	_push(to, total + 2 * _estimate(to, finish), _estimate(to, finish))
 
 
 func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dictionary:
@@ -185,7 +226,7 @@ func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dicti
 		for point: Vector2i in segment["columns"]:
 			var profile: Dictionary = segment["columns"][point]
 			if columns.has(point) and columns[point] != profile:
-				return {"error": "conflicting_road_surface"}
+				return {"error": "conflicting_road_surface", "conflict": Vector4i(a.x, a.y, b.x, b.y)}
 			columns[point] = profile
 	return {"centers": centers, "columns": columns}
 

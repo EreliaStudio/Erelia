@@ -79,6 +79,7 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	_router.register("exploration.enter", _enter_exploration)
 	_router.register("exploration.input", _exploration_input)
 	_router.register("city.open", _city_open)
+	_router.register("site.interact", _site_interact)
 	_router.register("city.build", _city_build)
 	var result := _listener.listen(port, address)
 	if result != OK:
@@ -171,6 +172,19 @@ func _exploration_input(account_id: String, id: String, params: Dictionary) -> D
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	var error := _exploration.input(session, params)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _site_interact(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null or not params.is_empty():
+		return Protocol.failure(id, "invalid_interaction", "Expected an in-world interaction.")
+	_portal_transfers += 1
+	var error := await _exploration.interact_site(session, _worlds, _send)
+	_portal_transfers -= 1
+	if not error.is_empty():
+		return Protocol.failure(id, error, "Site interaction failed.")
+	_broadcast(_catalog_notification())
+	return Protocol.response(id, {})
 
 
 func _city_open(account_id: String, id: String, params: Dictionary) -> Dictionary:

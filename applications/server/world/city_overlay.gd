@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const RoadOverlay = preload("res://shared/voxel/road_overlay.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
@@ -78,9 +79,18 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			var lot := State.rectangle(buildings[id], Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE)
 			var reference := Definition.building_prefab(definition, id, State.level(state, id), terrain.seed)
 			var prefab: Dictionary = content["prefabs"][reference]
-			if lots.size() > 1:
-				_entry_path(prefab, lot, int(_parcel_levels[lot]))
+			_entry_path(prefab, lot, int(_parcel_levels[lot]))
 			_place(prefab, lot, id, interactions.get(id, {}), int(_parcel_levels[lot]))
+		if lots.size() == 1:
+			var access := Access.plan(_columns, _bounds, elevation, _sample, _road_height)
+			var front := Vector2i(hall.get_center().x, hall.position.y)
+			access.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.point.distance_squared_to(front) < b.point.distance_squared_to(front))
+			if not access.is_empty():
+				var gate: Vector2i = access[0]["point"]
+				var edge := Vector2i(gate.x, front.y)
+				_ground(Rect2i(front, Vector2i.ONE).expand(edge).grow(1).intersection(hall), "voxels/dirt-block.json", elevation)
+				_ground(Rect2i(edge, Vector2i.ONE).expand(gate).grow(1).intersection(hall), "voxels/dirt-block.json", elevation)
+				_build_access(access[0])
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
 			var routes: Array[Dictionary] = []
@@ -269,6 +279,8 @@ func _compile_columns() -> void:
 static func apply(bytes: PackedByteArray, coordinate: Vector3i, patch: Dictionary) -> PackedByteArray:
 	if patch.is_empty() or bytes.size() != Chunk.BYTE_COUNT:
 		return bytes
+	if patch.has("road"):
+		bytes = RoadOverlay.apply(bytes, patch["road"])
 	for point: Vector2i in patch["columns"]:
 		var profile: Dictionary = patch["columns"][point]
 		var height: int = profile["height"]

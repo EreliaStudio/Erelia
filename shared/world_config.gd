@@ -10,7 +10,7 @@ static func create(id: String, label: String) -> Dictionary:
 
 
 static func validate(data: Variant) -> String:
-	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10) + int(data.has("city_prefabs")) + int(data.has("city_definition")):
+	if not data is Dictionary or data.get("version") != 1 or data.size() != (11 if data.get("generator") == "floating" else 10) + int(data.has("city_prefabs")) + int(data.has("city_definition")) + int(data.has("camps")):
 		return "Invalid World configuration schema."
 	if not JsonFile.valid_id(data.get("id")) or not JsonFile.valid_name(data.get("name")):
 		return "Invalid World ID or name."
@@ -24,6 +24,8 @@ static func validate(data: Variant) -> String:
 	for dimension in size:
 		if not (dimension is int or dimension is float) or dimension != int(dimension) or dimension < 1 or dimension > 65536:
 			return "Dimensions must be integers between 1 and 65536."
+	if size[1] > 256 or not (data.get("camps", 0) is int or data.get("camps", 0) is float) or data.get("camps", 0) != int(data.get("camps", 0)) or int(data.get("camps", 0)) < 0 or int(data.get("camps", 0)) > 64:
+		return "Invalid world height or camp count."
 	if data["generator"] == "floating":
 		var island_error := validate_islands(data.get("islands"), size)
 		if not island_error.is_empty():

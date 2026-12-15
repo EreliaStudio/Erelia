@@ -13,13 +13,16 @@
     "biomes/forest-region.json"
   ],
   "prefabs": {},
-  "minor_dungeons": [],
-  "grand_dungeon": "",
+  "minor_dungeons": [
+    "dungeons/ruins.json"
+  ],
+  "grand_dungeon": "dungeons/ruins.json",
   "islands": {
     "count": 1,
     "altitude": 48,
     "depth": 32,
     "relief": 12,
     "roughness": 0.18
-  }
+  },
+  "camps": 1
 }
