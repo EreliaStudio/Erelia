@@ -182,6 +182,14 @@ func _road_landings() -> bool:
 	var raised := func(_x: int, _z: int) -> Dictionary: return {"height": 23, "bottom": 2}
 	if not Access._road_landing({}, bounds, raised, center, 20) or Access._road_landing({}, bounds, raised, center, 19):
 		return false
+	var approach_gap := func(x: int, _z: int) -> Dictionary:
+		return {"height": 0, "bottom": 0} if x == center.x + 1 else {"height": 20, "bottom": 2}
+	if not Access._route({}, bounds, 20, approach_gap, center, Vector2i.RIGHT).is_empty():
+		return false
+	var approach_cut := func(x: int, _z: int) -> Dictionary:
+		return {"height": 30 if x == center.x + 1 else 20, "bottom": 2}
+	if not Access._route({}, bounds, 20, approach_cut, center, Vector2i.RIGHT).is_empty():
+		return false
 	var shallow := func(_x: int, _z: int) -> Dictionary: return {"height": 22, "bottom": 20}
 	if Access._road_landing({}, bounds, shallow, center, 20) or Access._road_landing({}, bounds, flat, Vector2i(1, 24), 20):
 		return false
