@@ -1,9 +1,9 @@
 # World assembly and exterior roads
 
 WorldTerrain resolves the seeded island layout and biome samplers before chunk
-requests. The server and Content Studio reserve space for the town, place
-adjacent-world portals, select supported camp and dungeon entrances, and pair
-airports on neighboring islands. The island planner uses column metadata.
+requests. The server and Content Studio reserve space for the town, pair
+airports on neighboring islands, place adjacent-world portals with feasible
+approaches, and select supported camp and dungeon entrances. The island planner uses column metadata.
 Dungeon interiors use separate empty rectangles inside the same finite World.
 Only the occupied cells, reserved columns, and travel destinations are needed
 before streaming starts.
@@ -32,6 +32,32 @@ before streaming starts.
   carry no site ID, coordinates or destination. Grand Dungeon completion opens
   the next World for all players. Ordinary local transfers do not unlock it.
 
+## Progression portal placement
+
+Portal candidates retain their biome-selected prefab, supported natural
+footprint, safe arrival and five-wide external landing. All four rotations
+are ranked toward the local route anchor and tested with the same detailed
+road planner used for construction. The immutable anchor is the actual
+first Guild Hall access for towns, or the initial spawn for cityless worlds.
+A remote island is eligible only through an allocated airport pair and a
+supported local path from its parent airport to the reachable network.
+No ground route is searched across island boundaries.
+
+The seeded placement search allows up to 8,192 geometric samples and 48
+detailed route-planner calls. It prefers the configured separation, tries
+alternative disjoint pairs when needed, and reports a failure when no
+viable pair is found within the budget. The proof checks full-width pads,
+ramp rows and compatible shared surfaces. The selected columns are kept as
+exclusions for later exterior sites and city parcels; they do not activate
+roads or air travel. Road construction still follows the saved progression
+and the actual current town access. An exhausted search is not proof that
+the terrain has no possible layout.
+
+The portal layout and the airport-first site allocation can change
+coordinates compared with older generator versions. Use a fresh database
+when testing this revision; existing absolute player coordinates and saved
+road history are not migrated by this change.
+
 ## Roads
 
 The layout graph samples up to 128 by 128 points. Its corridors guide a
@@ -57,8 +83,12 @@ and importing the project.
     godot --headless --script tests/world_assembly_test.gd
     godot --headless --script tests/road_route_test.gd
     godot --headless --script tests/portal_table_test.gd
+    godot --headless --script tests/portal_layout_test.gd
 
-The integration test drives a server observer at known interaction points.
+The portal layout test exercises narrow passages, alternate rotations,
+multiple seeds, cramped layouts, paired and unreachable airports, and
+city growth and cityless road connectivity. The integration test drives
+a server observer at known interaction points.
 For actual client movement, run the network suite. On a graphical desktop,
 run the following explicitly to generate evidence.
 
