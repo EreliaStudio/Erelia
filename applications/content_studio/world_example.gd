@@ -80,12 +80,11 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		if level == 0:
 			continue
 		var previous := Overlay.new()
-		if id != Definition.HALL:
-			previous.compose(terrain, content, state, bool(options.get("walls", true)), true)
-			_assemble(options, terrain, previous, state, catalog)
-			cost = Layout.parcel_cost(terrain, elevation, previous.road_footprint())
+		previous.compose(terrain, content, state, bool(options.get("walls", true)), true)
+		_assemble(options, terrain, previous, state, catalog)
+		cost = Layout.parcel_cost(terrain, elevation, previous.road_footprint())
 		var candidate := State.set_level(state, content["data"], hall, bounds, id, level, cost, Streets.TERRACED_GAP if terrain.floating else 4)
-		if id != Definition.HALL and candidate.has("state"):
+		if candidate.has("state"):
 			candidate["state"]["road_history"] = previous.growth_history()
 		if candidate.has("error"):
 			return {"error": "%s: %s" % [id, candidate["error"]]}

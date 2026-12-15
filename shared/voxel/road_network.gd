@@ -60,6 +60,8 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 			_set_closed_landing(site["access"], radius, true)
 	for parcel in city.parcels.values():
 		_reserved.append(Rect2i(parcel.position[0], parcel.position[1], parcel.size[0], parcel.size[1]))
+	if city.hall_footprint.has_area() and city.parcels.is_empty():
+		_reserved.append(city.hall_footprint)
 	var hall: Dictionary = city.parcels.get("guild-hall", {})
 	if int(hall.get("level", 0)) >= 2:
 		material = "voxels/stone-block.json"
@@ -88,7 +90,7 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 			gates.append(endpoint)
 		else:
 			rejected_gates.append(endpoint)
-	if gates.is_empty() and not hall.is_empty():
+	if gates.is_empty() and city.hall_footprint.has_area():
 		issues.append("town: no_supported_road_endpoint (candidates: %s)" % [str(rejected_gates)])
 	if start == spawn and not gates.is_empty():
 		start = gates[0]

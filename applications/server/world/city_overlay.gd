@@ -20,6 +20,7 @@ var street_links: Array[Dictionary] = []
 var unconnected_lots := 0
 var wall_metrics: Dictionary = {}
 var exterior_roads: Dictionary = {}
+var hall_footprint := Rect2i()
 var road_history: Dictionary = {}
 var road_snapshot: Dictionary = {}
 var _pending_enclosure: Dictionary = {}
@@ -83,11 +84,13 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 		return _sample.call(x, z)
 	var initial: Vector3 = terrain.spawn()
 	var hall := Layout.hall_site(_bounds, Vector2i(floori(initial.x), floori(initial.z)))
+	hall_footprint = hall
 	spawn = initial
 	if not hall.has_area():
 		return
 	if state.get("buildings", {}).has(Definition.HALL):
 		hall = State.rectangle(state["buildings"][Definition.HALL], Layout.HALL_SIZE)
+		hall_footprint = hall
 	var center := hall.get_center()
 	elevation = clampi(Layout.parcel_elevation(hall, _sample, int(initial.y)), 4, _dimensions.y - 1)
 	var buildings: Dictionary = state.get("buildings", {})
@@ -97,6 +100,18 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 		var cart := Rect2i(center - Vector2i(5, 5), Vector2i(11, 11))
 		_ground(cart, "voxels/grass-block.json", elevation)
 		_place(content["prefabs"]["cart"], hall, "cart", interactions.get("cart", {}), elevation)
+		# Camps may be connected before the Hall exists. Use the same approach
+		# as the future building and keep its reserved footprint road-free.
+		if not terrain.portals.is_empty() or not terrain.exterior.sites.is_empty():
+			var future = get_script().new()
+			var planned := State.set_level(State.initial(), definition, hall, _bounds, Definition.HALL, 1)
+			future.compose(terrain, content, planned["state"], false, true)
+			exits.assign(future.exits)
+			var profiles: Dictionary = future.exterior_access_profiles()
+			for point: Vector2i in profiles:
+				if not hall.has_point(point):
+					_access_columns[point] = profiles[point]
+		_restore_local_roads()
 	else:
 		var lots: Array[Rect2i] = []
 		for id in buildings:
@@ -117,6 +132,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			var prefab: Dictionary = content["prefabs"][reference]
 			_entry_path(prefab, lot, int(_parcel_levels[lot]))
 			_place(prefab, lot, id, interactions.get(id, {}), int(_parcel_levels[lot]))
+		_restore_local_roads()
 		if lots.size() == 1:
 			var access := Access.plan(_columns, _bounds, elevation, route_sample, _road_height, compatible)
 			var front := Vector2i(hall.get_center().x, hall.position.y)
@@ -130,7 +146,6 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
 			var routes: Array[Dictionary] = []
-			_restore_local_roads()
 			# Access planning is identical whether the wall geometry is emitted or not.
 			var outline: Dictionary = {}
 			var clear_outline := false

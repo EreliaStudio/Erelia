@@ -159,11 +159,79 @@ func _run() -> void:
 	if not await _round_trips(stream, worlds, sites.sites):
 		_fail("dungeon return or immediate retrigger")
 		return
+	if not await _permanent_growth(actual.store, worlds, path, content):
+		_fail("permanent road geometry during construction, progression or restart")
+		return
 	stream.shutdown(worlds)
 	worlds.flush_positions()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("COASTAL_WORLD_TEST_PASSED")
 	quit()
+
+
+func _preserves(previous: Dictionary, next: Dictionary) -> bool:
+	for point in previous:
+		if not next.has(point) or previous[point] != next[point]:
+			print("ROAD_PROFILE_CHANGED ", point, " prior=", previous[point], " next=", next.get(point))
+			return false
+	return true
+
+
+func _permanent_growth(store: RefCounted, worlds: Registry, path: String, content: Dictionary) -> bool:
+	var terrain = store.terrain
+	var world := worlds.world("world-1")
+	var state := Example.State.initial()
+	var previous: CityOverlay = store.city
+	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
+	var hall := previous.hall_footprint
+	# All roads built before the Hall must already avoid its future parcel.
+	if hall.has_area() and Example.Layout.intersects_road(hall, previous.exterior_roads):
+		return false
+	for stage in [["guild-hall", 1], ["forge", 1], ["guild-hall", 2], ["workshop", 1], ["mage-tower", 1], ["forge", 2], ["workshop", 2], ["mage-tower", 2]]:
+		var cost := Example.Layout.parcel_cost(terrain, previous.elevation, previous.road_footprint())
+		var candidate := Example.State.set_level(state, content["data"], hall, bounds, stage[0], stage[1], cost, Example.Streets.TERRACED_GAP)
+		if candidate.has("error"):
+			print("GROWTH_FAILED ", stage, " ", candidate)
+			return false
+		state = candidate["state"]
+		state["road_history"] = previous.growth_history()
+		# Use the actual persistent state and the live asynchronous overlay refresh.
+		if await worlds.save_city("world-1", state) != OK:
+			return false
+		while store.city_state != world.city_state:
+			store.refresh(world, content)
+			await process_frame
+		var next: CityOverlay = store.city
+		if not _preserves(previous.exterior_roads, next.exterior_roads) or not _preserves(previous.exterior_access_profiles(), next.exterior_access_profiles()):
+			print("GROWTH_CHANGED ", stage)
+			return false
+		if next.unconnected_lots != 0:
+			return false
+		for id in next.parcels:
+			if not previous.parcels.has(id):
+				var lot := Example.State.rectangle(state["buildings"][id], Example.Layout.HALL_SIZE if id == "guild-hall" else Example.Layout.BUILDING_SIZE)
+				if Example.Layout.intersects_road(lot, previous.exterior_roads):
+					return false
+		previous = next
+	# Progression extends the same network without moving existing lanes.
+	if await worlds.complete_site("world-1", "dungeon-0") != OK:
+		return false
+	while store.completed != world.completed:
+		store.refresh(world, content)
+		await process_frame
+	var active: CityOverlay = store.city
+	if not _preserves(previous.exterior_roads, active.exterior_roads) or not _preserves(previous.exterior_access_profiles(), active.exterior_access_profiles()):
+		return false
+	# Reopen the real saved database and rebuild from the saved city and event order.
+	var restored := Registry.new()
+	if restored.initialize(ROOT + "/servers/official.json", path, "coastal", SEED) != OK:
+		return false
+	var saved := restored.world("world-1")
+	var rebuilt := CityOverlay.new()
+	rebuilt.compose(terrain, content, saved.city_state, true, true)
+	var roads := Example.Roads.new()
+	roads.build(terrain, rebuilt, saved.completed, saved.exit_open)
+	return roads.issues.is_empty() and rebuilt.exterior_roads == active.exterior_roads and rebuilt.exterior_access_profiles() == active.exterior_access_profiles() and rebuilt.road_snapshot == active.road_snapshot
 
 
 func _progression_roads(terrain: RefCounted, roads: RefCounted, completed: Array) -> bool:

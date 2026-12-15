@@ -508,12 +508,11 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	if CityState.level(state, CityDefinition.HALL) > 0:
 		hall = CityState.rectangle(state["buildings"][CityDefinition.HALL], Layout.HALL_SIZE)
 	var elevation := store.city.elevation
-	var growing := id != CityDefinition.HALL and CityState.level(state, id) == 0
-	if growing and (store.completed != world.completed or store.exit_open != world.exit_open):
+	if store.completed != world.completed or store.exit_open != world.exit_open:
 		return {"error": "stale_construction"}
 	var cost := Layout.parcel_cost(store.terrain, elevation, store.city.road_footprint())
 	var candidate := CityState.construct(state, definition, hall, bounds, id, cost, Streets.TERRACED_GAP if store.terrain.floating else 4)
-	if growing and candidate.has("state"):
+	if candidate.has("state"):
 		candidate["state"]["road_history"] = store.city.growth_history()
 	return candidate
 
