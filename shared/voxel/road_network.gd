@@ -76,11 +76,11 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		issues.append("town: no_supported_road_endpoint (candidates: %s)" % [str(rejected_gates)])
 	if start == spawn and not gates.is_empty():
 		start = gates[0]
+	var active_accesses: Array[Vector2i] = []
 	if _trees.is_empty():
 		_attach(start, 5, "origin")
-	var active_accesses: Array[Vector2i] = []
-	if start in gates and not _trees.is_empty():
-		active_accesses.append(start)
+		if start in gates and not _trees.is_empty():
+			active_accesses.append(start)
 	if not _trees.is_empty() and not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
 		# Prefer an access already served by the immutable road network,
 		# then a short new connection. Break ties deterministically.
