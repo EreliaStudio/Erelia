@@ -7,6 +7,8 @@ var name: String
 var account_id: String
 var authenticating := false
 var request_pending := false
+var preparing_exploration := false
+var deferred_requests: Array[Dictionary] = []
 var opened := false
 var created_at := Time.get_ticks_msec()
 var rate_start := created_at
