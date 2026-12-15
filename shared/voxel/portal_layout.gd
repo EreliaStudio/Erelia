@@ -18,7 +18,7 @@ const CLEARANCE := 2
 static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable(), trigger_refs: Array[String] = [PORTAL_VOXEL], approach: Approach = null) -> Dictionary:
 	var portals: Array[Dictionary] = []
 	if previous.is_empty() and following.is_empty():
-		return {"portals": portals}
+		return {"portals": portals, "approach_columns": {}}
 	if not previous.is_empty() and previous == following:
 		return {"error": "Duplicate portal destinations."}
 	if not sample.is_valid() or not is_finite(separation) or separation < 0.0:
