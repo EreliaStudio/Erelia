@@ -14,6 +14,21 @@ const SEED := "wild-coast"
 var _chunks: Dictionary = {}
 
 
+# Studio uses preview-only destination IDs. The physical portal layout,
+# including biome prefab, trigger cells, arrival and orientation, must match.
+func _same_portal_geometry(actual: Array, preview: Array) -> bool:
+	if actual.size() != preview.size():
+		return false
+	for i in range(actual.size()):
+		var a: Dictionary = actual[i].duplicate()
+		var b: Dictionary = preview[i].duplicate()
+		a.erase("destination")
+		b.erase("destination")
+		if a != b:
+			return false
+	return true
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -43,7 +58,7 @@ func _run() -> void:
 	if terrain.dimensions != Vector3i(4800, 256, 4800) or not actual.store.chunks.is_empty():
 		_fail("expected metadata only for 300 by 300 chunks")
 		return
-	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links or terrain.portals != preview.terrain.portals or terrain.portal_approach_columns != preview.terrain.portal_approach_columns or terrain.portal_approach_routes != preview.terrain.portal_approach_routes:
+	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links or not _same_portal_geometry(terrain.portals, preview.terrain.portals) or terrain.portal_approach_columns != preview.terrain.portal_approach_columns or terrain.portal_approach_routes != preview.terrain.portal_approach_routes:
 		_fail("server and Studio disagree")
 		return
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
