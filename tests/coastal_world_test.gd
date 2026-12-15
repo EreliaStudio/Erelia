@@ -64,6 +64,9 @@ func _run() -> void:
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
 		_fail("incomplete site layout")
 		return
+	if actual.store.city == null or not _visible_sites(terrain, actual.store.city.exterior_roads, []):
+		_fail("new server must publish camp roads without completion")
+		return
 	if not _portal_access(preview):
 		_fail("progression portal blocked in final town and road chunks")
 		return
@@ -81,7 +84,7 @@ func _run() -> void:
 	# Preserve the initial camp roads during every town growth step, as
 	# the live server does; do not build a mature city over a roadless map.
 	var locked_overlay: CityOverlay = earlier.overlay
-	var camp: Example.Roads = earlier.roads
+	var camp = earlier.roads
 	if not _progression_roads(earlier.terrain, camp, []):
 		_fail("initial camps must be connected without completed events")
 		return
@@ -112,8 +115,8 @@ func _run() -> void:
 	if not _road_network({"terrain": earlier.terrain, "roads": unlocked_roads}):
 		_fail("incomplete network after replaying the saved history")
 		return
-	for point in camp.columns:
-		if unlocked_roads.columns.get(point) != camp.columns[point]:
+	for point in partial.columns:
+		if unlocked_roads.columns.get(point) != partial.columns[point]:
 			_fail("opening the portal replaced an earlier road")
 			return
 	var restored := Example.Roads.new()
@@ -184,16 +187,46 @@ func _progression_roads(terrain: RefCounted, roads: RefCounted, completed: Array
 		elif not RoadChecks.route_geometry(route, roads.columns):
 			print("PROGRESSION invalid geometry: ", id, " centers=", centers.size())
 			return false
+	# Every visible route must be part of one connected coastal network.
+	if roads.routes.is_empty():
+		return false
+	var pending: Array = roads.routes.duplicate()
+	var reached: Dictionary = {pending[0]["centers"][0]: true}
+	while not pending.is_empty():
+		var remaining: Array = []
+		for route: Dictionary in pending:
+			var connected := false
+			for center: Vector2i in route["centers"]:
+				if reached.has(center):
+					connected = true
+					break
+			if connected:
+				for center: Vector2i in route["centers"]:
+					reached[center] = true
+			else:
+				remaining.append(route)
+		if remaining.size() == pending.size():
+			print("PROGRESSION disconnected road network")
+			return false
+		pending = remaining
+	for site: Dictionary in terrain.exterior.sites:
+		if (str(site["id"]).begins_with("camp-") or site["id"] in completed) and not reached.has(site["access"]):
+			print("PROGRESSION unreachable access: ", site["id"])
+			return false
+	return _visible_sites(terrain, roads.columns, completed)
+
+
+func _visible_sites(terrain: RefCounted, columns: Dictionary, completed: Array) -> bool:
 	for site: Dictionary in terrain.exterior.sites:
 		var expected: bool = str(site["id"]).begins_with("camp-") or site["id"] in completed
 		var access: Vector2i = site["access"]
-		if roads.columns.has(access) != expected:
+		if columns.has(access) != expected:
 			print("PROGRESSION incorrect access visibility: ", site["id"], " expected=", expected, " at=", access)
 			return false
-		if expected and not _road_pad(roads.columns, access, site["origin"].y, 1):
+		if expected and not _road_pad(columns, access, site["origin"].y, 1):
 			print("PROGRESSION incomplete access pad: ", site["id"], " at=", access)
 			return false
-	if roads.columns.has(terrain.portals[0]["access"]):
+	if columns.has(terrain.portals[0]["access"]):
 		print("PROGRESSION locked exit landing visible")
 		return false
 	return true
