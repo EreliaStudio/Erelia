@@ -93,6 +93,10 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	if start == spawn and not gates.is_empty():
 		start = gates[0]
 	var active_accesses: Array[Vector2i] = []
+	# A restored hidden trunk must not turn the locked portal into a
+	# candidate junction when reconnecting a growing town.
+	if finish.x >= 0 and not unlocked:
+		_set_closed_landing(finish, 2, true)
 	if _trees.is_empty():
 		_attach(start, 5, "origin")
 		if start in gates and not _trees.is_empty():
@@ -120,6 +124,7 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	# a valid origin or an existing network has been established.
 	if not _trees.is_empty():
 		if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
+			_set_closed_landing(finish, 2, false)
 			_attach(finish, 5, "forward")
 		if finish.x >= 0 and not unlocked:
 			# Other branches may use the shared approach, but cannot reach
