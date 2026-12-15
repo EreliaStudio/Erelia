@@ -45,6 +45,13 @@ No ground route is searched across island boundaries. Airport access pads
 are five cells wide, supported at the authored floor height and entirely
 outside the building footprint. Both placement and construction preserve
 the pad grade, including when a three-wide secondary road meets it.
+The authored path from arrival to the exterior must also have solid floor
+and standing clearance. Proven centerlines are retained without publishing
+any road. On activation, the road network first revalidates a matching
+segment against current obstacles, island boundaries, landings and saved
+profiles; if it is no longer usable, it searches for an alternative.
+An airport serving a five-wide progression route retains that width, while
+unrelated secondary connections remain three cells wide.
 
 The seeded placement search allows up to 8,192 geometric samples and 48
 detailed route-planner calls. It prefers the configured separation, tries
