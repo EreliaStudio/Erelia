@@ -8,6 +8,8 @@ const DEFAULT_PREFAB := "prefabs/world-portal.json"
 const PORTAL_VOXEL := "voxels/portal.json"
 const SAMPLE_COUNT := 512
 const FALLBACK_COUNT := 8192
+const ALTERNATIVE_COUNT := 64
+const ALTERNATIVE_ROUTES := 12
 const CLEARANCE := 2
 
 
@@ -30,6 +32,8 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		return {"error": "World is too small for the portal prefab."}
 	var random := RandomNumberGenerator.new()
 	random.seed = (seed + ":portals").hash()
+	var pair_required := not previous.is_empty() and not following.is_empty()
+	var alternatives: Array[Dictionary] = []
 	var first: Dictionary = {}
 	var first_proof: Dictionary = {}
 	var second: Dictionary = {}
@@ -49,6 +53,8 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	for attempt in range(FALLBACK_COUNT):
 		if approach.exhausted() or (attempt == SAMPLE_COUNT and not second.is_empty()):
 			break
+		if pair_required and not first.is_empty() and second.is_empty() and approach.remaining() <= ALTERNATIVE_ROUTES:
+			break
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
 		var selected := prefab
 		var site_anchor := anchor
@@ -58,13 +64,23 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			site_anchor = Prefab.coordinate(selected["anchor"])
 			origin = column - Vector2i(site_anchor.x, site_anchor.z)
 		var pivot := origin + Vector2i(site_anchor.x, site_anchor.z)
-		for site in _oriented_sites(selected, pivot, dimensions, sample, base_sample, reserved, toward):
+		var oriented := _oriented_sites(selected, pivot, dimensions, sample, base_sample, reserved, approach.target_for(pivot))
+		if pair_required and alternatives.size() < ALTERNATIVE_COUNT:
+			for site in oriented:
+				if alternatives.size() >= ALTERNATIVE_COUNT:
+					break
+				alternatives.append(site)
+		for site in oriented:
+			if approach.exhausted():
+				break
 			if first.is_empty():
 				var proof := approach.connect(site)
 				if proof.is_empty():
 					continue
 				first = site
 				first_proof = proof
+				break
+			if pair_required and second.is_empty() and approach.remaining() <= ALTERNATIVE_ROUTES:
 				break
 			var footprint: Rect2i = site["access_area"]
 			var first_footprint: Rect2i = first["access_area"]
@@ -86,13 +102,47 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			break
 	if first.is_empty():
 		return {"error": "No supported portal with a feasible road approach found within the placement search budget."}
-	if not previous.is_empty() and not following.is_empty() and second.is_empty():
-		return {"error": "No second disjoint portal with a feasible road approach found within the placement search budget."}
+	if pair_required and second.is_empty():
+		var pair := _alternative_pair(alternatives, approach)
+		if pair.is_empty():
+			return {"error": "No second disjoint portal with a feasible road approach found within the placement search budget."}
+		first = pair["first"]
+		second = pair["second"]
+		second_proof = pair["proof"]
 	if not previous.is_empty():
 		portals.append(_portal("backward", previous, first, trigger_refs))
 	if not following.is_empty():
 		portals.append(_portal("forward", following, first if previous.is_empty() else second, trigger_refs))
 	return {"portals": portals, "approach_columns": second_proof.get("columns", first_proof.get("columns", {}))}
+
+
+# The first viable site can occupy a bottleneck in a cramped world. Try
+# other geometrically disjoint pairs, farthest first, within the same budget.
+static func _alternative_pair(candidates: Array[Dictionary], approach: Approach) -> Dictionary:
+	var pairs: Array[Array] = []
+	for i in range(candidates.size()):
+		var a: Rect2i = candidates[i]["access_area"]
+		for j in range(i + 1, candidates.size()):
+			var b: Rect2i = candidates[j]["access_area"]
+			if not a.grow(1).intersects(b):
+				pairs.append([i, j, Vector2(a.get_center()).distance_squared_to(Vector2(b.get_center()))])
+	pairs.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[2] > b[2] or (a[2] == b[2] and (a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))))
+	var proofs: Dictionary = {}
+	for pair in pairs:
+		if approach.exhausted():
+			break
+		var first := candidates[pair[0]]
+		if not proofs.has(pair[0]):
+			proofs[pair[0]] = approach.connect(first)
+		var proof: Dictionary = proofs[pair[0]]
+		if proof.is_empty():
+			continue
+		var second := candidates[pair[1]]
+		var combined := approach.connect(second, first, proof)
+		if not combined.is_empty():
+			return {"first": first, "second": second, "proof": combined}
+	return {}
 
 
 # Rotate the whole authored envelope around its anchor, including markers.
