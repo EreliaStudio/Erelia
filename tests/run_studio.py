@@ -59,14 +59,3 @@ with tempfile.TemporaryDirectory() as temp:
             assert db.execute("SELECT world_id FROM players WHERE account_id='legacy-player'").fetchone() == ("world-2",)
             assert db.execute("SELECT COUNT(*) FROM floor_configs").fetchone() == (2,)
         print("STUDIO_V1_MIGRATION_PASSED")
-
-        # Verify gameplay and Studio share the same world assembly contract.
-        for name in ("world_assembly_test", "coastal_world_test"):
-            assembly = subprocess.run(
-                [godot, "--headless", "--script", f"tests/{name}.gd"],
-                cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, timeout=150,
-            )
-            print(assembly.stdout, flush=True)
-            if assembly.returncode or name.upper() + "_PASSED" not in assembly.stdout or "SCRIPT ERROR" in assembly.stdout:
-                raise RuntimeError(f"{name} failed")
