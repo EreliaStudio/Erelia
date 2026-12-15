@@ -161,6 +161,9 @@ func _initialize() -> void:
 	if not _supported_junction_search():
 		_fail("invalid wide junctions must not exhaust the route search budget")
 		return
+	if not _widen_registered_center():
+		_fail("a registered narrow center must not count as a five-wide connection")
+		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)
 
@@ -254,6 +257,35 @@ func _supported_junction_search() -> bool:
 		if roads.columns[point] != prior[point]:
 			return false
 	return true
+
+
+func _widen_registered_center() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var a := Vector2i(12, 40)
+	var b := Vector2i(36, 40)
+	var narrow := Route.new().plan(roads._terrain.dimensions, roads._terrain.column_sampler(), a, b, 3)
+	if narrow.has("error"):
+		return false
+	roads.columns = narrow["columns"]
+	roads._trees[0] = narrow["centers"].duplicate()
+	# Persisted trees can contain repeated junction centers.
+	roads._trees[0].append(a)
+	roads.routes.append({"id": "camp-0", "centers": narrow["centers"], "width": 3})
+	var prior := roads.columns.duplicate(true)
+	roads._attach(a, 5, "town")
+	if not roads.issues.is_empty() or roads.routes.size() != 2 or roads.routes.back()["width"] != 5:
+		return false
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			if not roads.columns.has(a + Vector2i(x, z)):
+				return false
+	for point in prior:
+		if roads.columns[point] != prior[point]:
+			return false
+	# A second request is idempotent and must not add another link.
+	roads._attach(a, 5, "town")
+	return roads.issues.is_empty() and roads.routes.size() == 2
 
 
 func _fail(message: String) -> void:
