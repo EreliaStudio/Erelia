@@ -37,9 +37,21 @@ func _run() -> void:
 		_fail("wall visibility changes road profiles, topology or saved history")
 		return
 	var terrain = active.terrain
-	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals or initial.terrain.portal_approach_columns != terrain.portal_approach_columns or initial.terrain.portal_approach_routes != terrain.portal_approach_routes:
-		_fail("unstable sites or initial roads")
+	if initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals or initial.terrain.portal_approach_columns != terrain.portal_approach_columns or initial.terrain.portal_approach_routes != terrain.portal_approach_routes:
+		_fail("unstable sites")
 		return
+	if initial.roads.columns.is_empty() or not initial.roads.issues.is_empty():
+		_fail("missing initial camp network")
+		return
+	for site: Dictionary in initial.terrain.exterior.sites:
+		if str(site["id"]).begins_with("camp-") and not initial.roads.columns.has(site["access"]):
+			_fail("camp road missing before completion")
+			return
+	for route: Dictionary in initial.roads.routes:
+		var id: String = route["id"]
+		if id.begins_with("dungeon-") or id == "grand" or id == "forward":
+			_fail("progression road published before completion")
+			return
 	if terrain.exterior.links.size() != 4 or terrain.exterior.sites.size() != 7 or not terrain.exterior.issues.is_empty():
 		_fail("expected camp, two dungeons and two paired air links")
 		return
