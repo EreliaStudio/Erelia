@@ -3,6 +3,8 @@ extends SceneTree
 const Studio = preload("res://applications/content_studio/studio.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Config = preload("res://shared/world_config.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
 
 const OUTPUT := "res://build/world-biome-exports/"
 const SEED := "preview-seed"
@@ -14,7 +16,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	if DisplayServer.get_name() == "headless":
+	var metadata_only := "--metadata-only" in OS.get_cmdline_user_args()
+	if not metadata_only and DisplayServer.get_name() == "headless":
 		_fail("Graphical rendering is required.")
 		return
 	var chunks := 1024
@@ -40,6 +43,8 @@ func _run() -> void:
 			independent_seeds = true
 		elif argument == "--city-closeup":
 			city_closeup = true
+		elif argument == "--metadata-only":
+			continue
 		else:
 			_fail("Unknown archive argument: " + argument)
 			return
@@ -65,7 +70,9 @@ func _run() -> void:
 		# Shared seeds preserve a baseline comparison; independent seeds
 		# exercise distinct coastlines and terrain layouts.
 		data["biomes"] = ["biomes/" + file]
-		var options := {"vegetation": decorated, "natural_prefabs": decorated, "city": true, "walls": true}
+		if chunks == 300:
+			data["islands"]["outline"] = "coastal"
+		var options := {"role": 0, "portals": true, "roads": true, "vegetation": decorated, "natural_prefabs": decorated, "city": true, "walls": true}
 		var scenario := Example.compose("res://content", data, world_seed, LEVELS, options)
 		if scenario.has("error"):
 			_fail(file + ": " + str(scenario["error"]))
@@ -73,6 +80,15 @@ func _run() -> void:
 		scenario["world"] = data
 		scenario["configuration"] = options.duplicate(true)
 		scenario["configuration"]["levels"] = LEVELS
+		if metadata_only:
+			var terrain: Terrain = scenario["terrain"]
+			var spawn := terrain.spawn()
+			if terrain.dimensions != Vector3i(chunks * Chunk.SIDE, Example.PREVIEW_HEIGHT, chunks * Chunk.SIDE) or scenario["overlay"].parcels.size() != 4 or spawn.y <= 0:
+				_fail("Incomplete world metadata " + file)
+				return
+			count += 1
+			print("BIOME_METADATA ", file)
+			continue
 		await panel.render_archive(scenario, city_closeup)
 		var filename := file.get_basename() + ".png"
 		var path := OUTPUT + filename
@@ -105,6 +121,10 @@ func _run() -> void:
 		await process_frame
 	if count != (6 if selected_biome.is_empty() else 1):
 		_fail("Expected requested biome definitions.")
+		return
+	if metadata_only:
+		print("WORLD_BIOME_METADATA_PASSED")
+		quit(0)
 		return
 	var manifest_name := "manifest.json" if selected_biome.is_empty() else selected_biome + "-manifest.json"
 	var output := FileAccess.open(OUTPUT + manifest_name, FileAccess.WRITE)

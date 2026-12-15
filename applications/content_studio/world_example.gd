@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Roads = preload("res://shared/voxel/road_network.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
@@ -37,7 +38,10 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 	var catalog := Chunk.catalog(root)
 	if catalog.has("error"):
 		return catalog
-	var world := WorldDefinition.new(config["id"], config["name"], server_seed, config)
+	# First-floor previews must use the server floor ID, even when the
+	# selected generation template has a different ID.
+	var floor_id: String = "world-1" if options.get("role", -1) == 0 else config["id"]
+	var world := WorldDefinition.new(floor_id, config["name"], server_seed, config)
 	var terrain := Terrain.new()
 	var error := terrain.configure(root, config, world.seed, catalog)
 	if not error.is_empty():
@@ -48,12 +52,16 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		if not bool(options.get("vegetation" if vegetation else "natural_prefabs", true)):
 			excluded[reference] = true
 	terrain.prepared["excluded_prefabs"] = excluded
+	if options.has("portals") or options.has("roads"):
+		error = _place_sites(root, config, options, terrain)
+		if not error.is_empty():
+			return {"error": error}
 	var spawn := terrain.spawn()
 	var overlay := Overlay.new()
 	if not bool(options.get("city", true)):
 		overlay.spawn = spawn
 		overlay.elevation = int(spawn.y)
-		return {"terrain": terrain, "overlay": overlay, "state": State.initial(), "catalog": catalog, "seed": world.seed}
+		return _assemble(options, terrain, overlay, State.initial(), catalog)
 	var content := Definition.for_world(root, config)
 	if content.has("error"):
 		return content
@@ -62,9 +70,8 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 	if not hall.has_area():
 		return {"error": "World is too small for a town."}
 	var state := State.initial()
-	var sample := terrain.column_sampler()
 	var elevation := clampi(int(spawn.y), 4, terrain.dimensions.y - 1)
-	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
+	var cost := Layout.parcel_cost(terrain, elevation)
 	var order: Array = content["data"]["buildings"].keys()
 	order.erase(Definition.HALL)
 	order.push_front(Definition.HALL)
@@ -72,12 +79,46 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		var level := int(levels.get(id, 0))
 		if level == 0:
 			continue
+		var previous := Overlay.new()
+		if id != Definition.HALL:
+			previous.compose(terrain, content, state, bool(options.get("walls", true)), true)
+			_assemble(options, terrain, previous, state, catalog)
+			cost = Layout.parcel_cost(terrain, elevation, previous.road_footprint())
 		var candidate := State.set_level(state, content["data"], hall, bounds, id, level, cost, Streets.TERRACED_GAP if terrain.floating else 4)
+		if id != Definition.HALL and candidate.has("state"):
+			candidate["state"]["road_history"] = previous.growth_history()
 		if candidate.has("error"):
 			return {"error": "%s: %s" % [id, candidate["error"]]}
 		state = candidate["state"]
-	overlay.compose(terrain, content, state, bool(options.get("walls", true)))
-	return {"terrain": terrain, "overlay": overlay, "state": state, "catalog": catalog, "seed": world.seed}
+	overlay.compose(terrain, content, state, bool(options.get("walls", true)), true)
+	return _assemble(options, terrain, overlay, state, catalog)
+
+
+static func _place_sites(root: String, config: Dictionary, options: Dictionary, terrain: Terrain) -> String:
+	var settings := config.duplicate(true)
+	settings["camps"] = int(options.get("camps", config.get("camps", 0)))
+	if options.has("dungeons"):
+		var pool: Array = config["minor_dungeons"]
+		settings["minor_dungeons"] = []
+		for i in range(int(options["dungeons"])):
+			settings["minor_dungeons"].append("dungeons/ruins.json" if pool.is_empty() else pool[i % pool.size()])
+	var role := int(options.get("role", 1))
+	return terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", options.get("city", true), options.get("portals", true))
+
+
+static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, state: Dictionary, catalog: Dictionary) -> Dictionary:
+	var roads := Roads.new()
+	if options.has("portals") or options.has("roads"):
+		var events: Dictionary = {}
+		if options.get("completed", false):
+			for site in terrain.exterior.sites:
+				events[site["event"]] = true
+		if options.get("roads", true):
+			roads.build(terrain, overlay, events, options.get("portal", "Closed") == "Open")
+		else:
+			terrain.exterior.apply_airports(overlay, events)
+	overlay.finish_walls({})
+	return {"terrain": terrain, "overlay": overlay, "state": state, "catalog": catalog, "seed": terrain.seed, "roads": roads}
 
 
 # Column envelopes are the large-scale view; never instantiate the million
@@ -92,12 +133,14 @@ static func columns(overlay: Overlay) -> Dictionary:
 
 
 static func city_region(terrain: Terrain, overlay: Overlay, profiles: Dictionary) -> Rect2i:
-	if overlay.patches.is_empty():
+	if overlay.parcels.is_empty() and overlay.markers.is_empty():
 		return Rect2i()
 	var region := Rect2i(Vector2i(floori(overlay.spawn.x), floori(overlay.spawn.z)), Vector2i.ONE)
 	for point: Vector2i in profiles:
 		region = region.expand(point)
 	for coordinate: Vector3i in overlay.patches:
+		if overlay.patches[coordinate]["columns"].is_empty():
+			continue
 		region = region.merge(Rect2i(Vector2i(coordinate.x, coordinate.z) * Chunk.SIDE, Vector2i(Chunk.SIDE, Chunk.SIDE)))
 	return region.grow(12).intersection(Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z))
 
@@ -328,11 +371,21 @@ static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2
 	return result
 
 
-static func city_meshes(root: String, overlay: Overlay, references: Array, origin: Vector3) -> Dictionary:
+static func city_meshes(root: String, overlay: Overlay, references: Array, origin: Vector3, terrain: Terrain = null) -> Dictionary:
 	var groups: Dictionary = {}
+	var edits: Dictionary = {}
+	if terrain != null:
+		edits = terrain.exterior.patches.duplicate(true)
+		edits.merge(terrain._portal_patches, true)
 	for coordinate: Vector3i in overlay.patches:
-		for index in overlay.patches[coordinate]["cells"]:
-			var code := int(overlay.patches[coordinate]["cells"][index])
+		var patch: Dictionary = overlay.patches[coordinate]
+		if not edits.has(coordinate):
+			edits[coordinate] = {}
+		edits[coordinate].merge(patch.get("road", {}), true)
+		edits[coordinate].merge(patch["cells"], true)
+	for coordinate: Vector3i in edits:
+		for index in edits[coordinate]:
+			var code := int(edits[coordinate][index])
 			if code <= 0:
 				continue
 			var n := int(index)

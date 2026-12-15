@@ -19,7 +19,9 @@ var _world_id := LineEdit.new()
 var _world_name := LineEdit.new()
 var _world_seed := LineEdit.new()
 var _generator := OptionButton.new()
+var _camp_count := SpinBox.new()
 var _dimensions: Array[SpinBox] = []
+var _coast := CheckBox.new()
 var _islands := VBoxContainer.new()
 var _island_fields: Dictionary = {}
 var _preview_seed := LineEdit.new()
@@ -107,12 +109,21 @@ func _ready() -> void:
 	for axis in range(3):
 		var dimension := SpinBox.new()
 		dimension.min_value = 1
-		dimension.max_value = 65536
+		dimension.max_value = 256 if axis == 1 else 65536
 		dimension.size_flags_horizontal = SIZE_EXPAND_FILL
 		dimension.value_changed.connect(func(_value: float) -> void: _changed())
 		sizes.add_child(dimension)
 		_dimensions.append(dimension)
+	var camps := HBoxContainer.new()
+	right.add_child(camps)
+	_label(camps, "Camp count")
+	_camp_count.max_value = 64
+	_camp_count.value_changed.connect(func(_value: float) -> void: _changed())
+	camps.add_child(_camp_count)
 	right.add_child(_islands)
+	_coast.text = "Indented coastline"
+	_coast.toggled.connect(func(_value: bool) -> void: _changed())
+	_islands.add_child(_coast)
 	for key in ["count", "altitude", "depth", "relief", "roughness"]:
 		var row := HBoxContainer.new()
 		_islands.add_child(row)
@@ -266,9 +277,11 @@ func _render_world() -> void:
 	_world_id.editable = _world_file.is_empty()
 	_world_name.text = _world["name"]
 	_world_seed.text = _world["seed"]
+	_camp_count.value = _world.get("camps", 0)
 	_generator.select(["flat", "biome", "floating"].find(_world["generator"]))
 	_islands.visible = _generator.selected == 2
 	var island_settings: Dictionary = _world.get("islands", WorldConfig.island_defaults())
+	_coast.button_pressed = island_settings.get("outline", "") == "coastal"
 	for key in _island_fields:
 		_island_fields[key].value = island_settings[key]
 	for i in range(3):
@@ -310,6 +323,8 @@ func _default_city_prefabs() -> void:
 func _collect_world() -> Dictionary:
 	var data := WorldConfig.create(_world_id.text, _world_name.text)
 	data["seed"] = _world_seed.text
+	if _camp_count.value > 0 or _world.has("camps"):
+		data["camps"] = int(_camp_count.value)
 	data["generator"] = _generator.get_item_text(_generator.selected)
 	data["size"] = [int(_dimensions[0].value), int(_dimensions[1].value), int(_dimensions[2].value)]
 	data["biomes"] = _split(_references["biomes"].text)
@@ -326,6 +341,8 @@ func _collect_world() -> Dictionary:
 		var settings: Dictionary = {}
 		for key in _island_fields:
 			settings[key] = _island_fields[key].value if key == "roughness" else int(_island_fields[key].value)
+		if _coast.button_pressed:
+			settings["outline"] = "coastal"
 		data["islands"] = settings
 	return data
 

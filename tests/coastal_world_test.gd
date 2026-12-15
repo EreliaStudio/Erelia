@@ -1,0 +1,217 @@
+extends SceneTree
+
+const Example = preload("res://applications/content_studio/world_example.gd")
+const Registry = preload("res://applications/server/world/world_registry.gd")
+const Stream = preload("res://applications/server/world/exploration_stream.gd")
+const Session = preload("res://applications/server/session.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const Drop = preload("res://shared/voxel/dungeon_drop.gd")
+const ROOT := "res://content"
+const SEED := "wild-coast"
+var _chunks: Dictionary = {}
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	if not _drop_connections():
+		_fail("ordinary multi-floor drop connections")
+		return
+	var path := "user://coastal-%d.sqlite3" % Time.get_ticks_usec()
+	var worlds := Registry.new()
+	if worlds.initialize(ROOT + "/servers/official.json", path, "coastal", SEED) != OK or await worlds.join("test", "Coastal") != OK:
+		_fail("world registry")
+		return
+	var world := worlds.world("world-1")
+	var stream := Stream.new()
+	if not stream.configure(ROOT).is_empty():
+		_fail("server catalog")
+		return
+	var actual := stream._store(world)
+	var levels := {"guild-hall": 2, "forge": 2, "workshop": 2, "mage-tower": 2}
+	var preview := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": true, "portal": "Open", "completed": true})
+	if actual.has("error") or preview.has("error"):
+		_fail(str(actual.get("error", preview.get("error"))))
+		return
+	var terrain = actual.store.terrain
+	var sites = terrain.exterior
+	if terrain.dimensions != Vector3i(4800, 256, 4800) or not actual.store.chunks.is_empty():
+		_fail("expected metadata only for 300 by 300 chunks")
+		return
+	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links:
+		_fail("server and Studio disagree")
+		return
+	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
+		_fail("incomplete site layout")
+		return
+	if not preview.roads.issues.is_empty() or preview.roads.routes.size() != 18:
+		_fail("expected one main road and 17 branches")
+		return
+	for site in sites.sites:
+		if not preview.roads.columns.has(site.access):
+			_fail("unconnected site " + site.id)
+			return
+	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": false})
+	if earlier.has("error"):
+		_fail(earlier.error)
+		return
+	var camp := Example.Roads.new()
+	camp.build(earlier.terrain, earlier.overlay, {"camp-0": true}, false)
+	if camp.columns.is_empty() or not camp.issues.is_empty() or not camp.columns.has(sites.sites[0].access):
+		_fail("missing first camp road")
+		return
+	for route in camp.routes:
+		if route.id == "forward":
+			_fail("exit road published while locked")
+			return
+	for point in camp.columns:
+		if preview.roads.columns.get(point) != camp.columns[point]:
+			_fail("opening the portal replaced an earlier road")
+			return
+	var counts: Array[int] = []
+	var interiors: Array[Rect2i] = []
+	for site in sites.sites:
+		if not _walkable(terrain, Vector3i(site.marker.floor())):
+			_fail("blocked approach " + site.id)
+			return
+		if site.id.begins_with("camp-"):
+			continue
+		for area in interiors:
+			if area.grow(80).intersects(site.interior):
+				_fail("adjacent interiors within streaming radius")
+				return
+		interiors.append(site.interior)
+		counts.append(site.rooms)
+		if not _connected(terrain, site):
+			_fail("disconnected or blocked dungeon " + site.id)
+			return
+	if counts != [7, 9, 10, 12, 24]:
+		_fail("room counts")
+		return
+	for link in sites.links:
+		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != terrain.codes["voxels/portal.json"] + (3 if link.id.ends_with("-out") else 0):
+			_fail("unsafe gate " + link.id)
+			return
+	if not await _round_trips(stream, worlds, sites.sites):
+		_fail("dungeon return or immediate retrigger")
+		return
+	stream.shutdown(worlds)
+	worlds.flush_positions()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	print("COASTAL_WORLD_TEST_PASSED")
+	quit()
+
+
+func _drop_connections() -> bool:
+	var room := {"clear_rim": true, "clear_landing": true, "footprint": {Vector2i.ZERO: true, Vector2i.RIGHT: true, Vector2i.RIGHT * 2: true}}
+	var rooms: Array[Dictionary] = [
+		{"room": room, "level": 0, "origin": Vector2i.ZERO, "turns": 0},
+		{"room": room, "level": 4, "origin": Vector2i.ZERO, "turns": 0},
+		{"room": room, "level": 0, "origin": Vector2i(10, 10), "turns": 0}]
+	var occupied: Dictionary = {}
+	for index in range(rooms.size()):
+		var entry := rooms[index]
+		for tile: Vector2i in room.footprint:
+			occupied[Vector3i(entry.origin.x + tile.x, entry.level, entry.origin.y + tile.y)] = index
+	occupied[Vector3i(2, 2, 0)] = -1
+	var drops := Drop.find_all(rooms, occupied)
+	if drops.size() != 2:
+		return false
+	for drop in drops:
+		if drop.from != 1 or drop.targets != [0] or drop.top.y != 4 or drop.bottom.y != 0:
+			return false
+	return true
+
+
+func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
+	var session := Session.new(WebSocketPeer.new())
+	session.account_id = "test"
+	var send := func(_session: RefCounted, _message: Dictionary) -> void: pass
+	var world := worlds.world("world-1")
+	if not stream.enter(session, world, Chunk.catalog(ROOT)["revision"], send, null, worlds).is_empty():
+		return false
+	var observer = stream._observers[session]
+	for site in sites:
+		if not site.has("interior"):
+			continue
+		var inside: Vector3i = site.gate
+		for source: Vector3i in [site.origin, inside]:
+			var destination: Vector3i = inside if source == site.origin else site.origin
+			var arrival := Vector3(destination) + (Vector3(2.5, 0, 0.5) if destination == inside else Vector3(0.5, 0, -1.5))
+			observer.motion.position = Vector3(source) + Vector3(0.5, 0, 0.5)
+			await stream._portal_entry(session, observer, worlds, observer.position + (Vector3.RIGHT if source == inside else Vector3.FORWARD) * 2, Callable(), send)
+			if observer.position != arrival or world.portal_table.at(arrival) != "" or worlds.is_unlocked("world-2"):
+				return false
+	return true
+
+
+func _connected(terrain: RefCounted, site: Dictionary) -> bool:
+	var graph: Dictionary = site.connections
+	var queue: Array[int] = [0]
+	var reached := {0: true}
+	while not queue.is_empty():
+		var room: int = queue.pop_back()
+		for next: int in graph[room]:
+			if not graph.has(next):
+				return false
+			if not reached.has(next):
+				reached[next] = true
+				queue.append(next)
+	if reached.size() != site.rooms:
+		return false
+	var falls: Dictionary = {}
+	for drop in site.drops:
+		var top: Vector3i = drop.top
+		var bottom: Vector3i = drop.bottom
+		if top.y <= bottom.y or not _walkable(terrain, bottom):
+			return false
+		for x in range(-1, 2):
+			for z in range(-1, 2):
+				for y in range(bottom.y, top.y + 2):
+					if _cell(terrain, Vector3i(top.x + x, y, top.z + z)) != 0:
+						return false
+		for direction: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			falls[top + direction * 2] = bottom
+	# Flood actual generated chunk cells from the arrival marker.
+	var start: Vector3i = site.gate + Vector3i.RIGHT * 2
+	var pending: Array[Vector3i] = [start]
+	var visited := {start: true}
+	while not pending.is_empty():
+		var p: Vector3i = pending.pop_back()
+		if falls.has(p) and not visited.has(falls[p]):
+			visited[falls[p]] = true
+			pending.append(falls[p])
+		for direction: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			for dy in [0, 1, -1]:
+				var next := p + direction + Vector3i.UP * int(dy)
+				if visited.has(next):
+					break
+				if site.interior.has_point(Vector2i(next.x, next.z)) and _walkable(terrain, next):
+					visited[next] = true
+					pending.append(next)
+					break
+	var levels: Dictionary = {}
+	for chamber in site.chambers:
+		if not visited.has(chamber.access) or chamber.center.y != site.gate.y + chamber.floor * 7:
+			print(site.id, " inaccessible ", chamber)
+			return false
+		levels[chamber.floor] = true
+	return levels.size() == site.floors and visited.has(Vector3i(site.objective.floor()))
+
+
+func _walkable(terrain: RefCounted, p: Vector3i) -> bool:
+	return _cell(terrain, p + Vector3i.DOWN) != 0 and _cell(terrain, p) == 0 and _cell(terrain, p + Vector3i.UP) == 0
+
+
+func _cell(terrain: RefCounted, p: Vector3i) -> int:
+	var key := Chunk.coordinate(Vector3(p))
+	if not _chunks.has(key):
+		_chunks[key] = terrain.generate(key)
+	return Chunk.cell(_chunks[key], p - key * Chunk.SIDE)
+
+
+func _fail(reason: String) -> void:
+	push_error(reason)
+	quit(1)

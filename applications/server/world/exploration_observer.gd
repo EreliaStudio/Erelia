@@ -15,6 +15,7 @@ var jump := false
 var last_input := 0
 var ready := false
 var recover_after_edit := false
+var portal_pending := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
 var last_safe: Variant
@@ -36,6 +37,7 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	jump = false
 	ready = false
 	recover_after_edit = false
+	portal_pending = false
 	last_safe = null
 	wanted.clear()
 	sent.clear()
@@ -91,6 +93,8 @@ func _spawn(store: Store) -> void:
 
 
 func input(value: Vector2, jumping: bool) -> void:
+	if portal_pending:
+		return
 	direction = value.limit_length(1.0)
 	jump = jump or jumping
 	last_input = Time.get_ticks_msec()

@@ -1,0 +1,239 @@
+extends RefCounted
+
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const Visibility = preload("res://shared/voxel/road_visibility.gd")
+const Layout = preload("res://shared/voxel/road_layout.gd")
+const Route = preload("res://shared/voxel/road_route.gd")
+const Overlay = preload("res://shared/voxel/road_overlay.gd")
+
+var columns: Dictionary = {}
+var issues: Array[String] = []
+var routes: Array[Dictionary] = []
+var air_required: Array[int] = []
+var _landings: Dictionary = {}
+var _trees: Dictionary = {}
+var _reserved: Array[Rect2i] = []
+var _terrain: RefCounted
+var _layout := Layout.new()
+var material := "voxels/dirt-block.json"
+
+
+func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: bool) -> void:
+	_terrain = terrain
+	var initial: Vector3 = terrain.spawn()
+	var spawn := Vector2i(floori(initial.x), floori(initial.z))
+	var start := spawn
+	var finish := Vector2i(-1, -1)
+	for portal in terrain.portals:
+		var area: Rect2i = portal["footprint"]
+		var arrival: Vector3 = portal["arrival"]
+		var access: Vector2i = portal.get("access", Vector2i(floori(arrival.x), floori(arrival.z)))
+		_reserved.append(area)
+		for z in range(-2, 3):
+			for x in range(-2, 3):
+				_landings[access + Vector2i(x, z)] = int(arrival.y)
+		if portal["id"] == "backward":
+			start = access
+		elif unlocked or not events.is_empty():
+			finish = access
+	for site in terrain.exterior.sites:
+		_reserved.append(site["footprint"])
+		for z in range(-1, 2):
+			for x in range(-1, 2):
+				_landings[site["access"] + Vector2i(x, z)] = site["origin"].y
+	for parcel in city.parcels.values():
+		_reserved.append(Rect2i(parcel.position[0], parcel.position[1], parcel.size[0], parcel.size[1]))
+	var hall: Dictionary = city.parcels.get("guild-hall", {})
+	if int(hall.get("level", 0)) >= 2:
+		material = "voxels/stone-block.json"
+	var gates: Array[Vector2i] = []
+	for gate in city.exits:
+		var p := Vector2i(gate.position[0], gate.position[2])
+		gates.append(p + Vector2i(gate.direction[0], gate.direction[1]) * int(gate.length))
+	if gates.is_empty() and not hall.is_empty():
+		gates.append(Vector2i(hall.position[0] + 16, hall.position[1] - 3))
+	if start == spawn and not gates.is_empty():
+		start = gates[0]
+	_restore(city.road_history)
+	if _trees.is_empty():
+		_attach(start, 5, "origin")
+	if not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
+		# Prefer an access already served by the immutable road network,
+		# then a short new connection. Break ties deterministically.
+		gates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			var distance_a := _connection_distance(a, start)
+			var distance_b := _connection_distance(b, start)
+			if distance_a != distance_b:
+				return distance_a < distance_b
+			return a.y < b.y or (a.y == b.y and a.x < b.x))
+		for gate in gates:
+			var failures := issues.size()
+			_attach(gate, 5, "town")
+			if issues.size() == failures or gate == gates.back():
+				break
+			issues.pop_back()
+	if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
+		_attach(finish, 5, "forward")
+	# Replay completed branches in the server's persisted event order.
+	for event in events:
+		for site in terrain.exterior.sites:
+			if event == site["event"]:
+				_attach(site["access"], 3, site["id"])
+	city.road_snapshot = _snapshot()
+	if not unlocked and finish.x >= 0:
+		columns = Visibility.before_exit(routes, columns, finish)
+	city.exterior_roads = columns.duplicate()
+	city.finish_walls(columns)
+	terrain.exterior.apply_airports(city, events)
+	_protect_prefabs(terrain, city)
+	var edits := Overlay.compile(columns, terrain.codes, material) if not columns.is_empty() else {}
+	for coordinate in edits:
+		if not city.patches.has(coordinate):
+			city.patches[coordinate] = {"columns": {}, "cells": {}}
+		city.patches[coordinate]["road"] = edits[coordinate]
+	_terrain = null
+	for error in issues:
+		push_warning(error)
+
+
+func _connection_distance(point: Vector2i, fallback: Vector2i) -> int:
+	var island: int = _terrain.exterior.island(point)
+	if not _trees.has(island):
+		return point.distance_squared_to(fallback)
+	var distance := 9223372036854775807
+	for target: Vector2i in _trees[island]:
+		distance = mini(distance, point.distance_squared_to(target))
+	return distance
+
+
+# Serialize explicit coordinates rather than Vector2i dictionary keys.
+# Capture before visibility clipping so a locked exit keeps its planned route.
+func _snapshot() -> Dictionary:
+	var profiles: Array = []
+	for point: Vector2i in columns:
+		var profile: Dictionary = columns[point]
+		profiles.append([point.x, point.y, profile["height"], profile["orientation"], profile["base"], profile["natural"]])
+	var saved_routes: Array = []
+	for route in routes:
+		saved_routes.append({"id": route["id"], "width": route["width"], "centers": _encode_points(route["centers"])})
+	var trees: Array = []
+	for island in _trees:
+		trees.append([island, _encode_points(_trees[island])])
+	return {"profiles": profiles, "routes": saved_routes, "trees": trees}
+
+
+func _restore(history: Dictionary) -> void:
+	for row in history.get("profiles", []):
+		columns[Vector2i(int(row[0]), int(row[1]))] = {"height": int(row[2]), "orientation": int(row[3]), "base": int(row[4]), "natural": int(row[5])}
+	for route in history.get("routes", []):
+		routes.append({"id": str(route["id"]), "width": int(route["width"]), "centers": _decode_points(route["centers"])})
+	for row in history.get("trees", []):
+		var island := int(row[0])
+		_trees[island] = _decode_points(row[1])
+		if island != 0:
+			air_required.append(island)
+
+
+static func _encode_points(points: Array) -> Array:
+	var result: Array = []
+	for point: Vector2i in points:
+		result.append([point.x, point.y])
+	return result
+
+
+static func _decode_points(points: Array) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	for point in points:
+		result.append(Vector2i(int(point[0]), int(point[1])))
+	return result
+
+
+# Include neighboring chunks whose natural prefabs can cross the boundary.
+# Each vertical stack shares the same immutable horizontal exclusion mask.
+func _protect_prefabs(terrain: RefCounted, city: RefCounted) -> void:
+	if terrain.flat:
+		return
+	var masks: Dictionary = {}
+	var radius := int(terrain.prepared.get("radius", 0)) * 3
+	for p: Vector2i in columns:
+		for z in range(maxi(0, p.y - radius) / Chunk.SIDE, (p.y + radius) / Chunk.SIDE + 1):
+			for x in range(maxi(0, p.x - radius) / Chunk.SIDE, (p.x + radius) / Chunk.SIDE + 1):
+				var key := Vector2i(x, z)
+				if not masks.has(key):
+					masks[key] = {}
+				masks[key][p] = true
+	for key: Vector2i in masks:
+		for y in range(ceili(float(terrain.dimensions.y) / Chunk.SIDE)):
+			var coordinate := Vector3i(key.x, y, key.y)
+			if not city.patches.has(coordinate):
+				city.patches[coordinate] = {"columns": {}, "cells": {}}
+			city.patches[coordinate]["reserved"] = masks[key]
+
+
+func _blocked(p: Vector2i) -> bool:
+	for area in _reserved:
+		if area.has_point(p):
+			return true
+	return false
+
+
+func _on_apron(endpoint: Vector2i, p: Vector2i) -> bool:
+	for portal in _terrain.portals:
+		var area: Rect2i = portal["footprint"]
+		if area.has_point(endpoint) and area.has_point(p):
+			return true
+	return false
+
+
+func _attach(point: Vector2i, width: int, id: String) -> void:
+	var island: int = _terrain.exterior.island(point)
+	if not _trees.has(island):
+		_trees[island] = [point]
+		if island != 0:
+			air_required.append(island)
+		return
+	# Natural passage metadata is cached by the sampler. Bound its
+	# lifetime to this branch instead of retaining the entire network.
+	var sample: Callable = _terrain.column_sampler()
+	var targets: Array = _trees[island].duplicate()
+	if point in targets:
+		return
+	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return point.distance_squared_to(a) < point.distance_squared_to(b))
+	var error := ""
+	var attempts := 0
+	var last := Vector2i(-100, -100)
+	for target: Vector2i in targets:
+		if target.distance_squared_to(last) < 64:
+			continue
+		last = target
+		var corridor: Array = []
+		if point.distance_to(target) > 96:
+			if _layout.stride == 0:
+				_layout.configure(_terrain.dimensions, _terrain.column_sampler(false))
+			corridor = _layout.corridor(point, target).get("centers", [])
+		# Permit a landing to overlap an authored apron. Its prefab keeps
+		# priority over the road and is never cut or replaced by the route.
+		var blocked := func(p: Vector2i) -> bool:
+			if not _blocked(p):
+				return false
+			return not _on_apron(point, p) and not _on_apron(target, p)
+		var planner := Route.new()
+		planner.existing = columns
+		planner.landings = _landings
+		var result := planner.plan(_terrain.dimensions, sample, point, target, width, blocked, corridor)
+		if result.get("error", "") == "conflicting_road_surface":
+			result = planner.plan(_terrain.dimensions, sample, target, point, width, blocked, corridor)
+		error = result.get("error", "")
+		if error.is_empty():
+			for p: Vector2i in result["columns"]:
+				# Existing surfaces are immutable, even if another route widens
+				# or joins them. Retain the complete saved profile.
+				if not _blocked(p) and not columns.has(p):
+					columns[p] = result["columns"][p]
+			_trees[island].append_array(result["centers"])
+			routes.append({"id": id, "centers": result["centers"], "width": width})
+			return
+		attempts += 1
+		if attempts >= 4 or error == "road_search_budget_exhausted":
+			break
+	issues.append("%s at %s: %s" % [id, point, error])

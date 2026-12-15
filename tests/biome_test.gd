@@ -150,6 +150,15 @@ func _run() -> void:
 	if not Generator.generate(workspace, flat, "test", Vector3i(12, 16, 12))["placements"].is_empty():
 		_fail("zero probability")
 		return
+	var portal_biome := Biome.create("portal-biome")
+	portal_biome["portal_prefab"] = "prefabs/world-portal-wood.json"
+	if not Biome.validate(workspace, portal_biome).is_empty():
+		_fail("biome portal prefab validation")
+		return
+	portal_biome["portal_prefab"] = "prefabs/tree.json"
+	if Biome.validate(workspace, portal_biome).is_empty():
+		_fail("ordinary prefab accepted as portal")
+		return
 	var bad: Dictionary = forest["data"].duplicate(true)
 	bad["strata"][0]["materials"][0]["voxel"] = "voxels/missing.json"
 	if Biome.validate(workspace, bad).is_empty():

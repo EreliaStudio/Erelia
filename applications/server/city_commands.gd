@@ -8,6 +8,8 @@ const Layout = preload("res://applications/server/world/city_layout.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const Overlay = preload("res://applications/server/world/city_overlay.gd")
+const Roads = preload("res://shared/voxel/road_network.gd")
 
 const USAGE := "/cityManager setLevel <buildingId> <level> [cityId] | destroy <buildingId> [cityId] | list [cityId]"
 
@@ -101,6 +103,10 @@ func _set_level(world: RefCounted, state: Dictionary, definition: Dictionary, id
 	var error := terrain.configure(_root, world.definition.generation, world.definition.seed, catalog)
 	if not error.is_empty():
 		return {"error": "invalid_terrain"}
+	if id != Definition.HALL and target > 0 and State.level(state, id) == 0:
+		error = terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, true)
+		if not error.is_empty():
+			return {"error": "invalid_terrain"}
 	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	var spawn := terrain.spawn()
 	var hall := Layout.hall_site(bounds, Vector2i(floori(spawn.x), floori(spawn.z)))
@@ -108,8 +114,19 @@ func _set_level(world: RefCounted, state: Dictionary, definition: Dictionary, id
 		hall = State.rectangle(state["buildings"][Definition.HALL], Layout.HALL_SIZE)
 	var sample := terrain.column_sampler()
 	var elevation := clampi(int(sample.call(hall.get_center().x, hall.get_center().y)["height"]), 4, terrain.dimensions.y - 1)
-	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
-	return State.set_level(state, definition, hall, bounds, id, target, cost, Streets.TERRACED_GAP if terrain.floating else 4)
+	var growing := id != Definition.HALL and State.level(state, id) == 0
+	var previous := Overlay.new()
+	if growing:
+		var content := Definition.for_world(_root, world.definition.generation)
+		if content.has("error"):
+			return {"error": "invalid_city_content"}
+		previous.compose(terrain, content, state, true, true)
+		Roads.new().build(terrain, previous, world.completed, world.exit_open)
+	var cost := Layout.parcel_cost(terrain, elevation, previous.road_footprint())
+	var candidate := State.set_level(state, definition, hall, bounds, id, target, cost, Streets.TERRACED_GAP if terrain.floating else 4)
+	if growing and candidate.has("state"):
+		candidate["state"]["road_history"] = previous.growth_history()
+	return candidate
 
 
 func _failure(id: String, code: String) -> Dictionary:

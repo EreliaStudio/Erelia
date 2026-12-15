@@ -2,6 +2,15 @@ extends RefCounted
 
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 
+# Overlapping coastal regions in local island coordinates. A continuous
+# domain warp moves their shared shores without splitting their joins.
+const CAPES := [
+	Vector4(-0.02, 0.02, 0.60, 0.54), Vector4(-0.35, -0.31, 0.37, 0.30),
+	Vector4(-0.56, -0.58, 0.28, 0.36), Vector4(0.50, -0.15, 0.45, 0.21),
+	Vector4(0.73, -0.34, 0.21, 0.23), Vector4(0.25, 0.54, 0.27, 0.41),
+	Vector4(-0.51, 0.29, 0.41, 0.19), Vector4(0.13, -0.51, 0.16, 0.28)]
+var _coastal := false
+var _turns: Array[float] = []
 var dimensions: Vector3i
 var settings: Dictionary
 var seed: String
@@ -13,6 +22,8 @@ func configure(size: Vector3i, config: Dictionary, world_seed: String) -> void:
 	dimensions = size
 	settings = config.duplicate(true)
 	seed = world_seed
+	_coastal = settings.get("outline", "") == "coastal"
+	_turns.clear()
 	centers.clear()
 	radii.clear()
 	var grid := ceili(sqrt(float(settings["count"])))
@@ -23,7 +34,11 @@ func configure(size: Vector3i, config: Dictionary, world_seed: String) -> void:
 		var offset := Vector2(Generator._sample(seed + ":island-x", x, z) - 0.5,
 			Generator._sample(seed + ":island-z", x, z) - 0.5) * 0.08
 		centers.append((Vector2(x + 0.5, z + 0.5) + offset) * tile)
-		radii.append(tile * (0.32 + Generator._sample(seed + ":island-size", x, z) * 0.035))
+		if _coastal:
+			_turns.append(floorf(4 * Generator._sample(seed + ":rotation", x, z)) * PI / 2)
+			radii.append(tile * 0.43)
+		else:
+			radii.append(tile * (0.32 + Generator._sample(seed + ":island-size", x, z) * 0.035))
 
 
 func _scale() -> float:
@@ -46,6 +61,10 @@ func footprint(noise: FastNoiseLite, x: int, z: int) -> float:
 	var strength := 0.0
 	for i in range(centers.size()):
 		var offset := (Vector2(x + 0.5, z + 0.5) - centers[i]) / radii[i]
+		if _coastal:
+			if maxf(absf(offset.x), absf(offset.y)) < 1.07:
+				strength = maxf(strength, _coast(offset.rotated(_turns[i]), noise))
+			continue
 		var distance := offset.length()
 		var contour := noise.get_noise_2d(x, z)
 		if _scale() > 1.0:
@@ -56,6 +75,18 @@ func footprint(noise: FastNoiseLite, x: int, z: int) -> float:
 		var boundary := 1.0 + contour * float(settings["roughness"])
 		strength = maxf(strength, 1.0 - distance / boundary)
 	return strength
+
+
+func _coast(point: Vector2, noise: FastNoiseLite) -> float:
+	var p := point * 48.0
+	var warp := Vector2(noise.get_noise_2d(p.x, p.y), noise.get_noise_2d(p.x + 98, p.y - 143))
+	var local := point + warp.limit_length(1.0) * float(settings["roughness"]) * 0.33
+	var nearest := 1.0
+	for cape: Vector4 in CAPES:
+		var dx := (local.x - cape.x) / cape.z
+		var dz := (local.y - cape.y) / cape.w
+		nearest = minf(nearest, dx * dx + dz * dz)
+	return 1.0 - sqrt(nearest)
 
 
 func sample(graph: Dictionary, contexts: Dictionary, noise: Dictionary, x: int, z: int) -> Dictionary:

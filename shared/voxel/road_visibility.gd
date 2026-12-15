@@ -1,0 +1,40 @@
+extends RefCounted
+
+# A completed branch can join the future exit road. Reveal the common
+# approach only as far as the last active junction. Keep the final lane
+# profiles so opening the exit never requires regrading existing paths.
+static func before_exit(routes: Array[Dictionary], profiles: Dictionary, finish: Vector2i) -> Dictionary:
+	var main := -1
+	for i in range(routes.size()):
+		if routes[i]["id"] == "forward":
+			main = i
+			break
+	if main < 0:
+		return profiles
+	var centers: Array = routes[main]["centers"]
+	if centers.front() == finish:
+		centers.reverse()
+	var last := -1
+	for i in range(main + 1, routes.size()):
+		var branch: Array = routes[i]["centers"]
+		last = maxi(last, centers.find(branch.front()))
+		last = maxi(last, centers.find(branch.back()))
+	if last < 1:
+		routes.remove_at(main)
+	else:
+		centers.resize(last + 1)
+		routes[main]["id"] = "junction"
+	var visible: Dictionary = {}
+	for route in routes:
+		var radius := int(route["width"]) / 2
+		var previous: Vector2i = route["centers"].front()
+		for point: Vector2i in route["centers"]:
+			# A flight omits its intermediate ramp rows from the center list.
+			var lane := Rect2i(previous, Vector2i.ONE).merge(Rect2i(point, Vector2i.ONE)).grow(radius)
+			for z in range(lane.position.y, lane.end.y):
+				for x in range(lane.position.x, lane.end.x):
+					var cell := Vector2i(x, z)
+					if profiles.has(cell):
+						visible[cell] = profiles[cell]
+			previous = point
+	return visible

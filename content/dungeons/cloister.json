@@ -1,0 +1,18 @@
+{
+  "room_count": 10,
+  "rooms": [
+    "prefabs/room-hall.json",
+    "prefabs/room-crypt.json",
+    "prefabs/room-gallery.json"
+  ],
+  "end": "prefabs/room-end.json",
+  "sequence": [
+    "prefabs/room-hall.json",
+    "prefabs/room-gallery.json",
+    "prefabs/room-hall.json",
+    "prefabs/room-crypt.json",
+    "rooms/elbow.json",
+    "rooms/plaza.json"
+  ],
+  "floors": 2
+}

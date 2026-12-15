@@ -192,6 +192,9 @@ func _update_interest() -> void:
 			var altitude := mini(_center.y, floori(float(surface) / Chunk.SIDE))
 			for y in range(maxi(0, altitude - 2), mini(maximum.y, altitude + 2) + 1):
 				_wanted[Vector3i(x, y, z)] = true
+	for coordinate: Vector3i in _terrain.exterior.patches:
+		if absi(coordinate.x - _center.x) <= RADIUS and absi(coordinate.z - _center.z) <= RADIUS:
+			_wanted[coordinate] = true
 	for coordinate in _bytes.keys():
 		if not _wanted.has(coordinate):
 			_bytes.erase(coordinate)
@@ -221,7 +224,7 @@ func _request() -> void:
 		var patch: Dictionary = _overlay.patches.get(coordinate, {})
 		var result: Array = [PackedByteArray()]
 		var task := WorkerThreadPool.add_task(func() -> void:
-			result[0] = Overlay.apply(terrain.generate(coordinate), coordinate, patch))
+			result[0] = Overlay.apply(terrain.generate(coordinate, Callable(), patch.get("reserved", {})), coordinate, patch))
 		_pending[coordinate] = {"task": task, "result": result}
 
 

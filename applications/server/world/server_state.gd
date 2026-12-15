@@ -7,6 +7,7 @@ var _unlocked: Array[String] = []
 var _starting_world: String
 var _fingerprints: Dictionary
 var _plan: Dictionary
+var _events: Dictionary = {}
 var _cities: Dictionary = {}
 var _position_tasks: Dictionary = {}
 var _position_queue: Dictionary = {}
@@ -136,6 +137,14 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 	if not db.query("CREATE TABLE IF NOT EXISTS player_positions (account_id TEXT PRIMARY KEY NOT NULL REFERENCES players(account_id), world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id), x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL);"):
 		db.query("ROLLBACK;")
 		return ERR_CANT_CREATE
+	if not db.query("CREATE TABLE IF NOT EXISTS site_events (world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id), site TEXT NOT NULL, PRIMARY KEY(world_id,site));") or not db.query("SELECT world_id,site FROM site_events ORDER BY rowid;"):
+		db.query("ROLLBACK;")
+		return ERR_INVALID_DATA
+	_events.clear()
+	for row in db.query_result:
+		if not _events.has(row["world_id"]):
+			_events[row["world_id"]] = {}
+		_events[row["world_id"]][row["site"]] = true
 	if not db.query("CREATE TABLE IF NOT EXISTS city_states (world_id TEXT PRIMARY KEY NOT NULL REFERENCES unlocked_worlds(world_id), data TEXT NOT NULL);") or not db.query("SELECT world_id,data FROM city_states;"):
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
@@ -214,18 +223,21 @@ func restore_player(account_id: String) -> Dictionary:
 	return await _run(_restore.bind(account_id))
 
 
-func save_location(account_id: String, world_id: String) -> Error:
+func save_location(account_id: String, world_id: String, arrival: Vector3) -> Error:
+	if not arrival.is_finite():
+		return ERR_INVALID_PARAMETER
 	await _wait_positions(account_id)
-	var result := await _run(_save.bind(account_id, world_id))
+	var result := await _run(_save.bind(account_id, world_id, arrival))
 	return result["error"]
 
 
-func unlock(world_id: String) -> Error:
+func unlock_after_grand_dungeon(source: String, world_id: String) -> Error:
 	if is_unlocked(world_id):
 		return OK
-	var result := await _run(_unlock.bind(world_id, _unlocked.size(), _fingerprints[world_id]))
+	var result := await _run(_unlock.bind(source, world_id, _unlocked.size(), _fingerprints[world_id]))
 	if result["error"] == OK:
 		_unlocked.append(world_id)
+		_remember_site(source, "grand")
 	return result["error"]
 
 
@@ -261,19 +273,29 @@ func _restore(db: Object, account_id: String) -> Dictionary:
 	return {"error": OK, "world_id": _starting_world}
 
 
-func _save(db: Object, account_id: String, world_id: String) -> Dictionary:
+func _save(db: Object, account_id: String, world_id: String, arrival: Vector3) -> Dictionary:
 	if not db.query("BEGIN IMMEDIATE;"):
 		return {"error": ERR_CANT_CREATE}
-	if not db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id]) or not db.query_with_bindings("DELETE FROM player_positions WHERE account_id=?;", [account_id]) or not db.query("COMMIT;"):
+	if not db.query_with_bindings("UPDATE players SET world_id=? WHERE account_id=?;", [world_id, account_id]) or not db.query_with_bindings("DELETE FROM player_positions WHERE account_id=?;", [account_id]):
+		db.query("ROLLBACK;")
+		return {"error": ERR_CANT_CREATE}
+	if _save_position(db, account_id, world_id, arrival)["error"] != OK:
+		db.query("ROLLBACK;")
+		return {"error": ERR_CANT_CREATE}
+	if not db.query("COMMIT;"):
 		db.query("ROLLBACK;")
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK}
 
 
-func _unlock(db: Object, world_id: String, ordinal: int, fingerprint: String) -> Dictionary:
+func _unlock(db: Object, source: String, world_id: String, ordinal: int, fingerprint: String) -> Dictionary:
 	if not db.query("BEGIN IMMEDIATE;"):
 		return {"error": ERR_CANT_CREATE}
-	if not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal]) or not db.query_with_bindings("INSERT INTO floor_configs VALUES (?,?);", [world_id, fingerprint]) or not db.query("COMMIT;"):
+	# A crash must never open the portal without its completion event.
+	if (not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal])
+			or not db.query_with_bindings("INSERT INTO floor_configs VALUES (?,?);", [world_id, fingerprint])
+			or _insert_site(db, source, "grand")["error"] != OK
+			or not db.query("COMMIT;")):
 		db.query("ROLLBACK;")
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK}
@@ -343,4 +365,26 @@ func save_city(world_id: String, candidate: Dictionary) -> Error:
 
 func _save_city(db: Object, world_id: String, encoded: String) -> Dictionary:
 	var success: bool = db.query_with_bindings("INSERT INTO city_states(world_id,data) VALUES (?,?) ON CONFLICT(world_id) DO UPDATE SET data=excluded.data;", [world_id, encoded])
+	return {"error": OK if success else ERR_CANT_CREATE}
+
+
+func events(world_id: String) -> Dictionary:
+	return _events.get(world_id, {}).duplicate()
+
+
+func record_site(world_id: String, site: String) -> Error:
+	var result := await _run(_insert_site.bind(world_id, site))
+	if result["error"] == OK:
+		_remember_site(world_id, site)
+	return result["error"]
+
+
+func _remember_site(world_id: String, site: String) -> void:
+	if not _events.has(world_id):
+		_events[world_id] = {}
+	_events[world_id][site] = true
+
+
+func _insert_site(db: Object, world_id: String, site: String) -> Dictionary:
+	var success: bool = db.query_with_bindings("INSERT OR IGNORE INTO site_events(world_id,site) VALUES (?,?)", [world_id, site])
 	return {"error": OK if success else ERR_CANT_CREATE}

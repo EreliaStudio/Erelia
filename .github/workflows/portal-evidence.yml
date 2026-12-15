@@ -1,0 +1,51 @@
+name: Portal gameplay evidence
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GODOT_VERSION: 4.5.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Capture actual prefab meshes
+        run: |
+          set -o pipefail
+          mkdir -p build/portal-evidence/frames
+          touch build/.gdignore
+          xvfb-run -a -s "-screen 0 1600x900x24" "$GODOT" --audio-driver Dummy --script tests/portal_prefab_capture.gd 2>&1 | tee portal-prefabs.log
+          grep -q PORTAL_PREFAB_CAPTURES_PASSED portal-prefabs.log
+          if grep -E 'SCRIPT ERROR|Parse Error' portal-prefabs.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        with:
+          retention-days: 1
+          name: Erelia-Portal-Prefab-Captures
+          path: build/portal-evidence/world-portal-*.png
+          if-no-files-found: warn
+      - name: Walk through locked and unlocked portals in the real client
+        run: python3 tests/run_network.py "$GODOT" --portal-only --visual
+      - name: Install GIF encoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Assemble captured Godot frames into GIF
+        run: |
+          set -euo pipefail
+          ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 8 -i build/portal-evidence/frames/%05d.png -filter_complex "scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 build/portal-evidence/portal-traversal.gif
+          test -s build/portal-evidence/portal-traversal.gif
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        with:
+          retention-days: 1
+          name: Erelia-Portal-Traversal
+          path: |
+            build/portal-evidence/portal-traversal.gif
+            build/portal-evidence/frames/
+          if-no-files-found: warn
+      - name: Run network, progression and storage regressions
+        run: python3 tests/run_network.py "$GODOT"

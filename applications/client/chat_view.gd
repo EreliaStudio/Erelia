@@ -69,7 +69,6 @@ func _ready() -> void:
 	body.add_theme_constant_override("separation", 20)
 	_tabs.add_child(body)
 	body.add_child(_world_panel)
-	_world_panel.travel_requested.connect(_travel)
 	var logs := VBoxContainer.new()
 	logs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(logs)
@@ -190,11 +189,6 @@ func _submit() -> void:
 	_input.clear()
 
 
-func _travel(world_id: String) -> void:
-	if not _identity.is_empty():
-		_connection.send_request("world.travel", {"world_id": world_id})
-
-
 func _on_message(message: Dictionary) -> void:
 	if message.get("type") == "notification":
 		var data: Dictionary = message["data"]
@@ -216,6 +210,8 @@ func _on_message(message: Dictionary) -> void:
 					_exploration.change_world(data["world_id"])
 			"exploration.reset", "exploration.chunk", "exploration.unload", "exploration.players", "exploration.error", "city.changed":
 				_exploration.apply_event(message["event"], data)
+			"portal.failed":
+				_append(_console, "Portal: " + str(data.get("code", "unavailable")).replace("_", " ").capitalize())
 			"chat.message":
 				_append(_chat, "[%s] %s" % [data["sender"], data["text"]])
 	elif message.get("type") == "response":

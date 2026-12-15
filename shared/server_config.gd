@@ -11,7 +11,7 @@ static func defaults() -> Dictionary:
 
 static func flags(city: bool, world: Dictionary) -> Dictionary:
 	return {"city": city, "minor_dungeons": not world["minor_dungeons"].is_empty(),
-		"grand_dungeon": true, "enemy_camps": false, "outposts": false}
+		"grand_dungeon": true, "enemy_camps": int(world.get("camps", 0)) > 0, "outposts": false}
 
 
 static func validate(data: Variant) -> String:

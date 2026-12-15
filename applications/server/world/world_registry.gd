@@ -41,10 +41,16 @@ func initialize(config_path: String, state_path: String, server_id: String, seed
 		var definition := Definition.new(id, label, seed, config, flags)
 		_worlds[id] = World.new(definition)
 		fingerprints[id] = definition.fingerprint()
+	for index in range(_order.size()):
+		var entry: World = _worlds[_order[index]]
+		entry.previous_id = _order[index - 1] if index > 0 else ""
+		entry.following_id = _order[index + 1] if index + 1 < _order.size() else ""
 	var error := _state.initialize(state_path, server_id, seed, _order, fingerprints, loaded.get("plan", {}))
 	if error == OK:
 		for id in _worlds:
 			_worlds[id].city_state = _state.city_state(id)
+			_worlds[id].completed = _state.events(id)
+			_worlds[id].exit_open = _state.is_unlocked(_worlds[id].following_id)
 	return error
 
 
@@ -112,7 +118,19 @@ func seed_for(world_id: String) -> String:
 	return _worlds[world_id].definition.seed
 
 
-func travel(account_id: String, destination: String) -> String:
+func complete_site(world_id: String, site: String) -> Error:
+	if not _worlds.has(world_id) or not is_unlocked(world_id) or site.is_empty():
+		return ERR_INVALID_PARAMETER
+	var current := _worlds[world_id]
+	if current.completed.has(site):
+		return OK
+	var error := await _state.record_site(world_id, site)
+	if error == OK:
+		current.completed[site] = true
+	return error
+
+
+func travel(account_id: String, destination: String, arrival: Vector3, local: bool = false) -> String:
 	var member := player(account_id)
 	if member == null:
 		return "unknown_player"
@@ -120,21 +138,24 @@ func travel(account_id: String, destination: String) -> String:
 		return "unknown_world"
 	if not _state.is_unlocked(destination):
 		return "world_locked"
-	if absi(_order.find(destination) - _order.find(member.world_id)) != 1:
+	if absi(_order.find(destination) - _order.find(member.world_id)) != (0 if local else 1):
 		return "invalid_transition"
 	if _pending.has(account_id):
 		return "travel_pending"
 	_pending[account_id] = true
-	var result := await _state.save_location(account_id, destination)
+	var result := await _state.save_location(account_id, destination, arrival)
 	_pending.erase(account_id)
+	if result == ERR_INVALID_PARAMETER:
+		return "invalid_arrival"
 	if result != OK:
 		return "storage_unavailable"
 	if player(account_id) != member:
 		return "disconnected"
-	_worlds[member.world_id].members.erase(account_id)
-	member.world_id = destination
-	member.saved_position = null
-	_worlds[destination].members[account_id] = member
+	member.saved_position = arrival
+	if not local:
+		_worlds[member.world_id].members.erase(account_id)
+		member.world_id = destination
+		_worlds[destination].members[account_id] = member
 	return ""
 
 
@@ -148,18 +169,22 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 		return {"error": "world_locked"}
 	if not _worlds[world_id].definition.features.get("grand_dungeon", true):
 		return {"error": "grand_dungeon_disabled"}
-	if index + 1 == _order.size():
+	if index + 1 == _order.size() or _state.is_unlocked(_order[index + 1]):
+		# The final floor and older saves with an open portal need only
+		# the idempotent site event.
+		if await complete_site(world_id, "grand") != OK:
+			return {"error": "storage_unavailable"}
 		return {}
 	var next := _order[index + 1]
-	if _state.is_unlocked(next):
-		return {}
 	if _unlock_pending:
 		return {"error": "unlock_pending"}
 	_unlock_pending = true
-	var result := await _state.unlock(next)
+	var result := await _state.unlock_after_grand_dungeon(world_id, next)
 	_unlock_pending = false
 	if result != OK:
 		return {"error": "storage_unavailable"}
+	_worlds[world_id].completed["grand"] = true
+	_worlds[world_id].exit_open = true
 	return {"unlocked": next}
 
 

@@ -170,6 +170,8 @@ func apply_event(event: String, data: Dictionary) -> void:
 				return
 			change_world(_world_id)
 			_position = Vector3(data["position"][0], data["position"][1], data["position"][2])
+			if _vector(data.get("facing")):
+				_yaw = atan2(-float(data.facing[0]), -float(data.facing[2]))
 		"exploration.chunk":
 			if not _vector(data.get("coordinate")) or not data.get("cells") is String:
 				return
@@ -249,7 +251,7 @@ func _nearby_marker() -> String:
 	var distance := 4.0
 	for key in _city_markers:
 		var marker: Dictionary = _city_markers[key]
-		if marker.get("service") != "construction" or not _vector(marker.get("position")):
+		if marker.get("service") not in ["construction", "site"] or not _vector(marker.get("position")):
 			continue
 		var point: Array = marker["position"]
 		var current := _position.distance_to(Vector3(point[0], point[1], point[2]))
@@ -263,6 +265,9 @@ func _update_city_prompt() -> void:
 	var marker := _nearby_marker()
 	_city_prompt.visible = not marker.is_empty() and not _construction.visible
 	if _city_prompt.visible:
+		if _city_markers[marker]["service"] == "site":
+			_city_prompt.text = "F — " + str(_city_markers[marker]["name"])
+			return
 		_city_prompt.text = "F — " + ("Installation cart" if marker.begins_with("cart:") else "Guild desk")
 
 
@@ -270,7 +275,8 @@ func _interact() -> void:
 	if _nearby_marker().is_empty() or not _city_request.is_empty() or _connection == null:
 		return
 	_building_request = false
-	_city_request = _connection.send_request("city.open", {})
+	var service: String = _city_markers[_nearby_marker()]["service"]
+	_city_request = _connection.send_request("site.interact" if service == "site" else "city.open", {})
 
 
 func _build(id: String, level: int) -> void:

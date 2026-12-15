@@ -1,0 +1,100 @@
+# World assembly and exterior roads
+
+WorldTerrain resolves the seeded island layout and biome samplers before chunk
+requests. The server and Content Studio reserve space for the town, place
+adjacent-world portals, select supported camp and dungeon entrances, and pair
+airports on neighboring islands. The island planner uses column metadata.
+Dungeon interiors use separate empty rectangles inside the same finite World.
+Only the occupied cells, reserved columns, and travel destinations are needed
+before streaming starts.
+
+## Content
+
+- World height is limited to 256 voxels. The three-island example uses a
+  512 by 512 footprint to leave space for the town and airport approaches.
+- Set `camps` in the World editor. Each camp uses a seeded, constrained 2 by 2
+  arrangement of four authored modules. Every layout contains a watch post,
+  shelter and provisions. The repeated module occupies opposite corners.
+- Minor and Grand Dungeon references resolve under `content/dungeons`.
+  Each definition specifies a room count including the last room, a pool of
+  compatible rooms and an end room. The generator adapts 7 by 7 room shells
+  to a connected grid with reciprocal three-wide doorways and guarded corridors.
+  The gate is separate from the room count. Layouts with at least seven rooms
+  include a loop. A breadth-first search places the end room at maximum graph
+  distance from the entrance. The current kit assumes solid floors and reserves
+  the central three lanes for doors on each wall.
+- Airports are independent of town level. A supported pad identifies the
+  construction site. Press F nearby to activate both buildings, then F on
+  either side for instant travel. Walk through a dungeon gate to enter or
+  leave. Arrival is two cells away from the destination trigger.
+- With no enemy system, F at a camp or in the last room records completion.
+  The server resolves the interaction from the observed position. Requests
+  carry no site ID, coordinates or destination. Grand Dungeon completion opens
+  the next World for all players. Ordinary local transfers do not unlock it.
+
+## Roads
+
+The layout graph samples up to 128 by 128 points. Its corridors guide a
+bounded search for supported flat landings and straight 45-degree flights.
+The detailed pass checks each lane against natural heights and the three-cell
+earthwork limit. Separate islands have separate trees. The planner connects
+new branches to existing landings, preserves compatible profiles and reports
+unresolved connections. It never substitutes a bridge.
+
+Main roads are five cells wide and branches three. Flat surfaces change from
+dirt to stone at Guild Hall level two. The server rebuilds the overlay from
+the saved city, unlocked Worlds and ordered site events. Locked exits reserve their future profiles when a branch is needed.
+Only the shared prefix up to the last active junction is published. A change
+to the town gates can still move a branch. Terrain workers read a snapshot of the
+patches. Changed chunks are unloaded, remeshed and recooked for collision.
+Natural prefab placement excludes the entire road footprint across seams.
+
+## Verification
+
+Run the following from the project root after installing the SQLite extension
+and importing the project.
+
+    godot --headless --script tests/world_assembly_test.gd
+    godot --headless --script tests/road_route_test.gd
+    godot --headless --script tests/portal_table_test.gd
+
+The integration test drives a server observer at known interaction points.
+For actual client movement, run the network suite. On a graphical desktop,
+run the following explicitly to generate evidence.
+
+    godot --audio-driver Dummy --script tests/world_assembly_capture.gd
+    python3 tests/run_network.py godot --portal-only --visual
+
+The first command renders game chunks with the client renderer for seed
+`erelia`. It writes PNGs to build/world-assembly. The second records the
+client walking between two flat fixture Worlds. Neither command runs during
+normal world generation.
+
+
+## Wild Coast
+
+Select `world-4.json` in World Generation, choose First and enter the server
+seed `wild-coast`. A fresh server using the bundled four-template pool and
+that seed selects this template for floor one. Existing saved plans retain
+their template selection. A seed alone cannot reproduce a different content
+catalog. Test with a new database when changing room layouts as saved player
+coordinates inside older dungeons are absolute.
+
+This template spans 300 by 300 horizontal chunks (4,800 by 4,800 columns,
+256 voxels high). The coastal option combines overlapping capes and a seeded
+domain warp. Other templates keep their existing outline. The example has
+12 camps, four minor dungeons of 7, 9, 10 and 12 rooms, and a 24-room
+Grand Dungeon. The two 256-voxel examples use smaller room budgets.
+
+    godot --headless --script tests/coastal_world_test.gd
+    godot --audio-driver Dummy --script tests/coastal_map_capture.gd
+    godot --audio-driver Dummy --script tests/world_assembly_capture.gd -- --coast
+
+The test compares server and Studio placements before requesting any chunks.
+It checks generated floor and headroom cells along every connection, drives
+an authoritative observer across each local portal pair, and checks the
+completed network. The graphical scripts use the completed preview with a
+level-two town. The first projects site markers onto the Studio overview.
+Numbers identify camps, D1 through D4 are minor entrances, G is the Grand
+Dungeon, H the town and P the progression portal. The second renders exact
+game chunks through the client renderer. Both write to `build/world-assembly`.

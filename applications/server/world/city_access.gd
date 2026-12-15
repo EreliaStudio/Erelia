@@ -67,6 +67,38 @@ static func plan_enclosure(footprint: Dictionary, urban: Dictionary, bounds: Rec
 	return _choose(candidates)
 
 
+# Match existing road crossings without grading or moving the road.
+# A gate requires a straight perimeter span and a continuous crossing.
+static func road_crossings(footprint: Dictionary, roads: Dictionary) -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	for point: Vector2i in footprint:
+		if not roads.has(point):
+			continue
+		for direction: Vector2i in DIRECTIONS:
+			var side := Vector2i(-direction.y, direction.x)
+			if not _edge(footprint, point, direction, side):
+				continue
+			if not roads.has(point - direction) or not roads.has(point + direction):
+				continue
+			if not roads.has(point + side) or not roads.has(point - side):
+				continue
+			if roads.has(point + side * 3) or roads.has(point - side * 3):
+				continue
+			var height := int(roads[point]["height"])
+			var width := 0
+			for offset in range(-2, 3):
+				var lane := point + side * offset
+				if roads.has(lane):
+					width += 1
+			candidates.append({"point": point, "direction": direction, "elevation": height, "score": -width, "columns": {}, "length": 0, "target": height, "style": "preserved"})
+	candidates.sort_custom(_before)
+	var result: Array[Dictionary] = []
+	for candidate in candidates:
+		if _available(candidate, result, {}, 7):
+			result.append(candidate)
+	return result
+
+
 static func _approach(footprint: Dictionary, urban: Dictionary, sample: Callable, point: Vector2i, direction: Vector2i) -> Dictionary:
 	var side := Vector2i(-direction.y, direction.x)
 	var rows: Array[Vector2i] = []

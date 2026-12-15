@@ -56,7 +56,7 @@ static func _rotate(point: Vector2i, turns: int) -> Vector2i:
 
 
 # Build the unit centerline, including concave joins, then tile with prefabs.
-static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2i) -> Array[Dictionary]:
+static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2i, sample: Callable = Callable(), fallback: int = 1) -> Array[Dictionary]:
 	var remaining: Dictionary = {}
 	var outside: Dictionary = {}
 	for p: Vector2i in footprint:
@@ -70,6 +70,7 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 			var b: Vector2i = DIRECTIONS[(i + 1) % 4]
 			if footprint.has(p + a) and footprint.has(p + b) and footprint.has(p + a + b):
 				remaining[p] = true
+	var heights := levels(remaining, sample, fallback)
 	var result: Array[Dictionary] = []
 	var protected: Dictionary = {}
 	for route in routes:
@@ -77,10 +78,13 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 		var d: Vector2i = route["direction"]
 		var side := Vector2i(-d.y, d.x)
 		var turns := 0 if d.y != 0 else 1
+		if not remaining.has(p) or not remaining.has(p + side * 3) or not remaining.has(p - side * 3):
+			continue
 		for depth in range(-2, 3):
 			for offset in range(-2, 3):
 				protected[p + d * depth + side * offset] = true
 		_reserve(result, remaining, "gate", p, turns)
+		result.back()["height"] = int(route.get("elevation", heights[p]))
 	for point in protected:
 		remaining.erase(point)
 	var points := remaining.keys()
@@ -107,16 +111,20 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 	for p: Vector2i in points:
 		if not remaining.has(p):
 			continue
-		var turns := 0 if remaining.has(p + Vector2i.RIGHT) or remaining.has(p + Vector2i.LEFT) else 1
+		var turns := 0 if heights.has(p + Vector2i.RIGHT) or heights.has(p + Vector2i.LEFT) else 1
 		if not _fits(remaining, protected, bounds, "joint", p, turns):
 			turns = 1 - turns
 		_reserve(result, remaining, "joint", p, turns)
+	for module in result:
+		if not module.has("height"):
+			module["height"] = heights[module.pivot]
 	return result
 
 
 static func _fits(remaining: Dictionary, protected: Dictionary, bounds: Rect2i, kind: String, pivot: Vector2i, turns: int) -> bool:
 	for p in _core(kind):
-		if not remaining.has(pivot + _rotate(p, turns)):
+		var column := pivot + _rotate(p, turns)
+		if not remaining.has(column):
 			return false
 	var size: Vector2i = SIZES[kind]
 	for z in range(-int(size.y / 2), int(size.y / 2) + 1):
@@ -131,3 +139,32 @@ static func _reserve(result: Array[Dictionary], remaining: Dictionary, kind: Str
 	result.append({"kind": kind, "pivot": pivot, "turns": turns})
 	for p in _core(kind):
 		remaining.erase(pivot + _rotate(p, turns))
+
+
+
+# Propagate the nearest supported perimeter elevation into the void only.
+# A lower terrace is a seed, just like a higher one, never an empty cell.
+static func levels(line: Dictionary, sample: Callable, fallback: int) -> Dictionary:
+	var result: Dictionary = {}
+	var queue: Array[Vector2i] = []
+	var points := line.keys()
+	points.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	for p: Vector2i in points:
+		var height := int(sample.call(p)) if sample.is_valid() else fallback
+		if height > 0:
+			result[p] = height
+			queue.append(p)
+	var cursor := 0
+	while cursor < queue.size():
+		var p := queue[cursor]
+		cursor += 1
+		for direction: Vector2i in DIRECTIONS:
+			var next := p + direction
+			if line.has(next) and not result.has(next):
+				result[next] = result[p]
+				queue.append(next)
+	for p: Vector2i in points:
+		if not result.has(p):
+			result[p] = fallback
+	return result
+

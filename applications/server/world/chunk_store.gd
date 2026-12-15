@@ -12,6 +12,12 @@ var physics := World3D.new()
 var chunks: Dictionary = {}
 var pending: Dictionary = {}
 var _retry_at: Dictionary = {}
+const Roads = preload("res://shared/voxel/road_network.gd")
+var completed: Dictionary = {}
+var exit_open := false
+var _task := -1
+var _next: CityOverlay
+var _progress: Dictionary = {}
 var city: CityOverlay
 var city_state: Dictionary = {}
 
@@ -25,7 +31,7 @@ func request(coordinate: Vector3i) -> void:
 	var result: Array = [PackedByteArray(), ""]
 	var patch: Dictionary = city.patches.get(coordinate, {}) if city != null else {}
 	var task := WorkerThreadPool.add_task(func() -> void:
-		var bytes := CityOverlay.apply(terrain.generate(coordinate), coordinate, patch)
+		var bytes := CityOverlay.apply(terrain.generate(coordinate, Callable(), patch.get("reserved", {})), coordinate, patch)
 		result[0] = bytes
 		if bytes.size() == Chunk.BYTE_COUNT:
 			result[1] = Chunk.wire(bytes))
@@ -84,6 +90,33 @@ func replace_city(next: CityOverlay, state: Dictionary) -> Dictionary:
 	return changed
 
 
+# Build a fresh immutable overlay off the physics thread. Discard stale
+# snapshots if another event was committed while the route search ran.
+func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
+	var state: Dictionary = world.city_state
+	var events: Dictionary = world.completed
+	if _task >= 0:
+		if not WorkerThreadPool.is_task_completed(_task):
+			return {}
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		if _progress["state"] == state and _progress["events"] == events and _progress["open"] == world.exit_open:
+			completed = events.duplicate()
+			exit_open = world.exit_open
+			return {"changed": replace_city(_next, state)}
+	if state == city_state and events == completed and world.exit_open == exit_open:
+		return {}
+	_progress = {"state": state.duplicate(true), "events": events.duplicate(), "open": world.exit_open}
+	_next = CityOverlay.new()
+	_task = WorkerThreadPool.add_task(func() -> void:
+		if not content.is_empty():
+			_next.compose(terrain, content, _progress["state"], true, true)
+		else:
+			_next.spawn = terrain.spawn()
+		Roads.new().build(terrain, _next, _progress["events"], _progress["open"]))
+	return {}
+
+
 func spawn() -> Vector3:
 	return city.spawn if city != null else terrain.spawn()
 
@@ -94,6 +127,9 @@ func surface_at(x: int, z: int) -> int:
 
 
 func shutdown() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
 	for entry in pending.values():
 		WorkerThreadPool.wait_for_task_completion(entry["task"])
 	pending.clear()

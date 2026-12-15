@@ -1,0 +1,149 @@
+extends SceneTree
+
+const Example = preload("res://applications/content_studio/world_example.gd")
+const Overlay = preload("res://applications/server/world/city_overlay.gd")
+const Registry = preload("res://applications/server/world/world_registry.gd")
+const Stream = preload("res://applications/server/world/exploration_stream.gd")
+const Session = preload("res://applications/server/session.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
+const Config = preload("res://shared/world_config.gd")
+const ROOT := "res://content"
+const LEVELS := {"guild-hall": 2, "forge": 1, "workshop": 1, "mage-tower": 1}
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var config: Dictionary = Config.load_file(ROOT + "/worlds/world-2.json")["data"]
+	var active := Example.compose(ROOT, config, "erelia", LEVELS, {"roads": true, "completed": true, "portal": "Open"})
+	var initial := Example.compose(ROOT, config, "erelia", {}, {"roads": true})
+	if active.has("error") or initial.has("error"):
+		_fail(str(active.get("error", initial.get("error"))))
+		return
+	var terrain = active.terrain
+	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals:
+		_fail("unstable sites or initial roads")
+		return
+	if terrain.exterior.links.size() != 4 or terrain.exterior.sites.size() != 7 or not terrain.exterior.issues.is_empty():
+		_fail("expected camp, two dungeons and two paired air links")
+		return
+	if active.roads.columns.is_empty() or not active.roads.issues.is_empty():
+		_fail("incomplete ground network")
+		return
+	var sample: Callable = terrain.column_sampler()
+	for portal in terrain.portals:
+		var access: Vector2i = portal["access"]
+		var pad := Rect2i(access - Vector2i(2, 2), Vector2i(5, 5))
+		if not portal["access_area"].encloses(pad) or portal["footprint"].intersects(pad):
+			_fail("portal road access must be outside its prefab")
+			return
+		for z in range(pad.position.y, pad.end.y):
+			for x in range(pad.position.x, pad.end.x):
+				var natural: Dictionary = sample.call(x, z)
+				if natural.height != portal["origin"].y or natural.height <= natural.bottom:
+					_fail("portal approach is not supported")
+					return
+	for point: Vector2i in active.roads.columns:
+		var profile: Dictionary = active.roads.columns[point]
+		var natural: Dictionary = sample.call(point.x, point.y)
+		if natural.height <= natural.bottom or absi(profile.height - natural.height) > 3:
+			_fail("unsupported road")
+			return
+	for link in terrain.exterior.links:
+		var arrival: Vector3 = link.arrival
+		var cell := Vector3i(arrival.floor())
+		if _code(active, cell) != 0 or _code(active, cell + Vector3i.UP) != 0 or _code(active, cell + Vector3i.DOWN) == 0:
+			_fail("unsafe arrival")
+			return
+		if _code(active, link.cells[0]) != terrain.codes["voxels/portal.json"] + (3 if link.id.ends_with("-out") else 0):
+			_fail("missing trigger")
+			return
+	# A mature first-floor town once covered the second airport access.
+	var first := Example.compose(ROOT, config, "erelia", LEVELS, {"role": 0, "roads": true, "completed": true, "portal": "Open"})
+	if first.has("error") or not first.roads.issues.is_empty():
+		_fail("first-floor airport access")
+		return
+	for site in first.terrain.exterior.sites:
+		for parcel in first.overlay.parcels.values():
+			var lot := Rect2i(parcel.position[0], parcel.position[1], parcel.size[0], parcel.size[1])
+			if lot.intersects(site.footprint.grow(5)):
+				_fail("town expansion obstructed a site")
+				return
+	if not await _travel(config):
+		_fail("local transfers, construction or persisted progression")
+		return
+	print("WORLD_ASSEMBLY_TEST_PASSED")
+	quit()
+
+
+func _code(scenario: Dictionary, point: Vector3i) -> int:
+	var key := Chunk.coordinate(Vector3(point))
+	var patch: Dictionary = scenario.overlay.patches.get(key, {})
+	var bytes := Overlay.apply(scenario.terrain.generate(key, Callable(), patch.get("reserved", {})), key, patch)
+	return Chunk.cell(bytes, point - key * Chunk.SIDE)
+
+
+func _travel(config: Dictionary) -> bool:
+	var path := "user://assembly-%d.sqlite3" % Time.get_ticks_usec()
+	var worlds := Registry.new()
+	if worlds.initialize(ROOT + "/worlds.json", path, "test", "erelia") != OK or await worlds.join("test", "Tester") != OK:
+		return false
+	var world := worlds.world("world-1")
+	world.definition.generation = config
+	var stream := Stream.new()
+	var session := Session.new(WebSocketPeer.new())
+	session.account_id = "test"
+	var send := func(_session: RefCounted, _message: Dictionary) -> void: pass
+	if not stream.configure(ROOT).is_empty() or not stream.enter(session, world, Chunk.catalog(ROOT)["revision"], send, null, worlds).is_empty():
+		return false
+	var observer = stream._observers[session]
+	var store = stream._stores["world-1"]
+	var exterior = store.terrain.exterior
+	for link in exterior.links:
+		var cell: Vector3i = link.cells[0]
+		for candidate: Vector3i in link.cells:
+			if candidate.y < cell.y:
+				cell = candidate
+		observer.motion.position = Vector3(cell) + Vector3(0.5, 0, 0.5)
+		await stream._portal_entry(session, observer, worlds, observer.position + (Vector3.RIGHT if link.id.ends_with("-out") else Vector3.FORWARD) * 2, Callable(), send)
+		if observer.position != link.arrival or world.portal_table.at(link.arrival) != "" or worlds.is_unlocked("world-2"):
+			return false
+	for site in exterior.sites:
+		if site.event not in ["camp-0", "air-1", "dungeon-0"]:
+			continue
+		observer.ready = true
+		observer.motion.position = site.get("objective", site.marker)
+		if not (await stream.interact_site(session, worlds, send)).is_empty():
+			return false
+		if site.id == "air-1-a" and not (await stream.interact_site(session, worlds, send)).is_empty():
+			return false
+		if site.event == "air-1" and observer.position != site.arrival:
+			return false
+	var saved: Vector3 = observer.position
+	var deadline := Time.get_ticks_msec() + 30000
+	while store.completed != world.completed and Time.get_ticks_msec() < deadline:
+		store.refresh(world, {})
+		await process_frame
+	if store.completed != world.completed or store.city == null:
+		return false
+	var built := false
+	for patch in store.city.patches.values():
+		if not patch["cells"].is_empty():
+			built = true
+	if not built:
+		return false
+	stream.shutdown(worlds)
+	worlds.flush_positions()
+	var restored := Registry.new()
+	if restored.initialize(ROOT + "/worlds.json", path, "test", "erelia") != OK or await restored.join("test", "Tester") != OK:
+		return false
+	var result: bool = restored.world("world-1").completed.size() == 3 and restored.player("test").saved_position == saved and not restored.is_unlocked("world-2")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	return result
+
+
+func _fail(reason: String) -> void:
+	push_error(reason)
+	quit(1)

@@ -80,5 +80,6 @@
       "frequency": 0.045,
       "transition": 4
     }
-  ]
+  ],
+  "portal_prefab": "prefabs/world-portal.json"
 }

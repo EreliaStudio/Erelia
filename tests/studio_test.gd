@@ -18,12 +18,22 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._world_editor
-	if editor._world_files.item_count != 3 or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
+	if editor._world_files.item_count != 4 or not FileAccess.file_exists(workspace.path_join("dungeons/citadel.json")) or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
 		_fail("create workspace")
 		return
 	var tabs := studio.find_child("Editors", true, false) as TabContainer
 	if tabs.get_tab_count() != 7 or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
+		return
+	editor._load_world("world-4.json")
+	if editor._collect_world().get("islands", {}).get("outline") != "coastal":
+		_fail("coastline round trip")
+		return
+	var generation := studio._world_generation
+	generation._templates.select(3)
+	generation._template_changed(3)
+	if generation._size_preset.get_selected_id() != 300 or generation._camps.value != 12 or generation._dungeons.value != 4:
+		_fail("coastal generation defaults")
 		return
 	print("STUDIO_WORLD_PREVIEW_START")
 	editor._load_world("world-2.json")
@@ -107,7 +117,8 @@ func _run() -> void:
 	if not (await registry.complete_grand_dungeon("world-1")).has("unlocked"):
 		_fail("unlock next floor")
 		return
-	if await registry.join("test-player", "Test") != OK or await registry.travel("test-player", "world-2") != "":
+	var arrival := Vector3(12.5, 8.0, 15.5)
+	if await registry.join("test-player", "Test") != OK or await registry.travel("test-player", "world-2", arrival) != "":
 		_fail("player travel")
 		return
 	var added := WorldConfig.create("new-template", "New template")
@@ -118,7 +129,7 @@ func _run() -> void:
 	if restored.initialize(path, state_path, "studio", "seed") != OK or restored.catalog() != registry.catalog():
 		_fail("saved plan must not reroll")
 		return
-	if await restored.join("test-player", "Test") != OK or restored.player("test-player").world_id != "world-2":
+	if await restored.join("test-player", "Test") != OK or restored.player("test-player").world_id != "world-2" or restored.player("test-player").saved_position != arrival:
 		_fail("restore membership")
 		return
 	for item in result["worlds"]:

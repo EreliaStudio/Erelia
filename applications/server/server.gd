@@ -23,6 +23,7 @@ var _local_control := ""
 var _heartbeat := ""
 var _heartbeat_seen := 0
 var _shutdown_requested := false
+var _portal_transfers := 0
 var _local_ready := false
 var _router := Router.new()
 var _commands: Commands
@@ -75,10 +76,10 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	_commands.register("cityManager", _city_commands.execute)
 	_router.register("chat.send", _chat)
 	_router.register("command.execute", _commands.execute)
-	_router.register("world.travel", _travel)
 	_router.register("exploration.enter", _enter_exploration)
 	_router.register("exploration.input", _exploration_input)
 	_router.register("city.open", _city_open)
+	_router.register("site.interact", _site_interact)
 	_router.register("city.build", _city_build)
 	var result := _listener.listen(port, address)
 	if result != OK:
@@ -101,6 +102,9 @@ func _process(_delta: float) -> void:
 	if _local_ready:
 		_poll_local_control()
 		if _shutdown_requested:
+			# Physical transfers persist asynchronously, independently of RPCs.
+			if _portal_transfers > 0:
+				return
 			for session in _sessions:
 				if session.authenticating or session.request_pending:
 					return
@@ -135,7 +139,7 @@ func _poll_local_control() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not _shutdown_requested:
-		_exploration.update(delta, _sessions, _worlds, _send)
+		_exploration.update(delta, _sessions, _worlds, _send, _travel_portal)
 
 
 func _exit_tree() -> void:
@@ -158,7 +162,7 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	var session := _session_for(account_id)
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
-	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position)
+	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
@@ -168,6 +172,19 @@ func _exploration_input(account_id: String, id: String, params: Dictionary) -> D
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	var error := _exploration.input(session, params)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _site_interact(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null or not params.is_empty():
+		return Protocol.failure(id, "invalid_interaction", "Expected an in-world interaction.")
+	_portal_transfers += 1
+	var error := await _exploration.interact_site(session, _worlds, _send)
+	_portal_transfers -= 1
+	if not error.is_empty():
+		return Protocol.failure(id, error, "Site interaction failed.")
+	_broadcast(_catalog_notification())
+	return Protocol.response(id, {})
 
 
 func _city_open(account_id: String, id: String, params: Dictionary) -> Dictionary:
@@ -320,20 +337,22 @@ func _chat(account_id: String, id: String, params: Dictionary) -> Dictionary:
 	return Protocol.response(id, {})
 
 
-func _travel(account_id: String, id: String, params: Dictionary) -> Dictionary:
-	if params.size() != 1 or not params.get("world_id") is String:
-		return Protocol.failure(id, "invalid_arguments", "Expected one destination World ID.")
-	var previous := _worlds.player(account_id).world_id
-	var destination: String = params["world_id"]
-	var failure := await _worlds.travel(account_id, destination)
+# Called only by authoritative movement into a registered trigger.
+func _travel_portal(session: Session, link: Dictionary) -> void:
+	var member := _worlds.player(session.account_id)
+	if member == null:
+		return
+	var previous := member.world_id
+	var destination: String = link["world_id"]
+	_portal_transfers += 1
+	var failure := await _worlds.travel(session.account_id, destination, link["position"])
+	_portal_transfers -= 1
 	if not failure.is_empty():
-		return Protocol.failure(id, failure, failure.replace("_", " ").capitalize())
-	for session in _sessions:
-		if session.opened and session.account_id == account_id:
-			_send_current_world(session)
+		_send(session, Protocol.make_notification("portal.failed", {"world_id": previous, "code": failure}))
+		return
+	_send_current_world(session)
 	_broadcast_presence(previous)
 	_broadcast_presence(destination)
-	return Protocol.response(id, {})
 
 
 func complete_grand_dungeon(world_id: String) -> Dictionary:

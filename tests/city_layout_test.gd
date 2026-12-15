@@ -1,6 +1,11 @@
 extends SceneTree
 
+const Enclosure = preload("res://applications/server/world/city_enclosure.gd")
+const Walls = preload("res://applications/server/world/city_walls.gd")
+
 const Layout = preload("res://applications/server/world/city_layout.gd")
+const Access = preload("res://applications/server/world/city_access.gd")
+const Roads = preload("res://shared/voxel/road_network.gd")
 
 
 func _initialize() -> void:
@@ -26,6 +31,12 @@ func _initialize() -> void:
 	var first := Layout.find_site(hall, occupied, bounds)
 	if not first.has_area() or not occupied.is_empty():
 		_fail("first adjacent parcel and no mutation")
+		return
+	var protected_road := {first.get_center(): true}
+	var road_cost := func(parcel: Rect2i) -> int: return -1 if Layout.intersects_road(parcel, protected_road) else 0
+	var rerouted := Layout.find_site(hall, occupied, bounds, 4, road_cost)
+	if not rerouted.has_area() or Layout.intersects_road(rerouted, protected_road):
+		_fail("preserve existing road during city expansion")
 		return
 	var preferred := func(parcel: Rect2i) -> int: return 0 if parcel.position.x >= hall.end.x else 100
 	var east := Layout.find_site(hall, occupied, bounds, 4, preferred)
@@ -62,6 +73,86 @@ func _initialize() -> void:
 	var sample := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x < 32 else 48}
 	if Layout.preparation_cost(Rect2i(0, 0, 32, 32), sample, 48) <= Layout.preparation_cost(Rect2i(32, 0, 32, 32), sample, 48):
 		_fail("prefer solid terrain over void")
+		return
+	var urban: Dictionary = {}
+	for z in range(10, 42):
+		for x in range(10, 42):
+			urban[Vector2i(x, z)] = true
+	for z in range(18, 34):
+		for x in range(42, 58):
+			urban[Vector2i(x, z)] = true
+	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 48}
+	var outline := Enclosure.plan(urban, Rect2i(0, 0, 100, 100), flat)
+	if outline.is_empty() or not outline.has(Vector2i(45, 15)):
+		_fail("convex enclosure must bridge the building recess")
+		return
+	for point in urban:
+		if not outline.has(point):
+			_fail("convex enclosure excludes a building")
+			return
+	var void_sample := func(_x: int, _z: int) -> Dictionary: return {"height": 0}
+	if outline != Enclosure.plan(urban, Rect2i(0, 0, 100, 100), void_sample):
+		_fail("horizontal enclosure must not depend on relief")
+		return
+	var diagonal: Dictionary = {}
+	for start: Vector2i in [Vector2i(15, 15), Vector2i(65, 65)]:
+		for z in range(start.y, start.y + 10):
+			for x in range(start.x, start.x + 10):
+				diagonal[Vector2i(x, z)] = true
+	var rope := Enclosure.plan(diagonal, Rect2i(0, 0, 100, 100), flat)
+	if rope.is_empty() or not rope.has(Vector2i(45, 45)) or rope.has(Vector2i(15, 70)):
+		_fail("convex rope should bridge diagonal sites without enclosing the entire rectangle")
+		return
+	var line: Dictionary = {}
+	for x in range(5):
+		line[Vector2i(x, 0)] = true
+	var relief := func(p: Vector2i) -> int: return [20, 20, 0, 13, 13][p.x]
+	var heights := Walls.levels(line, relief, 99)
+	if heights[Vector2i(2, 0)] != 20 or heights[Vector2i(3, 0)] != 13:
+		_fail("void inherits a neighboring level but lower ground remains lower")
+		return
+	# Terrain changes alter height, not the horizontal tiling.
+	var no_gates: Array[Dictionary] = []
+	var flat_modules := Walls.plan(outline, no_gates, Rect2i(0, 0, 100, 100), func(_p: Vector2i) -> int: return 20)
+	var stepped_modules := Walls.plan(outline, no_gates, Rect2i(0, 0, 100, 100), func(p: Vector2i) -> int: return 20 if p.x < 35 else 13)
+	if flat_modules.is_empty() or stepped_modules.size() != flat_modules.size():
+		_fail("relief must not change wall module count")
+		return
+	var found_lower := false
+	var found_upper := false
+	for index in range(flat_modules.size()):
+		var original := flat_modules[index]
+		var stepped := stepped_modules[index]
+		if original.kind != stepped.kind or original.pivot != stepped.pivot or original.turns != stepped.turns:
+			_fail("relief must not change horizontal wall geometry")
+			return
+		var pivot: Vector2i = stepped.pivot
+		if stepped.height != (20 if pivot.x < 35 else 13):
+			_fail("each wall module uses its local surface height")
+			return
+		found_lower = found_lower or stepped.height == 13
+		found_upper = found_upper or stepped.height == 20
+	if not found_lower or not found_upper:
+		_fail("wall fixture must span both terrain levels")
+		return
+	var footprint: Dictionary = {}
+	for z in range(16):
+		for x in range(16):
+			footprint[Vector2i(x, z)] = true
+	var road := Roads.new()
+	for z in range(6, 11):
+		for x in range(12, 21):
+			road.columns[Vector2i(x, z)] = {"height": 20, "orientation": -1, "base": 19, "natural": 20}
+	var gates := Access.road_crossings(footprint, road.columns)
+	if gates.size() != 1 or gates[0]["point"] != Vector2i(15, 8) or gates[0]["direction"] != Vector2i.RIGHT:
+		_fail("center the gate on the existing five-wide road")
+		return
+	road.routes.append({"id": "town", "width": 5, "centers": [Vector2i(12, 8), Vector2i(20, 8)]})
+	road._trees[0] = [Vector2i(12, 8), Vector2i(20, 8)]
+	var restored := Roads.new()
+	restored._restore(JSON.parse_string(JSON.stringify(road._snapshot())))
+	if restored._snapshot() != road._snapshot():
+		_fail("preserve road profiles and route topology across save and load")
 		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)

@@ -1,0 +1,89 @@
+extends SceneTree
+
+const Route = preload("res://shared/voxel/road_route.gd")
+const Overlay = preload("res://shared/voxel/road_overlay.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var size := Vector3i(48, 48, 48)
+	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 12, "bottom": 2}
+	var planner := Route.new()
+	var a := Vector2i(5, 16)
+	var b := Vector2i(41, 16)
+	var road := planner.plan(size, flat, a, b, 3)
+	if road.has("error") or road["columns"].size() != 39 * 3 or planner.plan(size, flat, a, b, 3) != road:
+		_fail("deterministic three-wide flat route")
+		return
+	# A branch meeting an already graded road uses its saved elevation
+	# and complete profile rather than the underlying natural surface.
+	var prior: Dictionary = {}
+	for z in range(15, 18):
+		for x in range(4, 7):
+			prior[Vector2i(x, z)] = {"height": 13, "orientation": -1, "base": 10, "natural": 12}
+	planner.existing = prior
+	var graded := planner.plan(size, flat, a, a, 3)
+	if graded.has("error") or graded["columns"] != prior:
+		_fail("existing graded road profile must be retained")
+		return
+	planner.existing = {}
+	var reserved := func(point: Vector2i) -> bool: return Rect2i(20, 10, 5, 12).has_point(point)
+	road = planner.plan(size, flat, a, b, 3, reserved)
+	if road.has("error"):
+		_fail("route around reserved structure")
+		return
+	for point: Vector2i in road["columns"]:
+		if reserved.call(point):
+			_fail("reserved structure overwritten")
+			return
+	var gap := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x == 24 else 12, "bottom": 2}
+	if not planner.plan(size, gap, a, b, 3).has("error"):
+		_fail("one-voxel void crossing accepted")
+		return
+	var terrace := func(x: int, _z: int) -> Dictionary: return {"height": 12 if x < 24 else 15, "bottom": 2}
+	var ramp := planner.plan(size, terrace, a, b, 3)
+	if ramp.has("error"):
+		_fail("three-voxel terrace crossing")
+		return
+	var rising := 0
+	for point: Vector2i in ramp["columns"]:
+		var profile: Dictionary = ramp["columns"][point]
+		if absi(int(profile["height"]) - int(terrace.call(point.x, point.y)["height"])) > 3:
+			_fail("earthwork limit")
+			return
+		if int(profile["orientation"]) >= 0:
+			rising += 1
+			if int(profile["orientation"]) != 0:
+				_fail("uphill ramp orientation")
+				return
+	if rising != 9:
+		_fail("three rows of three-wide slopes")
+		return
+	var steep := func(x: int, _z: int) -> Dictionary: return {"height": 8 if x < 24 else 30, "bottom": 2}
+	if not planner.plan(size, steep, a, b, 5).has("error"):
+		_fail("unsupported cliff accepted")
+		return
+	var catalog := Chunk.catalog("res://content")
+	var codes: Dictionary = catalog["codes"]
+	var patches := Overlay.compile(ramp["columns"], codes, "voxels/dirt-block.json")
+	for point: Vector2i in ramp["columns"]:
+		var profile: Dictionary = ramp["columns"][point]
+		var surface := Vector3i(point.x, int(profile["height"]) - 1, point.y)
+		var coordinate := Chunk.coordinate(Vector3(surface))
+		var bytes := Overlay.apply(Chunk.empty(), patches[coordinate])
+		var code := bytes.decode_u16(Chunk.index(surface - coordinate * Chunk.SIDE) * 2)
+		var expected := int(codes["voxels/dirt-block.json"]) if int(profile["orientation"]) < 0 else int(codes["voxels/stone-slope.json"]) + int(profile["orientation"])
+		if code != expected:
+			_fail("chunk-local surface voxel")
+			return
+	print("ROAD_ROUTE_TEST_PASSED")
+	quit(0)
+
+
+func _fail(reason: String) -> void:
+	push_error("Road route: " + reason)
+	quit(1)
