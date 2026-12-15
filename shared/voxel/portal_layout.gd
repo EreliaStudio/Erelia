@@ -37,18 +37,16 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	if not reserved.is_empty():
 		toward = reserved[0].get_center()
 	for attempt in range(FALLBACK_COUNT):
-		# Preserve previously valid layouts, including close portal pairs.
+		# Keep the bounded search and accept a closer disjoint pair if needed.
 		if attempt == SAMPLE_COUNT and not second.is_empty():
 			break
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
 		var selected := prefab
 		var site_anchor := anchor
-		var site_size := size
 		if choose_prefab.is_valid():
 			var column := origin + Vector2i(anchor.x, anchor.z)
 			selected = choose_prefab.call(column.x, column.y)
 			site_anchor = Prefab.coordinate(selected["anchor"])
-			site_size = Prefab.coordinate(selected["size"])
 			origin = column - Vector2i(site_anchor.x, site_anchor.z)
 		var pivot := origin + Vector2i(site_anchor.x, site_anchor.z)
 		var site := _oriented_site(selected, pivot, dimensions, sample, base_sample, reserved, toward)

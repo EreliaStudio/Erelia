@@ -58,7 +58,14 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	if _trees.is_empty():
 		_attach(start, 5, "origin")
 	if not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
-		gates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.distance_squared_to(start) < b.distance_squared_to(start))
+		# Prefer an access already served by the immutable road network,
+		# then a short new connection. Break ties deterministically.
+		gates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+			var distance_a := _connection_distance(a, start)
+			var distance_b := _connection_distance(b, start)
+			if distance_a != distance_b:
+				return distance_a < distance_b
+			return a.y < b.y or (a.y == b.y and a.x < b.x))
 		for gate in gates:
 			var failures := issues.size()
 			_attach(gate, 5, "town")
@@ -87,6 +94,16 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	_terrain = null
 	for error in issues:
 		push_warning(error)
+
+
+func _connection_distance(point: Vector2i, fallback: Vector2i) -> int:
+	var island: int = _terrain.exterior.island(point)
+	if not _trees.has(island):
+		return point.distance_squared_to(fallback)
+	var distance := 9223372036854775807
+	for target: Vector2i in _trees[island]:
+		distance = mini(distance, point.distance_squared_to(target))
+	return distance
 
 
 # Serialize explicit coordinates rather than Vector2i dictionary keys.

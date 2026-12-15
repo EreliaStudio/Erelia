@@ -33,6 +33,18 @@ func _run() -> void:
 		_fail("incomplete ground network")
 		return
 	var sample: Callable = terrain.column_sampler()
+	for portal in terrain.portals:
+		var access: Vector2i = portal["access"]
+		var pad := Rect2i(access - Vector2i(2, 2), Vector2i(5, 5))
+		if not portal["access_area"].encloses(pad) or portal["footprint"].intersects(pad):
+			_fail("portal road access must be outside its prefab")
+			return
+		for z in range(pad.position.y, pad.end.y):
+			for x in range(pad.position.x, pad.end.x):
+				var natural: Dictionary = sample.call(x, z)
+				if natural.height != portal["origin"].y or natural.height <= natural.bottom:
+					_fail("portal approach is not supported")
+					return
 	for point: Vector2i in active.roads.columns:
 		var profile: Dictionary = active.roads.columns[point]
 		var natural: Dictionary = sample.call(point.x, point.y)

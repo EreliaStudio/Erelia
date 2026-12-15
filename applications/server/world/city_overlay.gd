@@ -321,7 +321,8 @@ func _build_access(route: Dictionary) -> void:
 	var side := Vector2i(-direction.y, direction.x)
 	for offset in range(-2, 3):
 		var p := gate + side * offset
-		_columns[p] = _profile(p, int(route.get("elevation", elevation)), _codes["voxels/dirt-block.json"])
+		if not _access_columns.has(p):
+			_columns[p] = _profile(p, int(route.get("elevation", elevation)), _codes["voxels/dirt-block.json"])
 	var access: Dictionary = route["columns"].duplicate()
 	access.merge(route.get("approach", {}), true)
 	for p: Vector2i in access:
