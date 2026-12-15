@@ -91,7 +91,13 @@ func _build_layout(snapshot: Dictionary) -> Dictionary:
 	if snapshot["city"]:
 		overlay = CityOverlay.new()
 		overlay.compose(terrain, content, snapshot["state"], true, true)
-	if snapshot["open"] or not snapshot["events"].is_empty() or (overlay != null and not overlay.parcels.is_empty()):
+	# Camp roads exist before the first construction or completion event.
+	var has_camps := false
+	for site: Dictionary in terrain.exterior.sites:
+		if str(site["id"]).begins_with("camp-"):
+			has_camps = true
+			break
+	if has_camps or snapshot["open"] or not snapshot["events"].is_empty() or (overlay != null and not overlay.parcels.is_empty()):
 		if overlay == null:
 			overlay = CityOverlay.new()
 			overlay.spawn = terrain.spawn()

@@ -42,8 +42,21 @@ func _run() -> void:
 	panel._city_enabled.button_pressed = false
 	panel._vegetation.button_pressed = false
 	var no_city := panel._compose_selected()
-	if no_city.has("error") or not no_city["overlay"].patches.is_empty() or not no_city["overlay"].parcels.is_empty() or not no_city["overlay"].markers.is_empty():
+	if no_city.has("error"):
+		_fail("cityless world composition: " + str(no_city["error"]))
+		return
+	var overlay = no_city["overlay"]
+	if not overlay.parcels.is_empty() or not overlay.markers.is_empty() or not overlay.wall_modules.is_empty() or not overlay.exits.is_empty() or not overlay.street_links.is_empty():
 		_fail("city checkbox removes all town geometry")
+		return
+	# Exterior roads and prefab reservation masks are independent of the city.
+	# With airports inactive, there must be no town columns or prefab cells.
+	for patch: Dictionary in overlay.patches.values():
+		if not patch["columns"].is_empty() or not patch["cells"].is_empty():
+			_fail("city checkbox leaves town terrain or structure cells")
+			return
+	if no_city["roads"].columns.is_empty() or overlay.exterior_roads != no_city["roads"].columns:
+		_fail("disabling the city must preserve exterior roads")
 		return
 	var proxies := Example.prefab_proxies(no_city["terrain"])
 	if proxies.has("prefabs/tree.json") or not proxies.has("prefabs/rock.json"):
