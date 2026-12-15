@@ -127,7 +127,7 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	city.exterior_roads = columns.duplicate()
 	city.finish_walls(columns)
 	terrain.exterior.apply_airports(city, events)
-	_protect_prefabs(terrain, city)
+	reserve_prefabs(terrain, city)
 	var edits := Overlay.compile(columns, terrain.codes, material) if not columns.is_empty() else {}
 	for coordinate in edits:
 		if not city.patches.has(coordinate):
@@ -223,12 +223,14 @@ static func _decode_points(points: Array) -> Array[Vector2i]:
 
 # Include neighboring chunks whose natural prefabs can cross the boundary.
 # Each vertical stack shares the same immutable horizontal exclusion mask.
-func _protect_prefabs(terrain: RefCounted, city: RefCounted) -> void:
+func reserve_prefabs(terrain: RefCounted, city: RefCounted) -> void:
 	if terrain.flat:
 		return
 	var masks: Dictionary = {}
 	var radius := int(terrain.prepared.get("radius", 0)) * 3
-	for p: Vector2i in columns:
+	var reserved: Dictionary = city.prefab_exclusion_columns()
+	reserved.merge(columns)
+	for p: Vector2i in reserved:
 		for z in range(maxi(0, p.y - radius) / Chunk.SIDE, (p.y + radius) / Chunk.SIDE + 1):
 			for x in range(maxi(0, p.x - radius) / Chunk.SIDE, (p.x + radius) / Chunk.SIDE + 1):
 				var key := Vector2i(x, z)
