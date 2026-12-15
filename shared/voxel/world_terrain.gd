@@ -33,6 +33,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 		return validation
 	prepared.clear()
 	transitions.clear()
+	layout = Islands.new()
 	exterior = Sites.new()
 	portals.clear()
 	portal_approach_columns.clear()
