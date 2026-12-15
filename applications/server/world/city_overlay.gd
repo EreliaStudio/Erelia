@@ -273,20 +273,18 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 		var gate: Vector2i = route["point"]
 		var direction: Vector2i = route["direction"]
 		var side := Vector2i(-direction.y, direction.x)
+		if not Access._edge(outline, gate, direction, side):
+			continue
 		for depth in range(-2, 3):
 			for offset in range(-2, 3):
 				protected[gate + direction * depth + side * offset] = true
-	for module in Walls.plan(outline, routes, _bounds):
+	var modules := Walls.plan(outline, routes, _bounds, _road_height, elevation)
+	var stone: int = _codes["voxels/stone-block.json"]
+	for module in modules:
 		var kind: String = module["kind"]
 		var pivot: Vector2i = module["pivot"]
 		var reference := Definition.choose(choices[kind], seed, "wall:" + kind + ":" + str(pivot))
-		var height := _road_height(pivot)
-		if kind == "gate":
-			for route in routes:
-				if route["point"] == pivot:
-					height = int(route.get("elevation", height))
-		if height <= 0:
-			height = elevation
+		var height: int = module["height"]
 		var origin := Vector3i(pivot.x, height, pivot.y)
 		wall_modules.append({"kind": kind, "position": [pivot.x, pivot.y], "turns": module["turns"], "prefab": reference, "elevation": height})
 		for cell in Prefab.placement(content["prefabs"][reference], origin, module["turns"]):
@@ -300,18 +298,41 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 				if kind != "gate" or point.y < int(roads[column]["height"]) + 4:
 					continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
-			# Keep each authored module horizontal. Only its solid base
-			# columns receive foundations; the rest of the land is untouched.
-			if wall_metrics.get("simplified", false):
-				if code != 0 and point.y == height and not protected.has(column):
-					if not _columns.has(column):
-						_columns[column] = _profile(column, height, _codes["voxels/stone-block.json"])
-			elif kind != "gate":
-				var ground := _road_height(column)
-				if ground <= 0:
-					continue
-				point.y += ground - height
+			# Only void receives a platform. On solid ground, build a vertical
+			# masonry footing if a module's side extends below its centerline.
+			if code != 0 and point.y == height and not protected.has(column) and not roads.has(column):
+				_wall_support(column, height, stone)
 			_cell(point, code)
+	for junction in Walls.junctions(modules):
+		var pivot: Vector2i = junction.pivot
+		var other: Vector2i = junction.other
+		var top := mini(_dimensions.y, int(junction.high) + 6)
+		var footprint := Rect2i(pivot, Vector2i.ONE).expand(other).grow(1)
+		wall_modules.append({"kind": "tower", "position": [pivot.x, pivot.y], "turns": 0,
+			"prefab": "", "elevation": junction.low, "upper_elevation": junction.high})
+		for z in range(footprint.position.y, footprint.end.y):
+			for x in range(footprint.position.x, footprint.end.x):
+				var column := Vector2i(x, z)
+				if not _bounds.has_point(column) or protected.has(column) or roads.has(column):
+					continue
+				var natural := _road_height(column)
+				var base: int = int(junction.low) if natural <= 0 else natural
+				_wall_support(column, base, stone)
+				for y in range(base, top):
+					_cell(Vector3i(x, y, z), stone)
+
+
+func _wall_support(column: Vector2i, height: int, stone: int) -> void:
+	var natural: Dictionary = _sample.call(column.x, column.y)
+	var ground := int(natural["height"])
+	if ground <= 0 and not _columns.has(column) and not _access_columns.has(column):
+		# A four-voxel platform continues the wall above the void.
+		for y in range(maxi(0, height - 4), height):
+			_cell(Vector3i(column.x, y, column.y), stone)
+	elif ground > 0:
+		# Masonry is part of the wall, not an elevated terrain platform.
+		for y in range(ground, height):
+			_cell(Vector3i(column.x, y, column.y), stone)
 
 
 func _build_access(route: Dictionary) -> void:

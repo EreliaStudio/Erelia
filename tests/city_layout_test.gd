@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Enclosure = preload("res://applications/server/world/city_enclosure.gd")
+const Walls = preload("res://applications/server/world/city_walls.gd")
 
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
@@ -101,6 +102,25 @@ func _initialize() -> void:
 	var rope := Enclosure.plan(diagonal, Rect2i(0, 0, 100, 100), flat)
 	if rope.is_empty() or not rope.has(Vector2i(45, 45)) or rope.has(Vector2i(15, 70)):
 		_fail("convex rope should bridge diagonal sites without enclosing the entire rectangle")
+		return
+	var line: Dictionary = {}
+	for x in range(5):
+		line[Vector2i(x, 0)] = true
+	var relief := func(p: Vector2i) -> int: return [20, 20, 0, 13, 13][p.x]
+	var heights := Walls.levels(line, relief, 99)
+	if heights[Vector2i(2, 0)] != 20 or heights[Vector2i(3, 0)] != 13:
+		_fail("void inherits a neighboring level but lower ground remains lower")
+		return
+	var modules: Array[Dictionary] = [
+		{"kind": "joint", "pivot": Vector2i.ZERO, "turns": 0, "height": 20},
+		{"kind": "joint", "pivot": Vector2i.RIGHT, "turns": 0, "height": 13}]
+	var joins := Walls.junctions(modules)
+	if joins.size() != 1 or joins[0].low != 13 or joins[0].high != 20 or joins[0].pivot != Vector2i.RIGHT:
+		_fail("descending transition has a tower at the lower side")
+		return
+	modules.reverse()
+	if Walls.junctions(modules) != joins:
+		_fail("tower placement is independent of traversal direction")
 		return
 	var footprint: Dictionary = {}
 	for z in range(16):
