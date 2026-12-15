@@ -178,7 +178,7 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 		var h := int(_base.call(p.x, p.y)["height"])
 		var access_radius := 2 if toward >= 0 else 1
 		var access := Vector2i(p.x, area.position.y - access_radius - 1)
-		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base, access, access_radius) or not _supported(area, h, _sample, access, access_radius):
+		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base, access, access_radius, index) or not _supported(area, h, _sample, access, access_radius, index):
 			continue
 		for z in range(area.position.y, area.end.y):
 			for x in range(area.position.x, area.end.x):
@@ -201,11 +201,11 @@ func _intersects_approach(area: Rect2i) -> bool:
 	return false
 
 
-func _supported(area: Rect2i, h: int, sample: Callable, access: Vector2i, radius: int) -> bool:
+func _supported(area: Rect2i, h: int, sample: Callable, access: Vector2i, radius: int, index: int) -> bool:
 	for z in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var c: Dictionary = sample.call(x, z)
-			if int(c["height"]) <= int(c["bottom"]) or int(c["bottom"]) >= h or absi(int(c["height"]) - h) > 3:
+			if island(Vector2i(x, z)) != index or int(c["height"]) <= int(c["bottom"]) or int(c["bottom"]) >= h or absi(int(c["height"]) - h) > 3:
 				return false
 	var pad := Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1))
 	if not Rect2i(0, 0, _size.x, _size.z).encloses(pad) or Portal._intersects(pad, reserved):
@@ -213,7 +213,7 @@ func _supported(area: Rect2i, h: int, sample: Callable, access: Vector2i, radius
 	for z in range(pad.position.y, pad.end.y):
 		for x in range(pad.position.x, pad.end.x):
 			var column: Dictionary = sample.call(x, z)
-			if int(column["height"]) != h or int(column["bottom"]) >= h or column.has("transition") or column.get("passage", false):
+			if island(Vector2i(x, z)) != index or int(column["height"]) != h or int(column["bottom"]) >= h or column.has("transition") or column.get("passage", false):
 				return false
 	return true
 
