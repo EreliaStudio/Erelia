@@ -162,7 +162,22 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	var session := _session_for(account_id)
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
-	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
+	if not _exploration.matches_content(params["revision"]):
+		return Protocol.failure(id, "content_mismatch", "Content revision mismatch.")
+	var member := _worlds.player(account_id)
+	if member == null:
+		return Protocol.failure(id, "disconnected", "Player unavailable.")
+	var world_id: String = member.world_id
+	var world := _worlds.world(world_id)
+	var preparation := await _exploration.prepare(world, _worlds, get_tree())
+	if _session_for(account_id) != session or _worlds.player(account_id) == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	if _worlds.player(account_id).world_id != world_id:
+		return Protocol.failure(id, "world_changed", "World changed during preparation.")
+	if not preparation.is_empty():
+		push_warning(preparation)
+		return Protocol.failure(id, "invalid_terrain", preparation)
+	var error := _exploration.enter(session, world, params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
@@ -345,6 +360,13 @@ func _travel_portal(session: Session, link: Dictionary) -> void:
 	var previous := member.world_id
 	var destination: String = link["world_id"]
 	_portal_transfers += 1
+	var preparation := await _exploration.prepare(_worlds.world(destination), _worlds, get_tree())
+	if not preparation.is_empty() or _session_for(session.account_id) != session or _worlds.player(session.account_id) == null or _worlds.player(session.account_id).world_id != previous:
+		_portal_transfers -= 1
+		if not preparation.is_empty():
+			push_warning(preparation)
+			_send(session, Protocol.make_notification("portal.failed", {"world_id": previous, "code": "invalid_terrain"}))
+		return
 	var failure := await _worlds.travel(session.account_id, destination, link["position"])
 	_portal_transfers -= 1
 	if not failure.is_empty():
