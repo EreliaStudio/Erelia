@@ -13,6 +13,7 @@ static func route_geometry(route: Dictionary, columns: Dictionary) -> bool:
 	var radius := width / 2
 	for center: Vector2i in centers:
 		if not columns.has(center):
+			print("ROAD_GEOMETRY missing center ", center, " route=", route.get("id", ""))
 			return false
 		var height := int(columns[center]["height"])
 		for z in range(-radius, radius + 1):
@@ -50,6 +51,10 @@ static func route_geometry(route: Dictionary, columns: Dictionary) -> bool:
 
 static func _profile_matches(columns: Dictionary, point: Vector2i, height: int, orientation: int) -> bool:
 	if not columns.has(point):
+		print("ROAD_GEOMETRY missing column ", point, " expected height=", height, " orientation=", orientation)
 		return false
 	var profile: Dictionary = columns[point]
-	return int(profile["height"]) == height and int(profile["orientation"]) == orientation
+	if int(profile["height"]) != height or int(profile["orientation"]) != orientation:
+		print("ROAD_GEOMETRY incompatible column ", point, " expected height=", height, " orientation=", orientation, " actual=", profile)
+		return false
+	return true
