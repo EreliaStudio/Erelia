@@ -318,7 +318,16 @@ func _travel(config: Dictionary) -> bool:
 	var session := Session.new(WebSocketPeer.new())
 	session.account_id = "test"
 	var send := func(_session: RefCounted, _message: Dictionary) -> void: pass
-	if not stream.configure(ROOT).is_empty() or not stream.enter(session, world, Chunk.catalog(ROOT)["revision"], send, null, worlds).is_empty():
+	if not stream.configure(ROOT).is_empty():
+		return false
+	var preparations: Array[String] = []
+	_prepare_once(stream, world, worlds, preparations)
+	var prepared := await stream.prepare(world, worlds, self)
+	while preparations.is_empty():
+		await process_frame
+	if not prepared.is_empty() or not preparations[0].is_empty() or not stream._layout_tasks.is_empty():
+		return false
+	if not stream.enter(session, world, Chunk.catalog(ROOT)["revision"], send, null, worlds).is_empty():
 		return false
 	var observer = stream._observers[session]
 	var store = stream._stores["world-1"]
@@ -364,6 +373,10 @@ func _travel(config: Dictionary) -> bool:
 	var result: bool = restored.world("world-1").completed.size() == 3 and restored.player("test").saved_position == saved and not restored.is_unlocked("world-2")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	return result
+
+
+func _prepare_once(stream: Stream, world: RefCounted, worlds: RefCounted, results: Array[String]) -> void:
+	results.append(await stream.prepare(world, worlds, self))
 
 
 func _fail(reason: String) -> void:
