@@ -46,13 +46,9 @@ func _run() -> void:
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
 		_fail("incomplete site layout")
 		return
-	if not preview.roads.issues.is_empty() or preview.roads.routes.size() != 18:
-		_fail("expected one main road and 17 branches")
+	if not _road_network(preview):
+		_fail("incomplete or disconnected coastal road network")
 		return
-	for site in sites.sites:
-		if not preview.roads.columns.has(site.access):
-			_fail("unconnected site " + site.id)
-			return
 	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": false})
 	if earlier.has("error"):
 		_fail(earlier.error)
@@ -102,6 +98,64 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("COASTAL_WORLD_TEST_PASSED")
 	quit()
+
+
+# Count required destinations, not incidental town reconnections created
+# during growth. Every named branch must still exist and reach the main road.
+func _road_network(preview: Dictionary) -> bool:
+	var roads = preview.roads
+	var terrain = preview.terrain
+	var expected: Dictionary = {"forward": terrain.portals[0]["access"]}
+	for site in terrain.exterior.sites:
+		expected[site.id] = site.access
+	var ids: Array[String] = []
+	for route in roads.routes:
+		ids.append(route.id)
+	print("COASTAL_ROAD_IDS ", ids, " issues=", roads.issues)
+	if expected.size() != 18 or not roads.issues.is_empty() or not roads.air_required.is_empty():
+		return false
+	var seen: Dictionary = {}
+	var pending: Array[Dictionary] = []
+	for route in roads.routes:
+		var centers: Array = route["centers"]
+		var id: String = route["id"]
+		if centers.size() < 2:
+			return false
+		if expected.has(id):
+			if seen.has(id) or expected[id] not in [centers.front(), centers.back()]:
+				return false
+			seen[id] = true
+		elif id != "town":
+			return false
+		pending.append(route)
+	if seen.size() != expected.size():
+		return false
+	var reached: Dictionary = {expected["forward"]: true}
+	while not pending.is_empty():
+		var remaining: Array[Dictionary] = []
+		for route in pending:
+			var joined := false
+			for p: Vector2i in route.centers:
+				if reached.has(p):
+					joined = true
+					break
+			if joined:
+				for p: Vector2i in route.centers:
+					if not roads.columns.has(p):
+						return false
+					reached[p] = true
+			else:
+				remaining.append(route)
+		if remaining.size() == pending.size():
+			return false
+		pending = remaining
+	for p: Vector2i in expected.values():
+		if not reached.has(p) or not roads.columns.has(p):
+			return false
+	for profile in roads.columns.values():
+		if int(profile["natural"]) <= 0 or absi(int(profile["height"]) - int(profile["natural"])) > 3:
+			return false
+	return true
 
 
 func _drop_connections() -> bool:
