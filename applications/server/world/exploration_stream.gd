@@ -347,8 +347,7 @@ func interact_site(session: RefCounted, worlds: RefCounted, send: Callable) -> S
 			return await _relocate(session, observer, worlds, send, site["arrival"])
 		if event == "grand":
 			var result: Dictionary = await worlds.complete_grand_dungeon(id)
-			if result.has("error"):
-				return result["error"]
+			return result.get("error", "")
 		if await worlds.complete_site(id, event) != OK:
 			return "storage_unavailable"
 		return ""

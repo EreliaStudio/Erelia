@@ -25,6 +25,9 @@ func _run() -> void:
 	if await registry.travel("account", "world-2", Vector3(100.5, 8.0, 100.5)) != "world_locked" or (await registry.complete_grand_dungeon("world-2")).get("error") != "world_locked":
 		_fail("locked World")
 		return
+	if not await _rollback(registry, path):
+		_fail("failed site event must roll back the floor unlock")
+		return
 	if (await registry.complete_grand_dungeon("world-1")).get("unlocked") != "world-2" or not (await registry.complete_grand_dungeon("world-1")).is_empty():
 		_fail("unlock idempotence")
 		return
@@ -37,6 +40,9 @@ func _run() -> void:
 	var restored := Registry.new()
 	if restored.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK or await restored.join("account", "Player") != OK or restored.player("account").world_id != "world-2":
 		_fail("restore state")
+		return
+	if not restored.world("world-1").completed.has("grand") or not restored.world("world-1").exit_open:
+		_fail("restore grand dungeon and unlocked portal together")
 		return
 	if restored.player("account").saved_position != Vector3(130.5, 9.0, 131.5):
 		_fail("restore position checkpoint")
@@ -106,6 +112,28 @@ func _run() -> void:
 		return
 	print("WORLD_UNIT_TESTS_PASSED")
 	quit()
+
+
+func _rollback(registry: Registry, path: String) -> bool:
+	var db := registry._state._open()
+	if db == null:
+		return false
+	var installed: bool = db.query("CREATE TRIGGER reject_event BEFORE INSERT ON site_events BEGIN SELECT RAISE(ABORT,'expected test failure'); END;")
+	db.close_db()
+	if not installed:
+		return false
+	var result := await registry.complete_grand_dungeon("world-1")
+	if result.get("error") != "storage_unavailable" or registry.is_unlocked("world-2") or registry.world("world-1").completed.has("grand"):
+		return false
+	var restarted := Registry.new()
+	if restarted.initialize("res://content/worlds.json", path, "unit", "frontier-fixture") != OK:
+		return false
+	db = restarted._state._open()
+	if db == null:
+		return false
+	var removed: bool = db.query("DROP TRIGGER reject_event;")
+	db.close_db()
+	return removed and not restarted.is_unlocked("world-2") and not restarted.world("world-1").completed.has("grand")
 
 
 func _fail(reason: String) -> void:

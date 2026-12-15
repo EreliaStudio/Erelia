@@ -169,18 +169,21 @@ func complete_grand_dungeon(world_id: String) -> Dictionary:
 		return {"error": "world_locked"}
 	if not _worlds[world_id].definition.features.get("grand_dungeon", true):
 		return {"error": "grand_dungeon_disabled"}
-	if index + 1 == _order.size():
+	if index + 1 == _order.size() or _state.is_unlocked(_order[index + 1]):
+		# The final floor and older saves with an open portal need only
+		# the idempotent site event.
+		if await complete_site(world_id, "grand") != OK:
+			return {"error": "storage_unavailable"}
 		return {}
 	var next := _order[index + 1]
-	if _state.is_unlocked(next):
-		return {}
 	if _unlock_pending:
 		return {"error": "unlock_pending"}
 	_unlock_pending = true
-	var result := await _state.unlock(next)
+	var result := await _state.unlock_after_grand_dungeon(world_id, next)
 	_unlock_pending = false
 	if result != OK:
 		return {"error": "storage_unavailable"}
+	_worlds[world_id].completed["grand"] = true
 	_worlds[world_id].exit_open = true
 	return {"unlocked": next}
 

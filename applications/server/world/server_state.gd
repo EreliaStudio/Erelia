@@ -231,12 +231,13 @@ func save_location(account_id: String, world_id: String, arrival: Vector3) -> Er
 	return result["error"]
 
 
-func unlock(world_id: String) -> Error:
+func unlock_after_grand_dungeon(source: String, world_id: String) -> Error:
 	if is_unlocked(world_id):
 		return OK
-	var result := await _run(_unlock.bind(world_id, _unlocked.size(), _fingerprints[world_id]))
+	var result := await _run(_unlock.bind(source, world_id, _unlocked.size(), _fingerprints[world_id]))
 	if result["error"] == OK:
 		_unlocked.append(world_id)
+		_remember_site(source, "grand")
 	return result["error"]
 
 
@@ -287,10 +288,14 @@ func _save(db: Object, account_id: String, world_id: String, arrival: Vector3) -
 	return {"error": OK}
 
 
-func _unlock(db: Object, world_id: String, ordinal: int, fingerprint: String) -> Dictionary:
+func _unlock(db: Object, source: String, world_id: String, ordinal: int, fingerprint: String) -> Dictionary:
 	if not db.query("BEGIN IMMEDIATE;"):
 		return {"error": ERR_CANT_CREATE}
-	if not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal]) or not db.query_with_bindings("INSERT INTO floor_configs VALUES (?,?);", [world_id, fingerprint]) or not db.query("COMMIT;"):
+	# A crash must never open the portal without its completion event.
+	if (not db.query_with_bindings("INSERT INTO unlocked_worlds VALUES (?,?);", [world_id, ordinal])
+			or not db.query_with_bindings("INSERT INTO floor_configs VALUES (?,?);", [world_id, fingerprint])
+			or _insert_site(db, source, "grand")["error"] != OK
+			or not db.query("COMMIT;")):
 		db.query("ROLLBACK;")
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK}
@@ -370,10 +375,14 @@ func events(world_id: String) -> Dictionary:
 func record_site(world_id: String, site: String) -> Error:
 	var result := await _run(_insert_site.bind(world_id, site))
 	if result["error"] == OK:
-		if not _events.has(world_id):
-			_events[world_id] = {}
-		_events[world_id][site] = true
+		_remember_site(world_id, site)
 	return result["error"]
+
+
+func _remember_site(world_id: String, site: String) -> void:
+	if not _events.has(world_id):
+		_events[world_id] = {}
+	_events[world_id][site] = true
 
 
 func _insert_site(db: Object, world_id: String, site: String) -> Dictionary:
