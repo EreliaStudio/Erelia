@@ -43,6 +43,9 @@ func _run() -> void:
 	if not _renderer.configure(false).is_empty():
 		quit(1)
 		return
+	if "--coast" in OS.get_cmdline_user_args():
+		await _coast()
+		return
 	for stage in ["cart", "hall", "town", "airport"]:
 		var id := 2 if stage == "airport" else 1
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/worlds/world-%d.json" % id))
@@ -79,14 +82,42 @@ func _run() -> void:
 				if site.id == "camp-0" or site.id == "dungeon-0":
 					await _capture(site.id, site.marker + Vector3.UP * 2, 21)
 			await _capture("portal", terrain.portals[0].arrival + Vector3.UP * 2, 20)
-			var dungeon: Vector3 = terrain.exterior.links[0].arrival + Vector3(17, 0, 2)
-			_load(scenario, dungeon, 2, 1)
-			await _capture("rooms", dungeon, 35)
+			for site in terrain.exterior.sites:
+				if site.id == "dungeon-0":
+					await _rooms(scenario, site, "rooms")
 		else:
 			_load(scenario, center, 4, 2)
 			await _capture(stage, center, 90)
 	print("WORLD_ASSEMBLY_CAPTURE_PASSED")
 	quit()
+
+
+func _coast() -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/worlds/world-4.json"))
+	var levels := {"guild-hall": 2, "forge": 2, "workshop": 2, "mage-tower": 2}
+	var scenario := Example.compose("res://content", data, "wild-coast", levels, {"roads": true, "role": 0, "completed": true, "portal": "Open"})
+	if scenario.has("error"):
+		push_error(scenario["error"])
+		quit(1)
+		return
+	var town: Vector3 = scenario.terrain.spawn()
+	_load(scenario, town, 5, 3)
+	await _capture("coast-town", town, 126)
+	for site in scenario.terrain.exterior.sites:
+		if site.id in ["camp-0", "grand", "dungeon-0"]:
+			_load(scenario, site.marker, 2, 2)
+			await _capture("coast-" + site.id, site.marker + Vector3.UP * 1.5, 19)
+		if site.has("interior"):
+			await _rooms(scenario, site, "rooms-" + site.id)
+	print("COAST_CHUNKS_PASSED")
+	quit()
+
+
+func _rooms(scenario: Dictionary, site: Dictionary, label: String) -> void:
+	var area: Rect2i = site.interior
+	var target := Vector3(area.get_center().x + 0.5, site.first_room.y, area.get_center().y + 0.5)
+	_load(scenario, target, ceili(float(maxi(area.size.x, area.size.y)) / 32.0) + 1, 1)
+	await _capture(label, target, maxf(area.size.x / 1.42, area.size.y) * 1.34)
 
 
 func _load(scenario: Dictionary, target: Vector3, radius: int, height: int) -> void:
@@ -114,6 +145,8 @@ func _load(scenario: Dictionary, target: Vector3, radius: int, height: int) -> v
 func _capture(label: String, target: Vector3, extent: float) -> void:
 	_camera.size = extent
 	_camera.position = target + Vector3(0.44, 0.62 if label in ["portal", "airport", "camp-0", "dungeon-0"] else 1.10, -1.0) * extent
+	if label.begins_with("rooms"):
+		_camera.position = target + Vector3(0.08, 1.0, 0.31) * extent
 	_camera.look_at(target)
 	for i in range(3):
 		await process_frame

@@ -21,6 +21,7 @@ var _world_seed := LineEdit.new()
 var _generator := OptionButton.new()
 var _camp_count := SpinBox.new()
 var _dimensions: Array[SpinBox] = []
+var _coast := CheckBox.new()
 var _islands := VBoxContainer.new()
 var _island_fields: Dictionary = {}
 var _preview_seed := LineEdit.new()
@@ -120,6 +121,9 @@ func _ready() -> void:
 	_camp_count.value_changed.connect(func(_value: float) -> void: _changed())
 	camps.add_child(_camp_count)
 	right.add_child(_islands)
+	_coast.text = "Indented coastline"
+	_coast.toggled.connect(func(_value: bool) -> void: _changed())
+	_islands.add_child(_coast)
 	for key in ["count", "altitude", "depth", "relief", "roughness"]:
 		var row := HBoxContainer.new()
 		_islands.add_child(row)
@@ -277,6 +281,7 @@ func _render_world() -> void:
 	_generator.select(["flat", "biome", "floating"].find(_world["generator"]))
 	_islands.visible = _generator.selected == 2
 	var island_settings: Dictionary = _world.get("islands", WorldConfig.island_defaults())
+	_coast.button_pressed = island_settings.get("outline", "") == "coastal"
 	for key in _island_fields:
 		_island_fields[key].value = island_settings[key]
 	for i in range(3):
@@ -336,6 +341,8 @@ func _collect_world() -> Dictionary:
 		var settings: Dictionary = {}
 		for key in _island_fields:
 			settings[key] = _island_fields[key].value if key == "roughness" else int(_island_fields[key].value)
+		if _coast.button_pressed:
+			settings["outline"] = "coastal"
 		data["islands"] = settings
 	return data
 

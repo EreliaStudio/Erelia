@@ -17,9 +17,12 @@ before streaming starts.
   shelter and provisions. The repeated module occupies opposite corners.
 - Minor and Grand Dungeon references resolve under `content/dungeons`.
   Each definition specifies a room count including the last room, a pool of
-  compatible rooms and an end room. The first format uses 7 by 7 rooms with
-  aligned west and east openings. The linked gates are separate from the room
-  count. Only the final room needs no east opening.
+  compatible rooms and an end room. The generator adapts 7 by 7 room shells
+  to a connected grid with reciprocal three-wide doorways and guarded corridors.
+  The gate is separate from the room count. Layouts with at least seven rooms
+  include a loop. A breadth-first search places the end room at maximum graph
+  distance from the entrance. The current kit assumes solid floors and reserves
+  the central three lanes for doors on each wall.
 - Airports are independent of town level. A supported pad identifies the
   construction site. Press F nearby to activate both buildings, then F on
   either side for instant travel. Walk through a dungeon gate to enter or
@@ -65,3 +68,32 @@ The first command renders game chunks with the client renderer for seed
 `erelia`. It writes PNGs to build/world-assembly. The second records the
 client walking between two flat fixture Worlds. Neither command runs during
 normal world generation.
+
+
+## Wild Coast
+
+Select `world-4.json` in World Generation, choose First and enter the server
+seed `wild-coast`. A fresh server using the bundled four-template pool and
+that seed selects this template for floor one. Existing saved plans retain
+their template selection. A seed alone cannot reproduce a different content
+catalog. Test with a new database when changing room layouts as saved player
+coordinates inside older dungeons are absolute.
+
+This template spans 300 by 300 horizontal chunks (4,800 by 4,800 columns,
+256 voxels high). The coastal option combines overlapping capes and a seeded
+domain warp. Other templates keep their existing outline. The example has
+12 camps, four minor dungeons of 7, 9, 10 and 12 rooms, and a 24-room
+Grand Dungeon. The two 256-voxel examples use smaller room budgets.
+
+    godot --headless --script tests/coastal_world_test.gd
+    godot --audio-driver Dummy --script tests/coastal_map_capture.gd
+    godot --audio-driver Dummy --script tests/world_assembly_capture.gd -- --coast
+
+The test compares server and Studio placements before requesting any chunks.
+It checks generated floor and headroom cells along every connection, drives
+an authoritative observer across each local portal pair, and checks the
+completed network. The graphical scripts use the completed preview with a
+level-two town. The first projects site markers onto the Studio overview.
+Numbers identify camps, D1 through D4 are minor entrances, G is the Grand
+Dungeon, H the town and P the progression portal. The second renders exact
+game chunks through the client renderer. Both write to `build/world-assembly`.

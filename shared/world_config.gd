@@ -112,7 +112,7 @@ static func island_defaults() -> Dictionary:
 
 
 static func validate_islands(value: Variant, size: Array) -> String:
-	if not value is Dictionary or value.size() != 5:
+	if not value is Dictionary or value.size() != 5 + int(value.has("outline")) or value.get("outline", "classic") not in ["classic", "coastal"]:
 		return "Expected floating island settings."
 	for key in ["count", "altitude", "depth", "relief"]:
 		var number: Variant = value.get(key)

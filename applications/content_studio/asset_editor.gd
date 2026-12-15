@@ -12,7 +12,11 @@ var data: Dictionary = {}
 var rendering := false
 var files := ItemList.new()
 var asset_id := LineEdit.new()
-var inspector := VBoxContainer.new()
+var inspector: VBoxContainer:
+	get:
+		if inspector == null:
+			inspector = VBoxContainer.new()
+		return inspector
 
 
 func configure(label: Label, confirmation: Callable) -> void:

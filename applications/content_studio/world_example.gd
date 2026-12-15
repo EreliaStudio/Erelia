@@ -38,7 +38,10 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 	var catalog := Chunk.catalog(root)
 	if catalog.has("error"):
 		return catalog
-	var world := WorldDefinition.new(config["id"], config["name"], server_seed, config)
+	# First-floor previews must use the server floor ID, even when the
+	# selected generation template has a different ID.
+	var floor_id: String = "world-1" if options.get("role", -1) == 0 else config["id"]
+	var world := WorldDefinition.new(floor_id, config["name"], server_seed, config)
 	var terrain := Terrain.new()
 	var error := terrain.configure(root, config, world.seed, catalog)
 	if not error.is_empty():

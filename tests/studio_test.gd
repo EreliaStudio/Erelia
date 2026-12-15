@@ -18,12 +18,22 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._world_editor
-	if editor._world_files.item_count != 3 or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
+	if editor._world_files.item_count != 4 or not FileAccess.file_exists(workspace.path_join("dungeons/citadel.json")) or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
 		_fail("create workspace")
 		return
 	var tabs := studio.find_child("Editors", true, false) as TabContainer
 	if tabs.get_tab_count() != 7 or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
+		return
+	editor._load_world("world-4.json")
+	if editor._collect_world().get("islands", {}).get("outline") != "coastal":
+		_fail("coastline round trip")
+		return
+	var generation := studio._world_generation
+	generation._templates.select(3)
+	generation._template_changed(3)
+	if generation._size_preset.get_selected_id() != 300 or generation._camps.value != 12 or generation._dungeons.value != 4:
+		_fail("coastal generation defaults")
 		return
 	print("STUDIO_WORLD_PREVIEW_START")
 	editor._load_world("world-2.json")

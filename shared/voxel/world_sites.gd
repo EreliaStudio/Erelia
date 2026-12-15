@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Dungeon = preload("res://shared/voxel/dungeon_layout.gd")
 const Composer = preload("res://shared/voxel/site_composer.gd")
 const Portal = preload("res://shared/voxel/portal_layout.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
@@ -16,6 +17,7 @@ var _base: Callable
 var _centers: Array[Vector2] = []
 var _radii: Array[Vector2] = []
 var _size: Vector3i
+var _spacing := 3
 var _pads: Dictionary = {}
 var _composer: Composer
 var _seed: String
@@ -23,6 +25,8 @@ var _seed: String
 
 func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions: Array[Rect2i]) -> String:
 	_size = terrain.dimensions
+	if config.get("islands", {}).get("outline", "") == "coastal":
+		_spacing = maxi(3, mini(_size.x, _size.z) / 16)
 	_seed = terrain.seed
 	_composer = Composer.new(root)
 	_base = terrain.column_sampler(false)
@@ -38,6 +42,8 @@ func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions
 	for i in range(int(config.get("camps", 0))):
 		var site := _place("camp-%d" % i, i % _centers.size(), 8)
 		if not site.is_empty():
+			# The last column of each west module is the open aisle.
+			site["marker"] = Vector3(site["origin"]) + Vector3(-0.5, 0, -1.5)
 			var error := _composer.camp(site["origin"], _seed + site["id"])
 			if not error.is_empty():
 				return error
@@ -125,13 +131,13 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 	random.seed = (_seed + ":" + id).hash()
 	for attempt in range(4096 if toward >= 0 or id == "grand" else 512):
 		var angle := random.randf_range(-PI, PI)
-		var radius := random.randf_range(0.35, 0.81)
+		var radius := random.randf_range(0.18, 1.0) if _spacing > 3 else random.randf_range(0.35, 0.81)
 		if toward >= 0:
 			angle = (_centers[toward] - _centers[index]).angle() + angle * minf(1.0, 0.12 + attempt * 0.01)
 			radius = random.randf_range(0.70, 0.85)
 		var p := Vector2i(_centers[index] + Vector2.from_angle(angle) * radius * _radii[index])
 		var area := Rect2i(p - Vector2i.ONE * (width / 2), Vector2i.ONE * width)
-		if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(3)) or Portal._intersects(area.grow(3), reserved):
+		if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(3)) or Portal._intersects(area.grow(_spacing if toward < 0 else 3), reserved):
 			continue
 		var h := int(_base.call(p.x, p.y)["height"])
 		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base) or not _supported(area, h, _sample):
@@ -171,11 +177,15 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var gate := _composer.asset("prefabs/dungeon-gate.json")
 	if gate.is_empty() or not Portal.validate_prefab(gate).is_empty():
 		return "Invalid dungeon gate."
-	var area := _void_site(7 * (1 + rooms.size()))
+	var layout := Dungeon.plan(rooms.size(), _seed + site["id"])
+	var bounds: Rect2i = layout["bounds"]
+	var area := _void_site((bounds.size - Vector2i.ONE) * Dungeon.STEP + Vector2i(7, 7))
 	if not area.has_area():
 		return "No isolated dungeon space for " + str(site["id"])
 	reserved.append(area)
-	var start := Vector3i(area.position.x + 3, _size.y / 2, area.position.y + 3)
+	var origin_xz := area.position + Vector2i(3, 3) - bounds.position * Dungeon.STEP
+	var first := Vector3i(origin_xz.x, _size.y / 2, origin_xz.y)
+	var start := first + Vector3i.LEFT * Dungeon.STEP
 	var outside: Vector3i = site["origin"]
 	for origin: Vector3i in [outside, start]:
 		_composer.placements.append({"origin": origin, "prefab": gate})
@@ -186,23 +196,43 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 		var target: Vector3i = start if origin == outside else outside
 		links.append({"id": site["id"] + ("-in" if origin == outside else "-out"), "cells": cells,
 			"arrival": Vector3(target) + Vector3(0.5, 0, -1.5)})
-	for i in range(rooms.size()):
-		_composer.placements.append({"origin": start + Vector3i.RIGHT * (7 * (i + 1)), "prefab": rooms[i]})
-	site["rooms"] = rooms.size()
-	site["objective"] = Vector3(start + Vector3i.RIGHT * (7 * rooms.size())) + Vector3(0.5, 0, 0.5)
+	var graph: Dictionary = layout["graph"]
+	var index := 0
+	site["interior"] = area
+	site["rooms"] = graph.size()
+	site["first_room"] = first
+	site["connections"] = graph
+	for point: Vector2i in graph:
+		var center := first + Vector3i(point.x, 0, point.y) * Dungeon.STEP
+		var room: Dictionary
+		if point == layout["last"]:
+			room = rooms.back()
+			site["objective"] = Vector3(center) + Vector3(0.5, 0, 0.5)
+		else:
+			room = rooms[index]
+			index += 1
+		_composer.placements.append({"origin": center, "prefab": Dungeon.fit_doors(room, point, graph[point])})
+		for side: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+			if point + side in graph[point]:
+				_composer.placements.append({"origin": center + Vector3i(side.x, 0, side.y) * 5, "prefab": Dungeon.corridor(side)})
+	_composer.placements.append({"origin": start + Vector3i.RIGHT * 5, "prefab": Dungeon.corridor(Vector2i.RIGHT)})
 	return ""
 
 
-func _void_site(width: int) -> Rect2i:
+func _void_site(size: Vector2i) -> Rect2i:
+	# Separate interiors beyond the streamed radius on large maps.
+	var gap := clampi(mini(_size.x, _size.z) / 24, 2, 192)
 	for row in range(1, mini(_size.z / 2, 256), 10):
-		for z in [row, _size.z - row - 7]:
-			for x in range(2, _size.x - width, 8):
-				var area := Rect2i(x, z, width, 7)
-				if Portal._intersects(area.grow(2), reserved):
+		for z in [row, _size.z - row - size.y]:
+			for x in range(2, _size.x - size.x, 8):
+				var area := Rect2i(Vector2i(x, z), size)
+				if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(1)):
+					continue
+				if Portal._intersects(area.grow(gap), reserved):
 					continue
 				var clear := true
-				for u in range(x - 1, x + width + 1):
-					for v in range(z - 1, z + 8):
+				for u in range(x - 1, area.end.x + 1):
+					for v in range(z - 1, area.end.y + 1):
 						if _base.call(u, v)["height"] != 0:
 							clear = false
 							break

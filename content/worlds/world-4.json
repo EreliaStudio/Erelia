@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "world-4",
+  "name": "Wild Coast",
+  "seed": "",
+  "generator": "floating",
+  "size": [
+    4800,
+    256,
+    4800
+  ],
+  "biomes": [
+    "biomes/forest-region.json"
+  ],
+  "prefabs": {},
+  "minor_dungeons": [
+    "dungeons/vault.json",
+    "dungeons/gallery.json",
+    "dungeons/cloister.json",
+    "dungeons/sanctum.json"
+  ],
+  "grand_dungeon": "dungeons/citadel.json",
+  "islands": {
+    "count": 1,
+    "altitude": 100,
+    "depth": 64,
+    "relief": 100,
+    "roughness": 0.3,
+    "outline": "coastal"
+  },
+  "camps": 12
+}

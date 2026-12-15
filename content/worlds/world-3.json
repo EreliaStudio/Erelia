@@ -16,7 +16,7 @@
   "minor_dungeons": [
     "dungeons/ruins.json"
   ],
-  "grand_dungeon": "dungeons/ruins.json",
+  "grand_dungeon": "dungeons/vault.json",
   "islands": {
     "count": 1,
     "altitude": 48,

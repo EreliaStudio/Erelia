@@ -70,7 +70,9 @@ func _run() -> void:
 		# Shared seeds preserve a baseline comparison; independent seeds
 		# exercise distinct coastlines and terrain layouts.
 		data["biomes"] = ["biomes/" + file]
-		var options := {"vegetation": decorated, "natural_prefabs": decorated, "city": true, "walls": true}
+		if chunks == 300:
+			data["islands"]["outline"] = "coastal"
+		var options := {"role": 0, "portals": true, "roads": true, "vegetation": decorated, "natural_prefabs": decorated, "city": true, "walls": true}
 		var scenario := Example.compose("res://content", data, world_seed, LEVELS, options)
 		if scenario.has("error"):
 			_fail(file + ": " + str(scenario["error"]))

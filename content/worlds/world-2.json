@@ -14,9 +14,9 @@
   ],
   "prefabs": {},
   "minor_dungeons": [
-    "dungeons/ruins.json"
+    "dungeons/vault.json"
   ],
-  "grand_dungeon": "dungeons/ruins.json",
+  "grand_dungeon": "dungeons/citadel.json",
   "islands": {
     "count": 3,
     "altitude": 48,

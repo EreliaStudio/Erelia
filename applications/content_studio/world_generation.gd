@@ -74,13 +74,13 @@ func _ready() -> void:
 	settings.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(settings)
 	_field(settings, "World template", _templates)
-	_templates.item_selected.connect(func(_index: int) -> void: _refresh_levels())
+	_templates.item_selected.connect(_template_changed)
 	_field(settings, "City catalog override", _city_catalog)
 	_city_catalog.item_selected.connect(func(_index: int) -> void: _refresh_levels())
 	_seed.text = "preview-seed"
 	_field(settings, "Server seed", _seed)
 	_size_preset.add_item("Custom", 0)
-	for side in [4, 8, 16, 32, 64, 128, 256, 512, 1024]:
+	for side in [4, 8, 16, 32, 64, 128, 256, 300, 512, 1024]:
 		_size_preset.add_item("%d × %d chunks" % [side, side], side)
 	_field(settings, "World size preset", _size_preset)
 	_spin(_size_x, 2, 4096, 1024)
@@ -273,6 +273,18 @@ func _selected_world() -> Dictionary:
 		data["city_definition"] = _city_catalog.get_item_text(_city_catalog.selected)
 		data.erase("city_prefabs")
 	return {"data": data}
+
+
+func _template_changed(_index: int) -> void:
+	var selected := _selected_world()
+	if selected.has("data"):
+		var data: Dictionary = selected["data"]
+		_camps.value = data.get("camps", 0)
+		_dungeons.value = data["minor_dungeons"].size()
+		_size_x.value = ceili(float(data["size"][0]) / Chunk.SIDE)
+		_size_z.value = ceili(float(data["size"][2]) / Chunk.SIDE)
+		_relief.value = data.get("islands", {}).get("relief", 120)
+	_refresh_levels()
 
 
 func _refresh_levels() -> void:

@@ -1,0 +1,9 @@
+{
+  "room_count": 9,
+  "rooms": [
+    "prefabs/room-hall.json",
+    "prefabs/room-crypt.json",
+    "prefabs/room-gallery.json"
+  ],
+  "end": "prefabs/room-end.json"
+}

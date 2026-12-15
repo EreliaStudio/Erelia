@@ -12,7 +12,6 @@ var air_required: Array[int] = []
 var _landings: Dictionary = {}
 var _trees: Dictionary = {}
 var _reserved: Array[Rect2i] = []
-var _sample: Callable
 var _terrain: RefCounted
 var _layout := Layout.new()
 var material := "voxels/dirt-block.json"
@@ -20,7 +19,6 @@ var material := "voxels/dirt-block.json"
 
 func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: bool) -> void:
 	_terrain = terrain
-	_sample = terrain.column_sampler()
 	var initial: Vector3 = terrain.spawn()
 	var spawn := Vector2i(floori(initial.x), floori(initial.z))
 	var start := spawn
@@ -75,7 +73,6 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		if not city.patches.has(coordinate):
 			city.patches[coordinate] = {"columns": {}, "cells": {}}
 		city.patches[coordinate]["road"] = edits[coordinate]
-	_sample = Callable()
 	_terrain = null
 	for error in issues:
 		push_warning(error)
@@ -125,6 +122,9 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		if island != 0:
 			air_required.append(island)
 		return
+	# Natural passage metadata is cached by the sampler. Bound its
+	# lifetime to this branch instead of retaining the entire network.
+	var sample: Callable = _terrain.column_sampler()
 	var targets: Array = _trees[island].duplicate()
 	if point in targets:
 		return
@@ -150,9 +150,9 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		var planner := Route.new()
 		planner.existing = columns
 		planner.landings = _landings
-		var result := planner.plan(_terrain.dimensions, _sample, point, target, width, blocked, corridor)
+		var result := planner.plan(_terrain.dimensions, sample, point, target, width, blocked, corridor)
 		if result.get("error", "") == "conflicting_road_surface":
-			result = planner.plan(_terrain.dimensions, _sample, target, point, width, blocked, corridor)
+			result = planner.plan(_terrain.dimensions, sample, target, point, width, blocked, corridor)
 		error = result.get("error", "")
 		if error.is_empty():
 			for p: Vector2i in result["columns"]:
