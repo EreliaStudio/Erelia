@@ -60,7 +60,9 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		# difficult distant candidate must not consume the entire budget.
 		if first.is_empty() and attempt < SAMPLE_COUNT / 2:
 			var angle := random.randf_range(-PI, PI)
-			var radius := random.randf_range(12.0, maxf(24.0, float(mini(dimensions.x, dimensions.z)) * 0.32))
+			var maximum_radius := maxf(24.0, float(mini(dimensions.x, dimensions.z)) * 0.32)
+			var local_limit := minf(maximum_radius, 96.0 + float(attempt) * 2.0)
+			var radius := random.randf_range(12.0, local_limit)
 			var candidate := approach.target_for(toward) + Vector2i(Vector2.from_angle(angle) * radius)
 			origin = (candidate - Vector2i(anchor.x, anchor.z)).clamp(Vector2i.ZERO, Vector2i(dimensions.x - size.x, dimensions.z - size.z))
 		var selected := prefab
