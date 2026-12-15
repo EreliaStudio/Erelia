@@ -27,8 +27,11 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	for portal in terrain.portals:
 		var area: Rect2i = portal["footprint"]
 		var arrival: Vector3 = portal["arrival"]
-		var access := Vector2i(floori(arrival.x), floori(arrival.z))
+		var access: Vector2i = portal.get("access", Vector2i(floori(arrival.x), floori(arrival.z)))
 		_reserved.append(area)
+		for z in range(-2, 3):
+			for x in range(-2, 3):
+				_landings[access + Vector2i(x, z)] = int(arrival.y)
 		if portal["id"] == "backward":
 			start = access
 		elif unlocked or not events.is_empty():
@@ -206,7 +209,9 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		error = result.get("error", "")
 		if error.is_empty():
 			for p: Vector2i in result["columns"]:
-				if not _blocked(p):
+				# Existing surfaces are immutable, even if another route widens
+				# or joins them. Retain the complete saved profile.
+				if not _blocked(p) and not columns.has(p):
 					columns[p] = result["columns"][p]
 			_trees[island].append_array(result["centers"])
 			routes.append({"id": id, "centers": result["centers"], "width": width})

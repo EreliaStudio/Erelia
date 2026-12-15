@@ -78,8 +78,29 @@ func _run() -> void:
 		if Chunk.cell(generated[coordinate], point - coordinate * Chunk.SIDE) != int(catalog["codes"][cell["voxel"]]) + int(cell["orientation"]):
 			_fail("prefab cell mismatch across seams")
 			return
+	# All four rotations must preserve the authored arrival and the
+	# trigger geometry, while reserving a supported external road landing.
 	var patch := Portal.patches(portals, prefab, catalog["codes"])
 	for portal in portals:
+		var access: Vector2i = portal["access"]
+		var footprint: Rect2i = portal["footprint"]
+		var access_area: Rect2i = portal["access_area"]
+		var pad := Rect2i(access - Vector2i(2, 2), Vector2i(5, 5))
+		if footprint.intersects(pad) or not access_area.encloses(pad) or not access_area.encloses(footprint):
+			_fail("external portal road landing")
+			return
+		var local := Prefab.coordinate(prefab["markers"]["arrival"]) - Prefab.coordinate(prefab["anchor"])
+		var offset := Prefab.rotate(local, portal["turns"])
+		if portal["arrival"] != Vector3(portal["origin"] + offset) + Vector3(0.5, 0, 0.5):
+			_fail("rotated arrival marker")
+			return
+		for cell: Vector3i in portal["trigger_cells"]:
+			var coordinate := Chunk.coordinate(Vector3(cell))
+			var bytes := Portal.apply(terrain.generate(coordinate), patch.get(coordinate, {}))
+			var code := Chunk.cell(bytes, cell - coordinate * Chunk.SIDE)
+			if code != int(catalog["codes"][Portal.PORTAL_VOXEL]) + int(portal["turns"]):
+				_fail("rotated trigger stamping")
+				return
 		var position: Vector3 = portal["arrival"]
 		var feet := Vector3i(floori(position.x), floori(position.y), floori(position.z))
 		for y in range(-1, 2):

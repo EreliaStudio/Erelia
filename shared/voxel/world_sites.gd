@@ -37,7 +37,7 @@ func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions
 	_radii = terrain.layout.radii.duplicate()
 	reserved = exclusions.duplicate()
 	for portal in terrain.portals:
-		reserved.append(portal["footprint"])
+		reserved.append(portal.get("access_area", portal["footprint"]))
 	if _centers.is_empty():
 		_centers.append(Vector2(_size.x, _size.z) / 2.0)
 		_radii.append(_centers[0])

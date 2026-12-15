@@ -99,7 +99,8 @@ static func parcel_cost(terrain: RefCounted, elevation: int, roads: Dictionary =
 	for site in terrain.exterior.sites:
 		clearances.append(site["footprint"].grow(5))
 	for portal in terrain.portals:
-		clearances.append(portal["footprint"].grow(5))
+		var area: Rect2i = portal.get("access_area", portal["footprint"])
+		clearances.append(area.grow(5))
 	var sample: Callable = terrain.column_sampler()
 	return func(parcel: Rect2i) -> int:
 		for clearance in clearances:

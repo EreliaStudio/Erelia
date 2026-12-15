@@ -152,7 +152,7 @@ func _reserved(x: int, z: int) -> bool:
 		if site["footprint"].has_point(point):
 			return true
 	for portal in portals:
-		var footprint: Rect2i = portal["footprint"]
+		var footprint: Rect2i = portal.get("access_area", portal["footprint"])
 		if footprint.has_point(point):
 			return true
 	return false

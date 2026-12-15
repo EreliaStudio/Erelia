@@ -19,6 +19,18 @@ func _run() -> void:
 	if road.has("error") or road["columns"].size() != 39 * 3 or planner.plan(size, flat, a, b, 3) != road:
 		_fail("deterministic three-wide flat route")
 		return
+	# A branch meeting an already graded road uses its saved elevation
+	# and complete profile rather than the underlying natural surface.
+	var prior: Dictionary = {}
+	for z in range(15, 18):
+		for x in range(4, 7):
+			prior[Vector2i(x, z)] = {"height": 13, "orientation": -1, "base": 10, "natural": 12}
+	planner.existing = prior
+	var graded := planner.plan(size, flat, a, a, 3)
+	if graded.has("error") or graded["columns"] != prior:
+		_fail("existing graded road profile must be retained")
+		return
+	planner.existing = {}
 	var reserved := func(point: Vector2i) -> bool: return Rect2i(20, 10, 5, 12).has_point(point)
 	road = planner.plan(size, flat, a, b, 3, reserved)
 	if road.has("error"):

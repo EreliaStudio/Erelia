@@ -33,6 +33,9 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	var first: Dictionary = {}
 	var second: Dictionary = {}
 	var greatest_distance := -1.0
+	var toward := Vector2i(dimensions.x / 2, dimensions.z / 2)
+	if not reserved.is_empty():
+		toward = reserved[0].get_center()
 	for attempt in range(FALLBACK_COUNT):
 		# Preserve previously valid layouts, including close portal pairs.
 		if attempt == SAMPLE_COUNT and not second.is_empty():
@@ -47,22 +50,17 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			site_anchor = Prefab.coordinate(selected["anchor"])
 			site_size = Prefab.coordinate(selected["size"])
 			origin = column - Vector2i(site_anchor.x, site_anchor.z)
-		var footprint := Rect2i(origin, Vector2i(site_size.x, site_size.z))
-		if not Rect2i(0, 0, dimensions.x, dimensions.z).encloses(footprint) or _intersects(footprint, reserved):
+		var pivot := origin + Vector2i(site_anchor.x, site_anchor.z)
+		var site := _oriented_site(selected, pivot, dimensions, sample, base_sample, reserved, toward)
+		if site.is_empty():
 			continue
-		# Reject rough or empty sites before evaluating natural passages.
-		if base_sample.is_valid() and _stable_height(footprint, base_sample, dimensions.y, site_size.y) < 0:
-			continue
-		var height := _stable_height(footprint, sample, dimensions.y, site_size.y)
-		if height < 0:
-			continue
-		var site := {"footprint": footprint, "origin": Vector3i(origin.x + site_anchor.x, height, origin.y + site_anchor.z), "prefab": selected}
+		var footprint: Rect2i = site["access_area"]
 		if first.is_empty():
 			first = site
 			if previous.is_empty() or following.is_empty():
 				break
 		for candidate in candidates:
-			var candidate_footprint: Rect2i = candidate["footprint"]
+			var candidate_footprint: Rect2i = candidate["access_area"]
 			if footprint.grow(1).intersects(candidate_footprint):
 				continue
 			var distance := Vector2(footprint.get_center()).distance_to(Vector2(candidate_footprint.get_center()))
@@ -84,6 +82,63 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	if not following.is_empty():
 		portals.append(_portal("forward", following, first if previous.is_empty() else second, trigger_refs))
 	return {"portals": portals}
+
+
+# Rotate the whole authored envelope around its anchor, including markers.
+static func _footprint(prefab: Dictionary, pivot: Vector2i, turns: int) -> Rect2i:
+	var anchor := Prefab.coordinate(prefab["anchor"])
+	var size := Prefab.coordinate(prefab["size"])
+	var result := Rect2i()
+	for x: int in [0, size.x - 1]:
+		for z: int in [0, size.z - 1]:
+			var offset := Prefab.rotate(Vector3i(x - anchor.x, 0, z - anchor.z), turns)
+			var point := pivot + Vector2i(offset.x, offset.z)
+			result = result.merge(Rect2i(point, Vector2i.ONE)) if result.has_area() else Rect2i(point, Vector2i.ONE)
+	return result
+
+
+# The arrival marker determines the outward side. Reserve a supported
+# five-wide landing beyond the prefab so routes cannot enter its back.
+static func _oriented_site(prefab: Dictionary, pivot: Vector2i, dimensions: Vector3i, sample: Callable, base_sample: Callable, reserved: Array[Rect2i], toward: Vector2i) -> Dictionary:
+	var anchor := Prefab.coordinate(prefab["anchor"])
+	var size := Prefab.coordinate(prefab["size"])
+	var local := Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
+	var facing := Vector3i(signi(local.x), 0, 0) if absi(local.x) > absi(local.z) else Vector3i(0, 0, signi(local.z))
+	if facing == Vector3i.ZERO:
+		facing = Vector3i.FORWARD
+	var bounds := Rect2i(0, 0, dimensions.x, dimensions.z)
+	var best: Dictionary = {}
+	var best_distance := INF
+	for turns in range(4):
+		var footprint := _footprint(prefab, pivot, turns)
+		if not bounds.encloses(footprint) or _intersects(footprint, reserved):
+			continue
+		if base_sample.is_valid() and _stable_height(footprint, base_sample, dimensions.y, size.y) < 0:
+			continue
+		var height := _stable_height(footprint, sample, dimensions.y, size.y)
+		if height < 0:
+			continue
+		var rotated := Prefab.rotate(local, turns)
+		var direction3 := Prefab.rotate(facing, turns)
+		var direction := Vector2i(direction3.x, direction3.z)
+		var edge := pivot + Vector2i(rotated.x, rotated.z)
+		while footprint.has_point(edge):
+			edge += direction
+		var access := edge + direction * 2
+		var pad := Rect2i(access - Vector2i(2, 2), Vector2i(5, 5))
+		var area := footprint.merge(pad)
+		if not bounds.encloses(area) or _intersects(area, reserved):
+			continue
+		# Flat natural ground at the same altitude connects the authored
+		# arrival to the road landing without unsupported fill.
+		if _stable_height(pad, sample, dimensions.y, 4) != height:
+			continue
+		var distance := float(access.distance_squared_to(toward))
+		if distance < best_distance:
+			best_distance = distance
+			best = {"footprint": footprint, "access_area": area, "access": access,
+				"origin": Vector3i(pivot.x, height, pivot.y), "prefab": prefab, "turns": turns}
+	return best
 
 
 # The voxel's authored trigger tag, not its asset name, defines its behavior.
@@ -150,13 +205,15 @@ static func _portal(id: String, destination: String, site: Dictionary, trigger_r
 	var prefab: Dictionary = site["prefab"]
 	var origin: Vector3i = site["origin"]
 	var anchor := Prefab.coordinate(prefab["anchor"])
-	var arrival := origin + Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
+	var turns: int = site.get("turns", 0)
+	var arrival := origin + Prefab.rotate(Prefab.coordinate(prefab["markers"]["arrival"]) - anchor, turns)
 	var trigger_cells: Array[Vector3i] = []
-	for cell: Dictionary in Prefab.placement(prefab, origin, 0):
+	for cell: Dictionary in Prefab.placement(prefab, origin, turns):
 		if cell["voxel"] in trigger_refs:
 			trigger_cells.append(Prefab.coordinate(cell["position"]))
 	return {"id": id, "destination": destination, "origin": origin, "footprint": site["footprint"],
-		"trigger_cells": trigger_cells, "prefab": prefab,
+		"trigger_cells": trigger_cells, "prefab": prefab, "turns": turns,
+		"access": site["access"], "access_area": site["access_area"],
 		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5)}
 
 
@@ -169,14 +226,14 @@ static func patches(portals: Array[Dictionary], prefab: Dictionary, codes: Dicti
 		var size := Prefab.coordinate(selected["size"])
 		var anchor := Prefab.coordinate(selected["anchor"])
 		var origin: Vector3i = portal["origin"]
-		var start := origin - anchor
+		var turns: int = portal.get("turns", 0)
 		# Interiors occupy verified void. Clearing a full bounding box there
 		# would erase an adjacent room inside the notch of an L.
 		if not portal.get("in_void", false):
 			for y in range(anchor.y, size.y):
 				for z in range(size.z):
 					for x in range(size.x):
-						_set_cell(result, start + Vector3i(x, y, z), 0)
+						_set_cell(result, origin + Prefab.rotate(Vector3i(x, y, z) - anchor, turns), 0)
 		for cell in Prefab.placement(selected, origin, portal.get("turns", 0)):
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(codes[cell["voxel"]]) + int(cell["orientation"])
 			_set_cell(result, Prefab.coordinate(cell["position"]), code)

@@ -72,10 +72,9 @@ func _column(point: Vector2i) -> Dictionary:
 func _profile(point: Vector2i, height: int, orientation: int = -1) -> Dictionary:
 	if landings.has(point) and (height != landings[point] or orientation != -1):
 		return {}
-	if existing.has(point):
-		var prior: Dictionary = existing[point]
-		if prior["height"] != height or prior["orientation"] != orientation:
-			return {}
+	var prior: Dictionary = existing.get(point, {})
+	if not prior.is_empty() and (prior["height"] != height or prior["orientation"] != orientation):
+		return {}
 	var natural := _column(point)
 	var surface := int(natural.get("height", 0))
 	var bottom := int(natural.get("bottom", 0))
@@ -84,13 +83,23 @@ func _profile(point: Vector2i, height: int, orientation: int = -1) -> Dictionary
 	# At least one full voxel supports each ramp's lower edge.
 	if bottom > height - (2 if orientation >= 0 else 1):
 		return {}
+	if not prior.is_empty():
+		return prior
 	return {"height": height, "orientation": orientation, "base": mini(surface - 1, height - (2 if orientation >= 0 else 1)), "natural": surface}
+
+
+func _height(point: Vector2i) -> int:
+	if landings.has(point):
+		return int(landings[point])
+	if existing.has(point):
+		return int(existing[point]["height"])
+	return int(_column(point).get("height", 0))
 
 
 func _pad(point: Vector2i) -> Dictionary:
 	if _pads.has(point):
 		return _pads[point]
-	var height := int(_column(point).get("height", 0))
+	var height := _height(point)
 	var columns: Dictionary = {}
 	var cost := 0
 	for z in range(-_radius, _radius + 1):
@@ -155,7 +164,7 @@ func _search(start: Vector2i, finish: Vector2i, allowed: Dictionary, tile: int) 
 				var end := point + direction * (rise + 2 * _radius + 1)
 				if not _allowed(end, allowed, tile) or closed.has(end):
 					continue
-				var target_height := int(_column(end).get("height", 0))
+				var target_height := _height(end)
 				if target_height <= 0 or absi(target_height - height) != rise:
 					continue
 				var flight := _flight(point, end, direction, rise)
