@@ -143,8 +143,8 @@ an authoritative observer across each local portal pair, and checks the
 completed network. The graphical scripts use the completed preview with a
 level-two town. The archive prioritizes a real road column in every coarse
 terrain tile intersected by a constructed road, with deterministic selection
-nearest the ordinary sample. This may visually widen narrow roads by up to
-the sampling stride; exact chunk geometry, progression and collision data
+nearest the ordinary sample. This may visually widen narrow roads to the boundaries
+of intersected sampling tiles; exact chunk geometry, progression and collision data
 are unchanged. Natural prefab proxies are omitted on these priority tiles. The first projects site markers onto the Studio overview.
 Numbers identify camps, D1 through D4 are minor entrances, G is the Grand
 Dungeon, H the town and P the progression portal. The second renders exact

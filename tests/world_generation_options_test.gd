@@ -3,6 +3,7 @@ extends SceneTree
 const Studio = preload("res://applications/content_studio/studio.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
 
 const OUTPUT := "res://build/world-generation-options/"
 
@@ -99,7 +100,7 @@ func _run() -> void:
 	quit(0)
 
 
-func _road_sampling(terrain: RefCounted) -> bool:
+func _road_sampling(terrain: Terrain) -> bool:
 	var spawn: Vector3 = terrain.spawn()
 	var start := (Vector2i(floori(spawn.x), floori(spawn.z)) / 4) * 4
 	var region := Rect2i(start, Vector2i(12, 4))
@@ -130,6 +131,14 @@ func _road_sampling(terrain: RefCounted) -> bool:
 		return false
 	var adjacent := Example.sample_grid(terrain, Rect2i(start + Vector2i(4, 0), Vector2i(4, 4)), 4, profiles, priority)
 	if adjacent.get(Vector2i.ZERO) != coarse.get(Vector2i.RIGHT):
+		return false
+	# Wild Coast uses a three-voxel sampling stride. Keep an off-center
+	# one-column road visible at this stride as well.
+	var three_start := (start / 3) * 3
+	var off_center := three_start + Vector2i(2, 0)
+	var narrow := {off_center: profiles[edge]}
+	var three := Example.sample_grid(terrain, Rect2i(three_start, Vector2i(3, 3)), 3, narrow, Example.archive_road_samples(narrow, 3))
+	if not three.get(Vector2i.ZERO, {}).get("archive_road", false) or three[Vector2i.ZERO]["height"] != 33:
 		return false
 	var exact := Example.sample_grid(terrain, region, 1, profiles, priority)
 	if not Example.archive_road_samples(profiles, 1).is_empty():
