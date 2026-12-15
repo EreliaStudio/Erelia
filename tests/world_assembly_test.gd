@@ -342,15 +342,15 @@ func _travel(config: Dictionary) -> bool:
 		if observer.position != link.arrival or world.portal_table.at(link.arrival) != "" or worlds.is_unlocked("world-2"):
 			return false
 	for site in exterior.sites:
-		if site.event not in ["camp-0", "air-1", "dungeon-0"]:
+		if site.event not in ["camp-0", "air-1", "air-2", "dungeon-0"]:
 			continue
 		observer.ready = true
 		observer.motion.position = site.get("objective", site.marker)
 		if not (await stream.interact_site(session, worlds, send)).is_empty():
 			return false
-		if site.id == "air-1-a" and not (await stream.interact_site(session, worlds, send)).is_empty():
+		if str(site.id).begins_with("air-") and str(site.id).ends_with("-a") and not (await stream.interact_site(session, worlds, send)).is_empty():
 			return false
-		if site.event == "air-1" and observer.position != site.arrival:
+		if str(site.event).begins_with("air-") and observer.position != site.arrival:
 			return false
 	var saved: Vector3 = observer.position
 	var deadline := Time.get_ticks_msec() + 30000
@@ -370,7 +370,7 @@ func _travel(config: Dictionary) -> bool:
 	var restored := Registry.new()
 	if restored.initialize(ROOT + "/worlds.json", path, "test", "erelia") != OK or await restored.join("test", "Tester") != OK:
 		return false
-	var result: bool = restored.world("world-1").completed.size() == 3 and restored.player("test").saved_position == saved and not restored.is_unlocked("world-2")
+	var result: bool = restored.world("world-1").completed.size() == 4 and restored.player("test").saved_position == saved and not restored.is_unlocked("world-2")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	return result
 
