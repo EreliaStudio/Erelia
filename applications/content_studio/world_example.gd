@@ -127,6 +127,8 @@ static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, s
 		else:
 			terrain.exterior.apply_airports(overlay, events)
 	overlay.finish_walls({})
+	if not ((options.has("portals") or options.has("roads")) and options.get("roads", true)):
+		roads.reserve_prefabs(terrain, overlay)
 	return {"terrain": terrain, "overlay": overlay, "state": state, "catalog": catalog, "seed": terrain.seed, "roads": roads}
 
 
@@ -326,13 +328,13 @@ static func prefab_proxies(terrain: Terrain) -> Dictionary:
 # Sample the same seeded candidate grids as the chunk generator, at bounded
 # density. These are representative prefab proxies, not exact arbitration,
 # passage validation or a full-world voxel mesh.
-static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2i, stride: int, samples: Dictionary, proxies: Dictionary, exclude: Rect2i, profiles: Dictionary) -> Dictionary:
+static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2i, stride: int, samples: Dictionary, proxies: Dictionary, exclude: Rect2i, profiles: Dictionary, reserved: Dictionary = {}) -> Dictionary:
 	var result: Dictionary = {}
 	if proxies.is_empty() or samples.is_empty() or terrain.flat:
 		return result
 	var prepared := terrain.prepared
 	var contexts := Generator.contexts_for(prepared, terrain.seed)
-	var reserve := terrain.layout.spawn_reserved if terrain.floating else Callable()
+	var reserve: Callable = terrain._reserved
 	var sampler := terrain.column_sampler(false)
 	for id in prepared["graph"]["order"]:
 		var context: Dictionary = contexts[id]
@@ -368,11 +370,11 @@ static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2
 					if not samples.has(grid) or samples[grid].get("archive_road", false):
 						continue
 					var occupied := false
-					if not profiles.is_empty():
+					if not profiles.is_empty() or not reserved.is_empty():
 						var radius := int(prepared["radius"])
 						for z in range(point.y - radius, point.y + radius + 1):
 							for x in range(point.x - radius, point.x + radius + 1):
-								if profiles.has(Vector2i(x, z)):
+								if profiles.has(Vector2i(x, z)) or reserved.has(Vector2i(x, z)):
 									occupied = true
 									break
 							if occupied:
@@ -410,7 +412,10 @@ static func city_meshes(root: String, overlay: Overlay, references: Array, origi
 	var edits: Dictionary = {}
 	if terrain != null:
 		edits = terrain.exterior.surface_patches.duplicate(true)
-		edits.merge(terrain._portal_patches, true)
+		for coordinate in terrain._portal_patches:
+			if not edits.has(coordinate):
+				edits[coordinate] = {}
+			edits[coordinate].merge(terrain._portal_patches[coordinate], true)
 	for coordinate: Vector3i in overlay.patches:
 		var patch: Dictionary = overlay.patches[coordinate]
 		if not edits.has(coordinate):
