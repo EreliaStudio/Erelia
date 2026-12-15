@@ -1,0 +1,138 @@
+extends RefCounted
+
+const Layout = preload("res://shared/voxel/road_layout.gd")
+const Route = preload("res://shared/voxel/road_route.gd")
+
+const MAX_ROUTES := 48
+const WIDTH := 5
+
+var _size: Vector3i
+var _sample: Callable
+var _base: Callable
+var _root: Vector2i
+var _centers: Array[Vector2] = []
+var _obstacles: Array[Rect2i] = []
+var _slopes: Dictionary = {}
+var _landings: Dictionary = {}
+var _parents: Dictionary = {}
+var _layout := Layout.new()
+var _remaining := MAX_ROUTES
+
+
+func configure(size: Vector3i, sample: Callable, base: Callable, anchor: Dictionary, centers: Array[Vector2], airports: Array[Dictionary], obstacles: Array[Rect2i]) -> void:
+	_size = size
+	_sample = sample
+	_base = base if base.is_valid() else sample
+	_root = anchor["point"]
+	_centers = centers.duplicate()
+	_obstacles = obstacles.duplicate()
+	_obstacles.append_array(anchor.get("obstacles", []))
+	_slopes = anchor.get("slopes", {})
+	_landings = anchor.get("landings", {}).duplicate()
+	var pairs: Dictionary = {}
+	for airport in airports:
+		_obstacles.append(airport["footprint"])
+		_set_landing(_landings, airport["access"], airport["origin"].y, 1)
+		var event: String = airport["event"]
+		if not pairs.has(event):
+			pairs[event] = {}
+		pairs[event]["parent" if airport["id"].ends_with("-a") else "child"] = airport
+	for pair in pairs.values():
+		if not pair.has("parent") or not pair.has("child"):
+			continue
+		var parent := _island(pair["parent"]["access"])
+		var child := _island(pair["child"]["access"])
+		# Airport generation connects each new island to a lower index.
+		if parent < child and not _parents.has(child):
+			_parents[child] = pair
+
+
+func exhausted() -> bool:
+	return _remaining <= 0
+
+
+# The proof is internal to placement. It is not a constructed road or an
+# unlocked transport link. Reuse its profiles to avoid incompatible crossings.
+func connect(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -> Dictionary:
+	var obstacles := _obstacles.duplicate()
+	var footprint: Rect2i = site["footprint"]
+	obstacles.append(footprint)
+	var landings := _landings.duplicate()
+	_set_landing(landings, site["access"], site["origin"].y, 2)
+	if not first.is_empty():
+		obstacles.append(first["footprint"])
+		_set_landing(landings, first["access"], first["origin"].y, 2)
+	var existing: Dictionary = prior.get("columns", {}).duplicate()
+	for point: Vector2i in existing:
+		if footprint.has_point(point):
+			return {}
+	var island := _island(site["access"])
+	var anchor := _reachable_anchor(island, obstacles, landings, existing)
+	if anchor.is_empty():
+		return {}
+	var result := _route(site["access"], anchor["point"], WIDTH, island, obstacles, landings, existing)
+	if result.is_empty():
+		return {}
+	existing.merge(result["columns"])
+	return {"columns": existing}
+
+
+# Only the authored, paired airport sites may connect islands. Every parent
+# endpoint must have a physical local route to the already reachable anchor.
+func _reachable_anchor(island: int, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary) -> Dictionary:
+	if island == 0:
+		return {"point": _root}
+	if not _parents.has(island):
+		return {}
+	var pair: Dictionary = _parents[island]
+	var parent: Vector2i = pair["parent"]["access"]
+	var child: Vector2i = pair["child"]["access"]
+	var parent_island := _island(parent)
+	var anchor := _reachable_anchor(parent_island, obstacles, landings, existing)
+	if anchor.is_empty():
+		return {}
+	var route := _route(parent, anchor["point"], 3, parent_island, obstacles, landings, existing)
+	if route.is_empty():
+		return {}
+	existing.merge(route["columns"])
+	return {"point": child}
+
+
+func _route(start: Vector2i, finish: Vector2i, width: int, island: int, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary) -> Dictionary:
+	if exhausted() or _island(start) != island or _island(finish) != island:
+		return {}
+	_remaining -= 1
+	var blocked := func(point: Vector2i) -> bool:
+		if _slopes.has(point) or _island(point) != island:
+			return true
+		for area: Rect2i in obstacles:
+			if area.has_point(point):
+				return true
+		return false
+	var planner := Route.new()
+	planner.landings = landings
+	planner.existing = existing
+	var corridor: Array = []
+	if start.distance_to(finish) > 96:
+		if _layout.stride == 0:
+			_layout.configure(_size, _base)
+		corridor = _layout.corridor(start, finish).get("centers", [])
+	var result := planner.plan(_size, _sample, start, finish, width, blocked, corridor)
+	if result.get("error", "") == "conflicting_road_surface" and not exhausted():
+		_remaining -= 1
+		result = planner.plan(_size, _sample, finish, start, width, blocked, corridor)
+	return {} if result.has("error") else result
+
+
+func _island(point: Vector2i) -> int:
+	var result := 0
+	for i in range(1, _centers.size()):
+		if _centers[i].distance_squared_to(point) < _centers[result].distance_squared_to(point):
+			result = i
+	return result
+
+
+static func _set_landing(landings: Dictionary, point: Vector2i, height: int, radius: int) -> void:
+	for z in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			landings[point + Vector2i(x, z)] = height
