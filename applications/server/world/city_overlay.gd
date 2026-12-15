@@ -298,28 +298,11 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 				if kind != "gate" or point.y < int(roads[column]["height"]) + 4:
 					continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
-			# Only void receives a platform. On solid ground, build a vertical
-			# masonry footing if a module's side extends below its centerline.
+			# The initial wall representation only supports actual void.
+			# Adjacent modules may step abruptly to their own ground height.
 			if code != 0 and point.y == height and not protected.has(column) and not roads.has(column):
 				_wall_support(column, height, stone)
 			_cell(point, code)
-	for junction in Walls.junctions(modules):
-		var pivot: Vector2i = junction.pivot
-		var other: Vector2i = junction.other
-		var top := mini(_dimensions.y, int(junction.high) + 6)
-		var footprint := Rect2i(pivot, Vector2i.ONE).expand(other).grow(1)
-		wall_modules.append({"kind": "tower", "position": [pivot.x, pivot.y], "turns": 0,
-			"prefab": "", "elevation": junction.low, "upper_elevation": junction.high})
-		for z in range(footprint.position.y, footprint.end.y):
-			for x in range(footprint.position.x, footprint.end.x):
-				var column := Vector2i(x, z)
-				if not _bounds.has_point(column) or protected.has(column) or roads.has(column):
-					continue
-				var natural := _road_height(column)
-				var base: int = int(junction.low) if natural <= 0 else natural
-				_wall_support(column, base, stone)
-				for y in range(base, top):
-					_cell(Vector3i(x, y, z), stone)
 
 
 func _wall_support(column: Vector2i, height: int, stone: int) -> void:
@@ -329,10 +312,7 @@ func _wall_support(column: Vector2i, height: int, stone: int) -> void:
 		# A four-voxel platform continues the wall above the void.
 		for y in range(maxi(0, height - 4), height):
 			_cell(Vector3i(column.x, y, column.y), stone)
-	elif ground > 0:
-		# Masonry is part of the wall, not an elevated terrain platform.
-		for y in range(ground, height):
-			_cell(Vector3i(column.x, y, column.y), stone)
+
 
 
 func _build_access(route: Dictionary) -> void:

@@ -97,7 +97,7 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 			var b := _rotate(Vector2i.DOWN, turns)
 			if remaining.has(p - a) or remaining.has(p - b):
 				continue
-			if _fits(remaining, protected, bounds, "corner", p, turns, heights):
+			if _fits(remaining, protected, bounds, "corner", p, turns):
 				_reserve(result, remaining, "corner", p, turns)
 				break
 	for p: Vector2i in points:
@@ -105,7 +105,7 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 			continue
 		for turns in range(2):
 			var center := p + (Vector2i.RIGHT if turns == 0 else Vector2i.DOWN) * 3
-			if _fits(remaining, protected, bounds, "straight", center, turns, heights):
+			if _fits(remaining, protected, bounds, "straight", center, turns):
 				_reserve(result, remaining, "straight", center, turns)
 				break
 	for p: Vector2i in points:
@@ -121,10 +121,10 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 	return result
 
 
-static func _fits(remaining: Dictionary, protected: Dictionary, bounds: Rect2i, kind: String, pivot: Vector2i, turns: int, heights: Dictionary = {}) -> bool:
+static func _fits(remaining: Dictionary, protected: Dictionary, bounds: Rect2i, kind: String, pivot: Vector2i, turns: int) -> bool:
 	for p in _core(kind):
 		var column := pivot + _rotate(p, turns)
-		if not remaining.has(column) or (not heights.is_empty() and heights[column] != heights[pivot]):
+		if not remaining.has(column):
 			return false
 	var size: Vector2i = SIZES[kind]
 	for z in range(-int(size.y / 2), int(size.y / 2) + 1):
@@ -168,31 +168,3 @@ static func levels(line: Dictionary, sample: Callable, fallback: int) -> Diction
 			result[p] = fallback
 	return result
 
-
-# A tower is independent of the direction in which the perimeter is walked.
-# Use the lower side as the pivot and connect both horizontal elevations.
-static func junctions(modules: Array[Dictionary]) -> Array[Dictionary]:
-	var line: Dictionary = {}
-	for i in range(modules.size()):
-		var module := modules[i]
-		for offset in _core(module.kind):
-			line[module.pivot + _rotate(offset, module.turns)] = i
-	var result: Array[Dictionary] = []
-	var seen: Dictionary = {}
-	for p: Vector2i in line:
-		var first: Dictionary = modules[line[p]]
-		for direction: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
-			var next := p + direction
-			if not line.has(next) or line[next] == line[p]:
-				continue
-			var second: Dictionary = modules[line[next]]
-			if first.height == second.height:
-				continue
-			var lower := p if first.height < second.height else next
-			var upper := next if lower == p else p
-			var key := Vector4i(lower.x, lower.y, upper.x, upper.y)
-			if seen.has(key):
-				continue
-			seen[key] = true
-			result.append({"pivot": lower, "other": upper, "low": mini(first.height, second.height), "high": maxi(first.height, second.height)})
-	return result

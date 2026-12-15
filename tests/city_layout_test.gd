@@ -111,16 +111,29 @@ func _initialize() -> void:
 	if heights[Vector2i(2, 0)] != 20 or heights[Vector2i(3, 0)] != 13:
 		_fail("void inherits a neighboring level but lower ground remains lower")
 		return
-	var modules: Array[Dictionary] = [
-		{"kind": "joint", "pivot": Vector2i.ZERO, "turns": 0, "height": 20},
-		{"kind": "joint", "pivot": Vector2i.RIGHT, "turns": 0, "height": 13}]
-	var joins := Walls.junctions(modules)
-	if joins.size() != 1 or joins[0].low != 13 or joins[0].high != 20 or joins[0].pivot != Vector2i.RIGHT:
-		_fail("descending transition has a tower at the lower side")
+	# Terrain changes alter height, not the horizontal tiling.
+	var no_gates: Array[Dictionary] = []
+	var flat_modules := Walls.plan(outline, no_gates, Rect2i(0, 0, 100, 100), func(_p: Vector2i) -> int: return 20)
+	var stepped_modules := Walls.plan(outline, no_gates, Rect2i(0, 0, 100, 100), func(p: Vector2i) -> int: return 20 if p.x < 35 else 13)
+	if flat_modules.is_empty() or stepped_modules.size() != flat_modules.size():
+		_fail("relief must not change wall module count")
 		return
-	modules.reverse()
-	if Walls.junctions(modules) != joins:
-		_fail("tower placement is independent of traversal direction")
+	var found_lower := false
+	var found_upper := false
+	for index in range(flat_modules.size()):
+		var original := flat_modules[index]
+		var stepped := stepped_modules[index]
+		if original.kind != stepped.kind or original.pivot != stepped.pivot or original.turns != stepped.turns:
+			_fail("relief must not change horizontal wall geometry")
+			return
+		var pivot: Vector2i = stepped.pivot
+		if stepped.height != (20 if pivot.x < 35 else 13):
+			_fail("each wall module uses its local surface height")
+			return
+		found_lower = found_lower or stepped.height == 13
+		found_upper = found_upper or stepped.height == 20
+	if not found_lower or not found_upper:
+		_fail("wall fixture must span both terrain levels")
 		return
 	var footprint: Dictionary = {}
 	for z in range(16):
