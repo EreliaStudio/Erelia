@@ -45,19 +45,24 @@ func _check_rotated_clearance() -> bool:
 		var obstacle := PortalDriver.exclusion(center, facing)
 		var tangent := Vector2(-normal.y, normal.x)
 		if facing != normal or not obstacle.has_point(center + tangent * 3.0) or obstacle.has_point(center + normal * 2.0):
+			push_error("Portal fixture incorrect normal or clearance: normal=%s" % normal)
 			return false
 		if PortalDriver.retreat_point(entry, arrival, entry - axis * 0.5) != arrival:
+			push_error("Portal fixture front retreat: normal=%s" % normal)
 			return false
 		if PortalDriver.retreat_point(entry, arrival, entry + axis * 0.5) != rear:
+			push_error("Portal fixture rear retreat: normal=%s" % normal)
 			return false
 		var obstacles: Array[Rect2] = [obstacle]
 		var start := Vector2(rear.x, rear.z)
 		var target := Vector2(arrival.x, arrival.z)
 		var path := PortalDriver.route(start, target, Rect2(0.5, 0.5, 63, 63), obstacles)
 		if path.size() < 3 or path[0] != start or path[path.size() - 1] != target:
+			push_error("Portal fixture missing detour: normal=%s" % normal)
 			return false
 		for index in range(1, path.size()):
 			if not PortalDriver._clear_segment(path[index - 1], path[index], obstacles):
+				push_error("Portal fixture detour intersects frame: normal=%s" % normal)
 				return false
 	return true
 
