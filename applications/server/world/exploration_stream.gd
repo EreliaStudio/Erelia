@@ -53,6 +53,7 @@ func _store(world: RefCounted) -> Dictionary:
 		var error := store.terrain.configure(_root, world.definition.generation, world.definition.seed, _catalog)
 		if not error.is_empty():
 			return {"error": error}
+		var portal_anchor: Dictionary = {}
 		if world.definition.features.get("city", false):
 			var content := CityDefinition.for_world(_root, world.definition.generation)
 			if content.has("error"):
@@ -60,10 +61,14 @@ func _store(world: RefCounted) -> Dictionary:
 			if not CityState.compatible(world.city_state, content["data"]):
 				return {"error": "Saved city does not match the configured catalog."}
 			_city_content[id] = content
+			if not world.previous_id.is_empty() or not world.following_id.is_empty():
+				portal_anchor = CityOverlay.initial_portal_anchor(store.terrain, content)
+				if portal_anchor.has("error"):
+					return portal_anchor
 			var overlay := CityOverlay.new()
 			overlay.compose(store.terrain, _city_content[id], world.city_state, true, true)
 			store.replace_city(overlay, world.city_state)
-		error = store.terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, store.city != null)
+		error = store.terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, store.city != null, true, portal_anchor)
 		for issue in store.terrain.exterior.issues:
 			push_warning(issue)
 		if error.is_empty() and (world.exit_open or not world.completed.is_empty() or (store.city != null and not store.city.parcels.is_empty())):
