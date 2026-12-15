@@ -23,6 +23,7 @@ const Sites = preload("res://shared/voxel/world_sites.gd")
 var exterior := Sites.new()
 var portals: Array[Dictionary] = []
 var portal_approach_columns: Dictionary = {}
+var portal_approach_routes: Array = []
 var _portal_patches: Dictionary = {}
 var _portal_prefabs: Dictionary = {}
 
@@ -37,6 +38,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	exterior = Sites.new()
 	portals.clear()
 	portal_approach_columns.clear()
+	portal_approach_routes.clear()
 	_portal_patches.clear()
 	_portal_prefabs.clear()
 	dimensions = Chunk.point(config["size"])
@@ -100,6 +102,7 @@ func configure_portals(root: String, previous: String, following: String, reserv
 	if previous.is_empty() and following.is_empty():
 		portals = []
 		portal_approach_columns = {}
+		portal_approach_routes = []
 		_portal_patches = {}
 		return ""
 	var loaded := Prefab.load_file(root, Portal.DEFAULT_PREFAB)
@@ -149,6 +152,7 @@ func configure_portals(root: String, previous: String, following: String, reserv
 		return str(result["error"])
 	portals = result["portals"]
 	portal_approach_columns = result["approach_columns"]
+	portal_approach_routes = result["approach_routes"]
 	_portal_patches = Portal.patches(portals, prefab, codes)
 	return ""
 
