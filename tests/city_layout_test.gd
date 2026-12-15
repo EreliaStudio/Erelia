@@ -164,6 +164,9 @@ func _initialize() -> void:
 	if not _widen_registered_center():
 		_fail("a registered narrow center must not count as a five-wide connection")
 		return
+	if not _proven_approach_activation():
+		_fail("portal proof must be revalidated and only published on activation")
+		return
 	if not _town_access_grade():
 		_fail("town connection must match the actual constructed landing")
 		return
@@ -296,6 +299,38 @@ func _widen_registered_center() -> bool:
 	# A second request is idempotent and must not add another link.
 	roads._attach(a, 5, "town")
 	return roads.issues.is_empty() and roads.routes.size() == 2
+
+
+func _proven_approach_activation() -> bool:
+	var a := Vector2i(12, 40)
+	var b := Vector2i(36, 40)
+	var centers: Array[Vector2i] = []
+	for z in range(40, 46):
+		centers.append(Vector2i(a.x, z))
+	for x in range(a.x + 1, b.x + 1):
+		centers.append(Vector2i(x, 45))
+	for z in range(44, 39, -1):
+		centers.append(Vector2i(b.x, z))
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	roads._proof_routes = [{"centers": centers, "width": 5}]
+	roads._trees[0] = [b]
+	var site := {"id": "air-1-b", "access": a}
+	if roads._site_width(site) != 5 or roads._site_width({"id": "camp-0", "access": a}) != 3:
+		return false
+	if not roads.columns.is_empty() or not roads.routes.is_empty():
+		return false
+	roads._attach(a, 5, "forward")
+	if not roads.issues.is_empty() or roads.routes.size() != 1 or roads.routes[0]["centers"] != centers:
+		return false
+	var fallback := Roads.new()
+	fallback._terrain = JunctionTerrain.new()
+	fallback._proof_routes = roads._proof_routes
+	fallback._trees[0] = [b]
+	var obstacle := Vector2i(24, 45)
+	fallback._reserved.append(Rect2i(obstacle, Vector2i.ONE))
+	fallback._attach(a, 5, "forward")
+	return fallback.issues.is_empty() and fallback.routes.size() == 1 and fallback.routes[0]["centers"] != centers and not fallback.columns.has(obstacle)
 
 
 func _town_access_grade() -> bool:
