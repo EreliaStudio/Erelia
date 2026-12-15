@@ -12,6 +12,8 @@ var sites: Array[Dictionary] = []
 var links: Array[Dictionary] = []
 var airport_patches: Dictionary = {}
 var patches: Dictionary = {}
+# Surface-only edits for the island archive; live chunks retain all edits.
+var surface_patches: Dictionary = {}
 var issues: Array[String] = []
 var reserved: Array[Rect2i] = []
 var _sample: Callable
@@ -140,6 +142,16 @@ func apply_airports(overlay: RefCounted, events: Dictionary) -> void:
 func _compile(codes: Dictionary) -> void:
 	if not _pads.is_empty():
 		patches = Overlay.compile(_pads, codes, "voxels/stone-block.json")
+	var surface_placements: Array[Dictionary] = []
+	for placement in _composer.placements:
+		if not placement.get("dungeon_interior", false):
+			surface_placements.append(placement)
+	surface_patches = patches.duplicate(true)
+	var surface_cells := Portal.patches(surface_placements, {}, codes)
+	for coordinate in surface_cells:
+		if not surface_patches.has(coordinate):
+			surface_patches[coordinate] = {}
+		surface_patches[coordinate].merge(surface_cells[coordinate], true)
 	var cells := Portal.patches(_composer.placements, {}, codes)
 	for coordinate in cells:
 		if not patches.has(coordinate):
@@ -251,11 +263,15 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var inside := Vector3(start + Prefab.rotate(arrival, 3)) + Vector3(0.5, 0, 0.5)
 	var returning := Vector3(outside + arrival) + Vector3(0.5, 0, 0.5)
 	_gate(site.id + "-in", gate, outside, 0, inside)
+	var interior_start := _composer.placements.size()
 	_gate(site.id + "-out", gate, start, 3, returning)
 	site["interior"] = area
 	site["gate"] = start
 	site["floors"] = kit.floors
-	return _interior(site, plan, start)
+	var error := _interior(site, plan, start)
+	for index in range(interior_start, _composer.placements.size()):
+		_composer.placements[index]["dungeon_interior"] = true
+	return error
 
 
 func _interior(site: Dictionary, plan: Dictionary, start: Vector3i) -> String:
