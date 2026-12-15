@@ -409,7 +409,7 @@ static func city_meshes(root: String, overlay: Overlay, references: Array, origi
 	var groups: Dictionary = {}
 	var edits: Dictionary = {}
 	if terrain != null:
-		edits = terrain.exterior.patches.duplicate(true)
+		edits = terrain.exterior.surface_patches.duplicate(true)
 		edits.merge(terrain._portal_patches, true)
 	for coordinate: Vector3i in overlay.patches:
 		var patch: Dictionary = overlay.patches[coordinate]
