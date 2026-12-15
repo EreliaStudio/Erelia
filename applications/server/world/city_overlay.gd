@@ -59,9 +59,12 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_bounds = Rect2i(0, 0, _dimensions.x, _dimensions.z)
 	_structure_columns.clear()
 	_wall_columns.clear()
+	var exterior_footprints: Array[Rect2i] = []
 	for portal in terrain.portals:
+		exterior_footprints.append(portal["footprint"])
 		_reserve_area(portal.get("access_area", portal["footprint"]))
 	for site in terrain.exterior.sites:
+		exterior_footprints.append(site["footprint"])
 		_reserve_area(site["footprint"])
 		var radius := 2 if str(site["id"]).begins_with("air-") else 1
 		var access: Vector2i = site["access"]
@@ -69,6 +72,11 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	var proof: Dictionary = terrain.portal_approach_columns
 	_portal_corridors = proof
 	var compatible := func(route: Dictionary) -> bool: return Access.compatible_profiles(route, proof)
+	var route_sample := func(x: int, z: int) -> Dictionary:
+		for area in exterior_footprints:
+			if area.has_point(Vector2i(x, z)):
+				return {"height": 0, "bottom": 0}
+		return _sample.call(x, z)
 	var initial: Vector3 = terrain.spawn()
 	var hall := Layout.hall_site(_bounds, Vector2i(floori(initial.x), floori(initial.z)))
 	spawn = initial
@@ -96,7 +104,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_parcel_levels[lot] = height
 			parcels[id] = {"position": [lot.position.x, lot.position.y], "size": [lot.size.x, lot.size.y], "level": State.level(state, id), "elevation": height}
 		if lots.size() > 1:
-			_streets(lots, proof)
+			_streets(lots, proof, route_sample)
 		for lot in lots:
 			_ground(lot, "voxels/grass-block.json", int(_parcel_levels[lot]))
 		for id in buildings:
@@ -106,7 +114,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_entry_path(prefab, lot, int(_parcel_levels[lot]))
 			_place(prefab, lot, id, interactions.get(id, {}), int(_parcel_levels[lot]))
 		if lots.size() == 1:
-			var access := Access.plan(_columns, _bounds, elevation, _sample, _road_height, compatible)
+			var access := Access.plan(_columns, _bounds, elevation, route_sample, _road_height, compatible)
 			var front := Vector2i(hall.get_center().x, hall.position.y)
 			access.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.point.distance_squared_to(front) < b.point.distance_squared_to(front))
 			if not access.is_empty():
@@ -121,26 +129,33 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_restore_local_roads()
 			# Access planning is identical whether the wall geometry is emitted or not.
 			var outline: Dictionary = {}
+			var clear_outline := false
 			# Try simpler alternatives, never the jagged urban footprint.
 			for margin: int in [Enclosure.MARGIN, 2, 0]:
 				for phase: Vector2i in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(0, 5), Vector2i(5, 5)]:
 					var candidate := Enclosure.plan(_columns, _bounds, _sample, margin, phase)
 					if candidate.is_empty():
 						continue
-					var access := Access.plan_enclosure(candidate, _columns, _bounds, _sample, compatible)
+					var access := Access.plan_enclosure(candidate, _columns, _bounds, route_sample, compatible)
 					if outline.is_empty():
 						outline = candidate
 					if access.is_empty():
 						continue
+					if routes.is_empty():
+						outline = candidate
+						routes = access
+					if not Walls.clear_of_structures(candidate, _structure_columns):
+						continue
 					outline = candidate
 					routes = access
+					clear_outline = true
 					break
-				if not routes.is_empty():
+				if clear_outline:
 					break
 			var simplified := not outline.is_empty()
 			if routes.is_empty():
 				# Preserve viable access even when the hull needs a later road crossing.
-				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height, compatible)
+				routes = Access.plan(_columns, _bounds, elevation, route_sample, _road_height, compatible)
 			wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size(), "omitted": not simplified}
 			if simplified:
 				if defer_walls:
@@ -295,8 +310,8 @@ func _road_height(point: Vector2i) -> int:
 	return int(_sample.call(point.x, point.y)["height"])
 
 
-func _streets(lots: Array[Rect2i], proof: Dictionary) -> void:
-	var plan := Streets.plan(lots, _parcel_levels, _bounds, _sample, proof)
+func _streets(lots: Array[Rect2i], proof: Dictionary, route_sample: Callable) -> void:
+	var plan := Streets.plan(lots, _parcel_levels, _bounds, route_sample, proof)
 	street_links.assign(plan["links"])
 	unconnected_lots = int(plan["unconnected"])
 	for point: Vector2i in plan["columns"]:
@@ -333,7 +348,10 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 	var corridors := _portal_corridors.duplicate()
 	corridors.merge(_local_roads(), true)
 	corridors.merge(roads, true)
-	var modules := Walls.plan(outline, routes, _bounds, _road_height, elevation, _structure_columns, corridors)
+	var blocked := corridors.duplicate()
+	blocked.merge(protected)
+	var modules := Walls.plan(outline, routes, _bounds, _road_height, elevation, _structure_columns, blocked)
+	var uncovered := Walls.perimeter(outline)
 	var stone: int = _codes["voxels/stone-block.json"]
 	for module in modules:
 		var kind: String = module["kind"]
@@ -341,6 +359,8 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 		var reference := Definition.choose(choices[kind], seed, "wall:" + kind + ":" + str(pivot))
 		var height: int = module["height"]
 		var origin := Vector3i(pivot.x, height, pivot.y)
+		for point in Walls._core(kind):
+			uncovered.erase(pivot + Walls._rotate(point, int(module["turns"])))
 		for column in Walls.module_columns(kind, pivot, int(module["turns"])):
 			_wall_columns[column] = true
 		wall_modules.append({"kind": kind, "position": [pivot.x, pivot.y], "turns": module["turns"], "prefab": reference, "elevation": height})
@@ -361,6 +381,7 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			if code != 0 and point.y == height and not protected.has(column) and not corridors.has(column):
 				_wall_support(column, height, stone)
 			_cell(point, code)
+	wall_metrics["open_perimeter_columns"] = uncovered.size()
 
 
 func _reserve_area(area: Rect2i) -> void:
