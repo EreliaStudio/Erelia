@@ -176,7 +176,9 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 		if _intersects_approach(area.grow(3)):
 			continue
 		var h := int(_base.call(p.x, p.y)["height"])
-		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base) or not _supported(area, h, _sample):
+		var access_radius := 2 if toward >= 0 else 1
+		var access := Vector2i(p.x, area.position.y - access_radius - 1)
+		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base, access, access_radius) or not _supported(area, h, _sample, access, access_radius):
 			continue
 		for z in range(area.position.y, area.end.y):
 			for x in range(area.position.x, area.end.x):
@@ -184,12 +186,11 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 				_pads[Vector2i(x, z)] = {"height": h, "base": mini(natural, h) - 1, "natural": natural, "orientation": -1}
 		reserved.append(area)
 		var site := {"id": id, "event": id, "origin": Vector3i(p.x, h, p.y), "footprint": area,
-			"marker": Vector3(p.x + 0.5, h, p.y - 1.5), "access": Vector2i(p.x, area.position.y - 2)}
+			"marker": Vector3(p.x + 0.5, h, p.y - 1.5), "access": access}
 		sites.append(site)
 		return site
 	issues.append("No supported site for " + id)
 	return {}
-
 
 
 func _intersects_approach(area: Rect2i) -> bool:
@@ -200,16 +201,19 @@ func _intersects_approach(area: Rect2i) -> bool:
 	return false
 
 
-func _supported(area: Rect2i, h: int, sample: Callable) -> bool:
+func _supported(area: Rect2i, h: int, sample: Callable, access: Vector2i, radius: int) -> bool:
 	for z in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var c: Dictionary = sample.call(x, z)
 			if int(c["height"]) <= int(c["bottom"]) or int(c["bottom"]) >= h or absi(int(c["height"]) - h) > 3:
 				return false
-	var access := area.get_center() + Vector2i.UP * (area.size.y / 2 + 2)
-	for z in range(-1, 2):
-		for x in range(-1, 2):
-			if int(sample.call(access.x + x, access.y + z)["height"]) != h:
+	var pad := Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1))
+	if not Rect2i(0, 0, _size.x, _size.z).encloses(pad) or Portal._intersects(pad, reserved):
+		return false
+	for z in range(pad.position.y, pad.end.y):
+		for x in range(pad.position.x, pad.end.x):
+			var column: Dictionary = sample.call(x, z)
+			if int(column["height"]) != h or int(column["bottom"]) >= h or column.has("transition") or column.get("passage", false):
 				return false
 	return true
 
