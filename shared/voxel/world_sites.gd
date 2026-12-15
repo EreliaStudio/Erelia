@@ -21,11 +21,21 @@ var _radii: Array[Vector2] = []
 var _size: Vector3i
 var _spacing := 3
 var _pads: Dictionary = {}
+var _approaches: Dictionary = {}
 var _composer: Composer
 var _seed: String
 
 
 func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions: Array[Rect2i]) -> String:
+	var error := prepare(root, terrain, config, exclusions)
+	if not error.is_empty():
+		return error
+	return finish(terrain, config)
+
+
+# Reserve the actual paired airports before portals are evaluated. The
+# remaining sites must respect the selected portal approach corridors.
+func prepare(root: String, terrain: RefCounted, config: Dictionary, exclusions: Array[Rect2i]) -> String:
 	_size = terrain.dimensions
 	if config.get("islands", {}).get("outline", "") == "coastal":
 		_spacing = maxi(3, mini(_size.x, _size.z) / 16)
@@ -41,6 +51,21 @@ func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions
 	if _centers.is_empty():
 		_centers.append(Vector2(_size.x, _size.z) / 2.0)
 		_radii.append(_centers[0])
+	var error := _airports(terrain.codes)
+	if not error.is_empty():
+		return error
+	for airport in sites:
+		var access: Vector2i = airport["access"]
+		reserved.append(Rect2i(access - Vector2i.ONE * 2, Vector2i.ONE * 5))
+	return ""
+
+
+func finish(terrain: RefCounted, config: Dictionary) -> String:
+	_approaches = terrain.portal_approach_columns
+	for portal in terrain.portals:
+		var area: Rect2i = portal.get("access_area", portal["footprint"])
+		if not reserved.has(area):
+			reserved.append(area)
 	for i in range(int(config.get("camps", 0))):
 		var site := _place("camp-%d" % i, i % _centers.size(), 8)
 		if not site.is_empty():
@@ -60,9 +85,6 @@ func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions
 			return "No viable Grand Dungeon entrance."
 		if not site.is_empty():
 			entrances.append({"site": site, "definition": definitions[i]})
-	var airport_error := _airports(terrain.codes)
-	if not airport_error.is_empty():
-		return airport_error
 	for entry in entrances:
 		var error := _dungeon(entry["site"], entry["definition"])
 		if not error.is_empty():
@@ -118,6 +140,7 @@ func _compile(codes: Dictionary) -> void:
 	_base = Callable()
 	_composer = null
 	_pads.clear()
+	_approaches = {}
 
 
 func island(point: Vector2i) -> int:
@@ -141,6 +164,8 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 		var area := Rect2i(p - Vector2i.ONE * (width / 2), Vector2i.ONE * width)
 		if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(3)) or Portal._intersects(area.grow(_spacing if toward < 0 else 3), reserved):
 			continue
+		if _intersects_approach(area.grow(3)):
+			continue
 		var h := int(_base.call(p.x, p.y)["height"])
 		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base) or not _supported(area, h, _sample):
 			continue
@@ -155,6 +180,15 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 		return site
 	issues.append("No supported site for " + id)
 	return {}
+
+	
+
+func _intersects_approach(area: Rect2i) -> bool:
+	for z in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			if _approaches.has(Vector2i(x, z)):
+				return true
+	return false
 
 
 func _supported(area: Rect2i, h: int, sample: Callable) -> bool:
