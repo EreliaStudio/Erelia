@@ -62,7 +62,7 @@ func _store(world: RefCounted) -> Dictionary:
 				return {"error": "Saved city does not match the configured catalog."}
 			_city_content[id] = content
 			if not world.previous_id.is_empty() or not world.following_id.is_empty():
-				portal_anchor = CityOverlay.initial_portal_anchor(store.terrain, content)
+				portal_anchor = CityOverlay.new().initial_portal_anchor(store.terrain, content)
 				if portal_anchor.has("error"):
 					return portal_anchor
 			var overlay := CityOverlay.new()
