@@ -6,6 +6,8 @@ const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Session = preload("res://applications/server/session.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Drop = preload("res://shared/voxel/dungeon_drop.gd")
+const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
+const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 const ROOT := "res://content"
 const SEED := "wild-coast"
 var _chunks: Dictionary = {}
@@ -62,8 +64,26 @@ func _run() -> void:
 		if route.id == "forward":
 			_fail("exit road published while locked")
 			return
+	# Replay the same city and saved road history, not a separately
+	# grown town whose parcel positions may depend on earlier roads.
+	var content := CityDefinition.for_world(ROOT, world.definition.generation)
+	if content.has("error"):
+		_fail(str(content["error"]))
+		return
+	var state: Dictionary = earlier.state.duplicate(true)
+	state["road_history"] = earlier.overlay.growth_history()
+	var unlocked_overlay := CityOverlay.new()
+	unlocked_overlay.compose(earlier.terrain, content, state, true, true)
+	var unlocked_roads := Example.Roads.new()
+	var events: Dictionary = {"camp-0": true}
+	for site in sites.sites:
+		events[site.event] = true
+	unlocked_roads.build(earlier.terrain, unlocked_overlay, events, true)
+	if not _road_network({"terrain": earlier.terrain, "roads": unlocked_roads}):
+		_fail("incomplete network after replaying the saved history")
+		return
 	for point in camp.columns:
-		if preview.roads.columns.get(point) != camp.columns[point]:
+		if unlocked_roads.columns.get(point) != camp.columns[point]:
 			_fail("opening the portal replaced an earlier road")
 			return
 	var counts: Array[int] = []
@@ -128,8 +148,8 @@ func _road_network(preview: Dictionary) -> bool:
 		elif id != "town":
 			return false
 		pending.append(route)
-	if seen.size() != expected.size():
-		return false
+	# A destination already on another route does not need a duplicate
+	# branch. It must still be physically present at the required width.
 	var reached: Dictionary = {expected["forward"]: true}
 	while not pending.is_empty():
 		var remaining: Array[Dictionary] = []
@@ -149,9 +169,33 @@ func _road_network(preview: Dictionary) -> bool:
 		if remaining.size() == pending.size():
 			return false
 		pending = remaining
-	for p: Vector2i in expected.values():
+	for id in expected:
+		var p: Vector2i = expected[id]
 		if not reached.has(p) or not roads.columns.has(p):
 			return false
+		var radius := 2 if id == "forward" else 1
+		var height := int(roads.columns[p]["height"])
+		for z in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
+				var lane := p + Vector2i(x, z)
+				if not roads.columns.has(lane):
+					return false
+				var profile: Dictionary = roads.columns[lane]
+				if int(profile["height"]) != height or int(profile["orientation"]) != -1:
+					return false
+	for route in roads.routes:
+		var centers: Array = route["centers"]
+		var radius := int(route["width"]) / 2
+		for index in range(1, centers.size()):
+			var from: Vector2i = centers[index - 1]
+			var to: Vector2i = centers[index]
+			if from == to or (from.x != to.x and from.y != to.y):
+				return false
+			var lane := Rect2i(from, Vector2i.ONE).merge(Rect2i(to, Vector2i.ONE)).grow(radius)
+			for z in range(lane.position.y, lane.end.y):
+				for x in range(lane.position.x, lane.end.x):
+					if not roads.columns.has(Vector2i(x, z)):
+						return false
 	for profile in roads.columns.values():
 		if int(profile["natural"]) <= 0 or absi(int(profile["height"]) - int(profile["natural"])) > 3:
 			return false
