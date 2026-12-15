@@ -293,15 +293,18 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		if not seen.has(target):
 			seen[target] = true
 			targets.append(target)
+	var primary := _primary_centers(island) if width == 5 else {}
 	if width == 5:
-		var primary := _primary_centers(island)
-		if not primary.is_empty():
+		# The first primary connection must reach the island root, not
+		# terminate on a narrow spur that happens to be closer.
+		if primary.is_empty() and not targets.is_empty() and targets[0] != point:
+			targets.resize(1)
+		elif not primary.is_empty():
 			var wide: Array[Vector2i] = []
 			for target in targets:
 				if primary.has(target):
 					wide.append(target)
-			if not wide.is_empty():
-				targets = wide
+			targets = wide
 	if point in targets:
 		if targets.size() == 1:
 			return
@@ -310,7 +313,7 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 			if not columns.has(p):
 				complete = false
 				break
-		if complete:
+		if complete and (width == 3 or primary.has(point)):
 			return
 		targets.erase(point)
 	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
