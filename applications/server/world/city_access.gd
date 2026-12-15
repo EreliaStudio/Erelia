@@ -14,7 +14,7 @@ const EXTRA_GATE_SPACING := 24
 
 # Give each viable side an access first, then fill long perimeter sections.
 # Gate count follows usable perimeter rather than the Guild Hall level.
-static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable, local_height: Callable = Callable()) -> Array[Dictionary]:
+static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: Callable, local_height: Callable = Callable(), compatible: Callable = Callable()) -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
 	var points := footprint.keys()
 	for direction: Vector2i in DIRECTIONS:
@@ -32,14 +32,15 @@ static func plan(footprint: Dictionary, bounds: Rect2i, elevation: int, sample: 
 			var candidate := _route(footprint, bounds, height, sample, point, direction)
 			if not candidate.is_empty():
 				candidate["elevation"] = height
-				candidates.append(candidate)
+				if not compatible.is_valid() or compatible.call(candidate):
+					candidates.append(candidate)
 	return _choose(candidates)
 
 
 # Gates are on the simplified enclosure, not on the raw street boundary.
 # A five-wide approach must meet an existing flat street without crossing
 # a building or a stair flight. Only the approach is terraced.
-static func plan_enclosure(footprint: Dictionary, urban: Dictionary, bounds: Rect2i, sample: Callable) -> Array[Dictionary]:
+static func plan_enclosure(footprint: Dictionary, urban: Dictionary, bounds: Rect2i, sample: Callable, compatible: Callable = Callable()) -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
 	for direction: Vector2i in DIRECTIONS:
 		var side := Vector2i(-direction.y, direction.x)
@@ -65,8 +66,30 @@ static func plan_enclosure(footprint: Dictionary, urban: Dictionary, bounds: Rec
 			candidate["elevation"] = height
 			candidate["approach"] = approach["columns"]
 			candidate["score"] += approach["score"]
-			candidates.append(candidate)
+			if not compatible.is_valid() or compatible.call(candidate):
+				candidates.append(candidate)
 	return _choose(candidates)
+
+
+# City accesses use stairs; an existing or reserved exterior ramp must
+# retain its own profile. Flat shared columns must match exactly.
+static func compatible_profiles(route: Dictionary, reserved: Dictionary) -> bool:
+	var profiles: Dictionary = route["columns"].duplicate()
+	profiles.merge(route.get("approach", {}), true)
+	for point: Vector2i in profiles:
+		if not reserved.has(point):
+			continue
+		var profile: Dictionary = profiles[point]
+		var prior: Dictionary = reserved[point]
+		if profile["height"] != prior["height"] or profile["shape"] != "flat" or prior["orientation"] != -1:
+			return false
+	var endpoint: Vector2i = route["point"] + route["direction"] * int(route["length"])
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var point := endpoint + Vector2i(x, z)
+			if reserved.has(point) and (reserved[point]["height"] != route["target"] or reserved[point]["orientation"] != -1):
+				return false
+	return true
 
 
 # Match existing road crossings without grading or moving the road.
