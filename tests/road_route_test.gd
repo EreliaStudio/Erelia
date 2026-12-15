@@ -66,6 +66,9 @@ func _run() -> void:
 		_fail("three rows of three-wide slopes")
 		return
 	var route := {"centers": ramp["centers"], "width": 3}
+	if not _replay_checks(size, terrace, ramp):
+		_fail("revalidate recorded road centers without altering existing profiles")
+		return
 	if not RoadChecks.route_geometry(route, ramp["columns"]):
 		_fail("valid ramp geometry rejected")
 		return
@@ -128,6 +131,35 @@ func _shared_exit_access(size: Vector3i, sample: Callable, a: Vector2i, b: Vecto
 		if visible[point] != result["columns"][point]:
 			return false
 	return not visible.is_empty()
+
+
+func _replay_checks(size: Vector3i, sample: Callable, ramp: Dictionary) -> bool:
+	var planner := Route.new()
+	var centers: Array = ramp["centers"]
+	var replayed := planner.replay(size, sample, centers, 3)
+	if replayed != ramp:
+		return false
+	var reversed := centers.duplicate()
+	reversed.reverse()
+	var reverse := planner.replay(size, sample, reversed, 3)
+	if reverse.has("error") or reverse["columns"] != ramp["columns"] or reverse["centers"] != reversed:
+		return false
+	var blocked_point: Vector2i = centers[centers.size() / 2]
+	var blocked := func(p: Vector2i) -> bool: return p == blocked_point
+	if not planner.replay(size, sample, centers, 3, blocked).has("error"):
+		return false
+	var corner: Vector2i = centers.front() + Vector2i(1, 1)
+	planner.existing = ramp["columns"].duplicate(true)
+	planner.existing[corner]["height"] += 1
+	var before := planner.existing.duplicate(true)
+	if not planner.replay(size, sample, centers, 3).has("error") or planner.existing != before:
+		return false
+	planner.existing = {}
+	var first: Vector2i = centers.front()
+	for invalid in [[], [first, first], [first, first + Vector2i.ONE], [first, first + Vector2i.RIGHT * 20]]:
+		if not planner.replay(size, sample, invalid, 3).has("error"):
+			return false
+	return true
 
 
 func _fail(reason: String) -> void:
