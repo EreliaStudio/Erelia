@@ -64,7 +64,7 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			site_anchor = Prefab.coordinate(selected["anchor"])
 			origin = column - Vector2i(site_anchor.x, site_anchor.z)
 		var pivot := origin + Vector2i(site_anchor.x, site_anchor.z)
-		var oriented := _oriented_sites(selected, pivot, dimensions, sample, base_sample, reserved, approach.target_for(pivot))
+		var oriented := _oriented_sites(selected, pivot, dimensions, sample, base_sample, reserved, approach.target_for(pivot), trigger_refs)
 		if pair_required and alternatives.size() < ALTERNATIVE_COUNT:
 			for site in oriented:
 				if alternatives.size() >= ALTERNATIVE_COUNT:
@@ -160,12 +160,12 @@ static func _footprint(prefab: Dictionary, pivot: Vector2i, turns: int) -> Rect2
 
 # The arrival marker determines the outward side. Reserve a supported
 # five-wide landing beyond the prefab so routes cannot enter its back.
-static func _oriented_sites(prefab: Dictionary, pivot: Vector2i, dimensions: Vector3i, sample: Callable, base_sample: Callable, reserved: Array[Rect2i], toward: Vector2i) -> Array[Dictionary]:
+static func _oriented_sites(prefab: Dictionary, pivot: Vector2i, dimensions: Vector3i, sample: Callable, base_sample: Callable, reserved: Array[Rect2i], toward: Vector2i, trigger_refs: Array[String] = [PORTAL_VOXEL]) -> Array[Dictionary]:
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var size := Prefab.coordinate(prefab["size"])
 	var local := Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
 	var facing := _arrival_facing(local)
-	if not _arrival_exit_clear(prefab, anchor + local, facing):
+	if not _arrival_exit_clear(prefab, anchor + local, facing, trigger_refs):
 		return []
 	var bounds := Rect2i(0, 0, dimensions.x, dimensions.z)
 	var sites: Array[Dictionary] = []
@@ -209,14 +209,15 @@ static func _arrival_facing(local: Vector3i) -> Vector3i:
 
 # Missing floor cells retain the verified natural footprint. Explicit air
 # below the arrival path or any authored obstacle at standing height does not.
-static func _arrival_exit_clear(prefab: Dictionary, arrival: Vector3i, direction: Vector3i) -> bool:
+static func _arrival_exit_clear(prefab: Dictionary, arrival: Vector3i, direction: Vector3i, trigger_refs: Array[String]) -> bool:
 	var size := Prefab.coordinate(prefab["size"])
 	var cells: Dictionary = {}
 	for cell in prefab["cells"]:
 		cells[Prefab.coordinate(cell["position"])] = cell["voxel"]
 	var point := arrival
 	while point.x >= 0 and point.x < size.x and point.z >= 0 and point.z < size.z:
-		if cells.get(point - Vector3i.UP, "") == Prefab.AIR:
+		var floor: String = cells.get(point - Vector3i.UP, "")
+		if floor == Prefab.AIR or floor in trigger_refs:
 			return false
 		for y in range(CLEARANCE):
 			if cells.get(point + Vector3i.UP * y, Prefab.AIR) != Prefab.AIR:
