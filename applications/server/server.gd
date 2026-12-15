@@ -241,8 +241,12 @@ func _poll_session(session: Session) -> void:
 			if not session.opened and Time.get_ticks_msec() - session.created_at > HANDSHAKE_TIMEOUT_MS:
 				socket.close(1008, "Authentication timeout")
 				return
-			for index in range(mini(socket.get_available_packet_count(), 20)):
-				if session.request_pending:
+			var budget := 20
+			while session.opened and not session.request_pending and not session.deferred_requests.is_empty() and budget > 0:
+				_dispatch(session, session.deferred_requests.pop_front())
+				budget -= 1
+			for index in range(mini(socket.get_available_packet_count(), budget)):
+				if session.request_pending and not session.preparing_exploration:
 					break
 				var packet := socket.get_packet()
 				if not session.allow_request():
@@ -253,7 +257,17 @@ func _poll_session(session: Session) -> void:
 					continue
 				var message := Protocol.decode(packet) if socket.was_string_packet() else {}
 				if session.opened:
-					_dispatch(session, message)
+					if session.request_pending:
+						# Ping is read-only and must remain responsive during world preparation.
+						if Protocol.valid_request(message) and message.get("method") == "command.execute" and message.get("params") == {"text": "/ping"}:
+							_dispatch_ping(session, message)
+						elif session.deferred_requests.size() >= 64:
+							socket.close(1008, "Too many pending requests")
+							break
+						else:
+							session.deferred_requests.append(message)
+					else:
+						_dispatch(session, message)
 				else:
 					_handle_join(session, message)
 		WebSocketPeer.STATE_CONNECTING:
@@ -263,9 +277,17 @@ func _poll_session(session: Session) -> void:
 			_remove(session)
 
 
+func _dispatch_ping(session: Session, message: Dictionary) -> void:
+	var response := await _router.dispatch(session.account_id, message)
+	if _sessions.has(session):
+		_send(session, response)
+
+
 func _dispatch(session: Session, message: Dictionary) -> void:
 	session.request_pending = true
+	session.preparing_exploration = message.get("method") == "exploration.enter"
 	var response := await _router.dispatch(session.account_id, message)
+	session.preparing_exploration = false
 	session.request_pending = false
 	if _sessions.has(session):
 		_send(session, response)
