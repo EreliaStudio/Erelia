@@ -7,7 +7,7 @@ const HALF_WIDTH := 2
 
 # Each street ring is horizontal at its parcel level. Links are straight
 # flights of consecutive stair rows, with flat landings on either side.
-static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample: Callable, reserved: Dictionary = {}) -> Dictionary:
+static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample: Callable, reserved: Dictionary = {}, blocked: Callable = Callable()) -> Dictionary:
 	var constraints: Dictionary = {}
 	for point: Vector2i in reserved:
 		var profile: Dictionary = reserved[point]
@@ -23,8 +23,8 @@ static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample
 				var point := Vector2i(x, z)
 				if _inside_lot(point, lots):
 					continue
-				# A reserved exterior footprint is represented by an unsupported sample.
-				if int(sample.call(point.x, point.y).get("height", 0)) <= 0:
+				# Keep the existing ability to extend streets over the void.
+				if blocked.is_valid() and blocked.call(point):
 					continue
 				if constraints.has(point) and (constraints[point]["height"] != levels[lot] or constraints[point]["shape"] != "flat"):
 					continue
