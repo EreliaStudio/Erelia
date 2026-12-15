@@ -119,6 +119,17 @@ func _initialize() -> void:
 	if complete.patches != repeat.patches:
 		_fail("deterministic overlay")
 		return
+	var open_town := Overlay.new()
+	open_town.compose(terrain, content, state, false)
+	if not open_town.wall_modules.is_empty() or open_town.patches == complete.patches:
+		_fail("wall visibility changes wall geometry")
+		return
+	if open_town.parcels != complete.parcels or open_town.markers != complete.markers or open_town.street_links != complete.street_links or open_town.exits != complete.exits:
+		_fail("wall visibility changes town layout or access points")
+		return
+	if open_town.road_footprint() != complete.road_footprint() or open_town.growth_history() != complete.growth_history():
+		_fail("wall visibility changes local road profiles or growth history")
+		return
 	for id in state["buildings"]:
 		var size := Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE
 		var lot := State.rectangle(state["buildings"][id], size)

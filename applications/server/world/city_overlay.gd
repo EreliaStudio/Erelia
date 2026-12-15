@@ -22,7 +22,7 @@ var wall_metrics: Dictionary = {}
 var exterior_roads: Dictionary = {}
 var road_history: Dictionary = {}
 var road_snapshot: Dictionary = {}
-var _pending_walls: Dictionary = {}
+var _pending_enclosure: Dictionary = {}
 var _access_columns: Dictionary = {}
 var _sample: Callable
 var _parcel_levels: Dictionary = {}
@@ -47,7 +47,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_access_columns.clear()
 	exterior_roads.clear()
 	road_snapshot.clear()
-	_pending_walls.clear()
+	_pending_enclosure.clear()
 	road_history = state.get("road_history", {})
 	_parcel_levels.clear()
 	_sample = terrain.column_sampler()
@@ -103,36 +103,34 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			var level := State.level(state, Definition.HALL)
 			var routes: Array[Dictionary] = []
 			_restore_local_roads()
-			if include_walls:
-				var outline: Dictionary = {}
-				# Try simpler alternatives, never the jagged urban footprint.
-				for margin: int in [Enclosure.MARGIN, 2, 0]:
-					for phase: Vector2i in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(0, 5), Vector2i(5, 5)]:
-						var candidate := Enclosure.plan(_columns, _bounds, _sample, margin, phase)
-						if candidate.is_empty():
-							continue
-						var access := Access.plan_enclosure(candidate, _columns, _bounds, _sample)
-						if outline.is_empty():
-							outline = candidate
-						if access.is_empty():
-							continue
+			# Access planning is identical whether the wall geometry is emitted or not.
+			var outline: Dictionary = {}
+			# Try simpler alternatives, never the jagged urban footprint.
+			for margin: int in [Enclosure.MARGIN, 2, 0]:
+				for phase: Vector2i in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(0, 5), Vector2i(5, 5)]:
+					var candidate := Enclosure.plan(_columns, _bounds, _sample, margin, phase)
+					if candidate.is_empty():
+						continue
+					var access := Access.plan_enclosure(candidate, _columns, _bounds, _sample)
+					if outline.is_empty():
 						outline = candidate
-						routes = access
-						break
-					if not routes.is_empty():
-						break
-				var simplified := not outline.is_empty()
-				if routes.is_empty():
-					# Preserve viable access even when the hull needs a later road crossing.
-					routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
-				wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size(), "omitted": not simplified}
-				if simplified:
-					if defer_walls:
-						_pending_walls = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline}
-					else:
-						_walls(content, level, routes, terrain.seed, outline)
-			else:
+					if access.is_empty():
+						continue
+					outline = candidate
+					routes = access
+					break
+				if not routes.is_empty():
+					break
+			var simplified := not outline.is_empty()
+			if routes.is_empty():
+				# Preserve viable access even when the hull needs a later road crossing.
 				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
+			wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size(), "omitted": not simplified}
+			if simplified:
+				if defer_walls:
+					_pending_enclosure = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline, "include_walls": include_walls}
+				elif include_walls:
+					_walls(content, level, routes, terrain.seed, outline)
 			for route in routes:
 				_build_access(route)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
@@ -183,10 +181,10 @@ func _restore_local_roads() -> void:
 
 
 func finish_walls(roads: Dictionary) -> void:
-	if _pending_walls.is_empty():
+	if _pending_enclosure.is_empty():
 		return
-	var outline: Dictionary = _pending_walls["outline"]
-	var routes: Array[Dictionary] = _pending_walls["routes"]
+	var outline: Dictionary = _pending_enclosure["outline"]
+	var routes: Array[Dictionary] = _pending_enclosure["routes"]
 	var protected := roads.duplicate()
 	protected.merge(_access_columns, true)
 	var crossings := Access.road_crossings(outline, protected)
@@ -203,8 +201,9 @@ func finish_walls(roads: Dictionary) -> void:
 		var point: Vector2i = route["point"]
 		var direction: Vector2i = route["direction"]
 		exits.append({"position": [point.x, int(route.get("elevation", elevation)), point.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"]})
-	_walls(_pending_walls["content"], int(_pending_walls["level"]), routes, str(_pending_walls["seed"]), outline, protected)
-	_pending_walls.clear()
+	if _pending_enclosure["include_walls"]:
+		_walls(_pending_enclosure["content"], int(_pending_enclosure["level"]), routes, str(_pending_enclosure["seed"]), outline, protected)
+	_pending_enclosure.clear()
 	_compile_columns()
 
 

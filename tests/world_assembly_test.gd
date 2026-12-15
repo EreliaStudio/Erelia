@@ -22,6 +22,19 @@ func _run() -> void:
 	if active.has("error") or initial.has("error"):
 		_fail(str(active.get("error", initial.get("error"))))
 		return
+	var open_town := Example.compose(ROOT, config, "erelia", LEVELS, {"roads": true, "completed": true, "portal": "Open", "walls": false})
+	if open_town.has("error"):
+		_fail(str(open_town["error"]))
+		return
+	if active.overlay.wall_modules.is_empty() or not open_town.overlay.wall_modules.is_empty():
+		_fail("wall visibility changes wall geometry only")
+		return
+	if open_town.state != active.state or open_town.overlay.parcels != active.overlay.parcels or open_town.overlay.markers != active.overlay.markers or open_town.overlay.street_links != active.overlay.street_links or open_town.overlay.exits != active.overlay.exits:
+		_fail("wall visibility changes progressive town layout or access points")
+		return
+	if Example.columns(open_town.overlay) != Example.columns(active.overlay) or open_town.roads.columns != active.roads.columns or open_town.roads.routes != active.roads.routes or open_town.overlay.growth_history() != active.overlay.growth_history():
+		_fail("wall visibility changes road profiles, topology or saved history")
+		return
 	var terrain = active.terrain
 	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals:
 		_fail("unstable sites or initial roads")

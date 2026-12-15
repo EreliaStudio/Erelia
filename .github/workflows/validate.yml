@@ -334,6 +334,13 @@ jobs:
           name: Erelia-Small-World-PNG
           path: build/small-world-exports/
           if-no-files-found: warn
+      - name: Test city wall visibility across biomes and progression
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/city_wall_visibility_test.gd 2>&1 | tee city-wall-visibility.log
+          grep -q CITY_WALL_VISIBILITY_TEST_PASSED city-wall-visibility.log
+          test "$(grep -c '^CITY_WALL_VISIBILITY_CASE_PASSED ' city-wall-visibility.log)" -eq 4
+          if grep -E "SCRIPT ERROR|Parse Error" city-wall-visibility.log; then exit 1; fi
       - name: Test world generation feature checkboxes
         run: |
           set -o pipefail
