@@ -27,6 +27,5 @@
     "rooms/banquet.json",
     "rooms/elbow.json"
   ],
-  "floors": 3,
-  "floor_drop": true
+  "floors": 3
 }

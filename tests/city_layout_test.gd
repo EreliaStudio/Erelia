@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Enclosure = preload("res://applications/server/world/city_enclosure.gd")
+
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
 const Roads = preload("res://shared/voxel/road_network.gd")
@@ -70,6 +72,35 @@ func _initialize() -> void:
 	var sample := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x < 32 else 48}
 	if Layout.preparation_cost(Rect2i(0, 0, 32, 32), sample, 48) <= Layout.preparation_cost(Rect2i(32, 0, 32, 32), sample, 48):
 		_fail("prefer solid terrain over void")
+		return
+	var urban: Dictionary = {}
+	for z in range(10, 42):
+		for x in range(10, 42):
+			urban[Vector2i(x, z)] = true
+	for z in range(18, 34):
+		for x in range(42, 58):
+			urban[Vector2i(x, z)] = true
+	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 48}
+	var outline := Enclosure.plan(urban, Rect2i(0, 0, 100, 100), flat)
+	if outline.is_empty() or not outline.has(Vector2i(45, 15)):
+		_fail("convex enclosure must bridge the building recess")
+		return
+	for point in urban:
+		if not outline.has(point):
+			_fail("convex enclosure excludes a building")
+			return
+	var void_sample := func(_x: int, _z: int) -> Dictionary: return {"height": 0}
+	if outline != Enclosure.plan(urban, Rect2i(0, 0, 100, 100), void_sample):
+		_fail("horizontal enclosure must not depend on relief")
+		return
+	var diagonal: Dictionary = {}
+	for start: Vector2i in [Vector2i(15, 15), Vector2i(65, 65)]:
+		for z in range(start.y, start.y + 10):
+			for x in range(start.x, start.x + 10):
+				diagonal[Vector2i(x, z)] = true
+	var rope := Enclosure.plan(diagonal, Rect2i(0, 0, 100, 100), flat)
+	if rope.is_empty() or not rope.has(Vector2i(45, 45)) or rope.has(Vector2i(15, 70)):
+		_fail("convex rope should bridge diagonal sites without enclosing the entire rectangle")
 		return
 	var footprint: Dictionary = {}
 	for z in range(16):

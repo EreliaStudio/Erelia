@@ -224,10 +224,11 @@ func _interior(site: Dictionary, plan: Dictionary, start: Vector3i) -> String:
 		for tile: Vector2i in entry.room.footprint:
 			var delta := Room.rotate(tile, entry.turns)
 			var origin := center + Vector3i(delta.x, 0, delta.y) * Room.SIDE
-			var unit := Room.fit(entry.room, tile, entry.used, entry.get("opening") == tile)
+			var unit := Room.fit(entry.room, tile, entry.used, entry.get("openings", {}).has(tile))
 			_composer.placements.append({"origin": origin, "prefab": unit, "turns": entry.turns, "in_void": true})
 		site.chambers.append({"center": center, "prefab": entry.room.id, "turns": entry.turns,
-			"doors": entry.used.size(), "units": entry.room.footprint.size(), "floor": entry.level})
+			"doors": entry.used.size(), "units": entry.room.footprint.size(), "floor": entry.level,
+			"access": center + Vector3i.RIGHT * 2 if entry.get("openings", {}).has(Vector2i.ZERO) else center})
 	site["first_room"] = site.chambers.front().center
 	site["objective"] = Vector3(site.chambers.back().center) + Vector3(0.5, 0, 0.5)
 	for link in plan.edges:

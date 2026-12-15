@@ -104,18 +104,33 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			var routes: Array[Dictionary] = []
 			_restore_local_roads()
 			if include_walls:
-				var outline := Enclosure.plan(_columns, _bounds, _sample)
-				if not outline.is_empty():
-					routes = Access.plan_enclosure(outline, _columns, _bounds, _sample)
-				var simplified := not outline.is_empty() and not routes.is_empty()
-				if not simplified:
-					outline = _columns.duplicate()
-					routes = Access.plan(outline, _bounds, elevation, _sample, _road_height)
-				wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size()}
-				if defer_walls:
-					_pending_walls = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline}
-				else:
-					_walls(content, level, routes, terrain.seed, outline)
+				var outline: Dictionary = {}
+				# Try simpler alternatives, never the jagged urban footprint.
+				for margin: int in [Enclosure.MARGIN, 2, 0]:
+					for phase: Vector2i in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(0, 5), Vector2i(5, 5)]:
+						var candidate := Enclosure.plan(_columns, _bounds, _sample, margin, phase)
+						if candidate.is_empty():
+							continue
+						var access := Access.plan_enclosure(candidate, _columns, _bounds, _sample)
+						if outline.is_empty():
+							outline = candidate
+						if access.is_empty():
+							continue
+						outline = candidate
+						routes = access
+						break
+					if not routes.is_empty():
+						break
+				var simplified := not outline.is_empty()
+				if routes.is_empty():
+					# Preserve viable access even when the hull needs a later road crossing.
+					routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
+				wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size(), "omitted": not simplified}
+				if simplified:
+					if defer_walls:
+						_pending_walls = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline}
+					else:
+						_walls(content, level, routes, terrain.seed, outline)
 			else:
 				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
 			for route in routes:
@@ -271,7 +286,7 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 				if route["point"] == pivot:
 					height = int(route.get("elevation", height))
 		if height <= 0:
-			continue
+			height = elevation
 		var origin := Vector3i(pivot.x, height, pivot.y)
 		wall_modules.append({"kind": kind, "position": [pivot.x, pivot.y], "turns": module["turns"], "prefab": reference, "elevation": height})
 		for cell in Prefab.placement(content["prefabs"][reference], origin, module["turns"]):
@@ -289,9 +304,8 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			# columns receive foundations; the rest of the land is untouched.
 			if wall_metrics.get("simplified", false):
 				if code != 0 and point.y == height and not protected.has(column):
-					var natural := _road_height(column)
-					if natural > 0 and not _columns.has(column):
-						_columns[column] = _profile(column, height, _codes["voxels/grass-block.json"])
+					if not _columns.has(column):
+						_columns[column] = _profile(column, height, _codes["voxels/stone-block.json"])
 			elif kind != "gate":
 				var ground := _road_height(column)
 				if ground <= 0:

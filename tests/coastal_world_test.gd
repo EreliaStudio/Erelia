@@ -5,6 +5,7 @@ const Registry = preload("res://applications/server/world/world_registry.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Session = preload("res://applications/server/session.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const Drop = preload("res://shared/voxel/dungeon_drop.gd")
 const ROOT := "res://content"
 const SEED := "wild-coast"
 var _chunks: Dictionary = {}
@@ -15,6 +16,9 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	if not _drop_connections():
+		_fail("ordinary multi-floor drop connections")
+		return
 	var path := "user://coastal-%d.sqlite3" % Time.get_ticks_usec()
 	var worlds := Registry.new()
 	if worlds.initialize(ROOT + "/servers/official.json", path, "coastal", SEED) != OK or await worlds.join("test", "Coastal") != OK:
@@ -100,6 +104,27 @@ func _run() -> void:
 	quit()
 
 
+func _drop_connections() -> bool:
+	var room := {"clear_rim": true, "clear_landing": true, "footprint": {Vector2i.ZERO: true, Vector2i.RIGHT: true, Vector2i.RIGHT * 2: true}}
+	var rooms: Array[Dictionary] = [
+		{"room": room, "level": 0, "origin": Vector2i.ZERO, "turns": 0},
+		{"room": room, "level": 4, "origin": Vector2i.ZERO, "turns": 0},
+		{"room": room, "level": 0, "origin": Vector2i(10, 10), "turns": 0}]
+	var occupied: Dictionary = {}
+	for index in range(rooms.size()):
+		var entry := rooms[index]
+		for tile: Vector2i in room.footprint:
+			occupied[Vector3i(entry.origin.x + tile.x, entry.level, entry.origin.y + tile.y)] = index
+	occupied[Vector3i(2, 2, 0)] = -1
+	var drops := Drop.find_all(rooms, occupied)
+	if drops.size() != 2:
+		return false
+	for drop in drops:
+		if drop.from != 1 or drop.targets != [0] or drop.top.y != 4 or drop.bottom.y != 0:
+			return false
+	return true
+
+
 func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 	var session := Session.new(WebSocketPeer.new())
 	session.account_id = "test"
@@ -137,8 +162,6 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 	if reached.size() != site.rooms:
 		return false
 	var falls: Dictionary = {}
-	if site.id == "grand" and site.drops.is_empty():
-		return false
 	for drop in site.drops:
 		var top: Vector3i = drop.top
 		var bottom: Vector3i = drop.bottom
@@ -171,7 +194,7 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 					break
 	var levels: Dictionary = {}
 	for chamber in site.chambers:
-		if not visited.has(chamber.center) or chamber.center.y != site.gate.y + chamber.floor * 7:
+		if not visited.has(chamber.access) or chamber.center.y != site.gate.y + chamber.floor * 7:
 			print(site.id, " inaccessible ", chamber)
 			return false
 		levels[chamber.floor] = true

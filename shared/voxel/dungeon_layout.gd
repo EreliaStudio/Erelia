@@ -19,7 +19,7 @@ func plan(kit: Dictionary, seed: String) -> Dictionary:
 	_rng.seed = (seed + ":graph").hash()
 	_occupied[Vector3i.ZERO] = PASSAGE
 	_frontier.append({"at": Vector2i.ZERO, "direction": Vector2i.RIGHT, "owner": -1, "level": 0})
-	var normal_count: int = kit.count - int(kit.drop_to_end)
+	var normal_count: int = kit.count
 	for index in range(normal_count):
 		var final: bool = index == kit.count - 1
 		var choices: Array = kit.pool.duplicate()
@@ -38,13 +38,9 @@ func plan(kit: Dictionary, seed: String) -> Dictionary:
 		if best.is_empty():
 			return {"error": "Cannot connect room %d to any free doorway." % (index + 1)}
 		_add(best, final)
-	var drops: Array[Dictionary] = []
-	if kit.floor_drop or kit.drop_to_end:
-		var drop := Drop.find(_rooms, _occupied, _frontier, kit.end if kit.drop_to_end else {})
-		if drop.is_empty():
-			return {"error": "No clear vertical passage to a landing."}
+	var drops := Drop.find_all(_rooms, _occupied)
+	for drop in drops:
 		_add_drop(drop)
-		drops.append(drop)
 	if _depths().size() != kit.count:
 		return {"error": "Some rooms cannot be reached from the dungeon entrance."}
 	var footprint: Dictionary = {}
@@ -170,23 +166,11 @@ func _connect(index: int, local: Vector2i, link: Dictionary) -> void:
 
 
 func _add_drop(drop: Dictionary) -> void:
-	_rooms[drop.from]["opening"] = drop.tile
+	var openings: Dictionary = _rooms[drop.from].get("openings", {})
+	openings[drop.tile] = true
+	_rooms[drop.from]["openings"] = openings
 	for y in range(drop.bottom.y + 1, drop.top.y):
 		_occupied[Vector3i(drop.top.x, y, drop.top.z)] = PASSAGE
-	if drop.has("end"):
-		var index := _rooms.size()
-		_rooms.append(drop.end)
-		_graph[index] = []
-		_occupied[_cell(drop.end.origin, drop.end.level)] = index
-		_bounds = _bounds.merge(Rect2i(drop.end.origin, Vector2i.ONE))
-	if not drop.exits.is_empty():
-		_occupied[drop.bottom] = PASSAGE
-		for exit in drop.exits:
-			_rooms[exit.owner].used[exit.local] = true
-			for other in drop.exits:
-				if other.owner != exit.owner and other.owner not in _graph[exit.owner]:
-					_graph[exit.owner].append(other.owner)
-	# Only the descent is directed. Walking across a landing remains reversible.
 	for target in drop.targets:
 		if target not in _graph[drop.from]:
 			_graph[drop.from].append(target)
