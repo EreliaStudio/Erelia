@@ -228,6 +228,8 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 	var sample: Callable = _terrain.column_sampler()
 	var targets: Array = _trees[island].duplicate()
 	if point in targets:
+		if not _endpoint_supported(point, width):
+			issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
 		return
 	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return point.distance_squared_to(a) < point.distance_squared_to(b))
 	var error := ""
