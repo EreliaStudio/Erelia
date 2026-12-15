@@ -297,7 +297,7 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 	if width == 5:
 		# The first primary connection must reach the island root, not
 		# terminate on a narrow spur that happens to be closer.
-		if primary.is_empty() and not targets.is_empty() and targets[0] != point:
+		if primary.is_empty() and not targets.is_empty() and targets[0] != point and (_departures.has(targets[0]) or (island == 0 and not routes.is_empty())):
 			targets.resize(1)
 		elif not primary.is_empty():
 			var wide: Array[Vector2i] = []
