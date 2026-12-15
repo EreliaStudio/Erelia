@@ -51,8 +51,10 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		gates.append(Vector2i(hall.position[0] + 16, hall.position[1] - 3))
 	if start == spawn and not gates.is_empty():
 		start = gates[0]
-	_attach(start, 5, "origin")
-	if not gates.is_empty() and start not in gates:
+	_restore(city.road_history)
+	if _trees.is_empty():
+		_attach(start, 5, "origin")
+	if not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
 		gates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.distance_squared_to(start) < b.distance_squared_to(start))
 		for gate in gates:
 			var failures := issues.size()
@@ -67,8 +69,11 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		for site in terrain.exterior.sites:
 			if event == site["event"]:
 				_attach(site["access"], 3, site["id"])
+	city.road_snapshot = _snapshot()
 	if not unlocked and finish.x >= 0:
 		columns = Visibility.before_exit(routes, columns, finish)
+	city.exterior_roads = columns.duplicate()
+	city.finish_walls(columns)
 	terrain.exterior.apply_airports(city, events)
 	_protect_prefabs(terrain, city)
 	var edits := Overlay.compile(columns, terrain.codes, material) if not columns.is_empty() else {}
@@ -79,6 +84,48 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	_terrain = null
 	for error in issues:
 		push_warning(error)
+
+
+# Serialize explicit coordinates rather than Vector2i dictionary keys.
+# Capture before visibility clipping so a locked exit keeps its planned route.
+func _snapshot() -> Dictionary:
+	var profiles: Array = []
+	for point: Vector2i in columns:
+		var profile: Dictionary = columns[point]
+		profiles.append([point.x, point.y, profile["height"], profile["orientation"], profile["base"], profile["natural"]])
+	var saved_routes: Array = []
+	for route in routes:
+		saved_routes.append({"id": route["id"], "width": route["width"], "centers": _encode_points(route["centers"])})
+	var trees: Array = []
+	for island in _trees:
+		trees.append([island, _encode_points(_trees[island])])
+	return {"profiles": profiles, "routes": saved_routes, "trees": trees}
+
+
+func _restore(history: Dictionary) -> void:
+	for row in history.get("profiles", []):
+		columns[Vector2i(int(row[0]), int(row[1]))] = {"height": int(row[2]), "orientation": int(row[3]), "base": int(row[4]), "natural": int(row[5])}
+	for route in history.get("routes", []):
+		routes.append({"id": str(route["id"]), "width": int(route["width"]), "centers": _decode_points(route["centers"])})
+	for row in history.get("trees", []):
+		var island := int(row[0])
+		_trees[island] = _decode_points(row[1])
+		if island != 0:
+			air_required.append(island)
+
+
+static func _encode_points(points: Array) -> Array:
+	var result: Array = []
+	for point: Vector2i in points:
+		result.append([point.x, point.y])
+	return result
+
+
+static func _decode_points(points: Array) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	for point in points:
+		result.append(Vector2i(int(point[0]), int(point[1])))
+	return result
 
 
 # Include neighboring chunks whose natural prefabs can cross the boundary.

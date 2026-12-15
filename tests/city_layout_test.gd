@@ -27,6 +27,12 @@ func _initialize() -> void:
 	if not first.has_area() or not occupied.is_empty():
 		_fail("first adjacent parcel and no mutation")
 		return
+	var protected_road := {first.get_center(): true}
+	var road_cost := func(parcel: Rect2i) -> int: return -1 if Layout.intersects_road(parcel, protected_road) else 0
+	var rerouted := Layout.find_site(hall, occupied, bounds, 4, road_cost)
+	if not rerouted.has_area() or Layout.intersects_road(rerouted, protected_road):
+		_fail("preserve existing road during city expansion")
+		return
 	var preferred := func(parcel: Rect2i) -> int: return 0 if parcel.position.x >= hall.end.x else 100
 	var east := Layout.find_site(hall, occupied, bounds, 4, preferred)
 	if east.position.x < hall.end.x:

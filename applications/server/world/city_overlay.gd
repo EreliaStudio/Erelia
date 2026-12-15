@@ -19,6 +19,10 @@ var wall_modules: Array[Dictionary] = []
 var street_links: Array[Dictionary] = []
 var unconnected_lots := 0
 var wall_metrics: Dictionary = {}
+var exterior_roads: Dictionary = {}
+var road_history: Dictionary = {}
+var road_snapshot: Dictionary = {}
+var _pending_walls: Dictionary = {}
 var _access_columns: Dictionary = {}
 var _sample: Callable
 var _parcel_levels: Dictionary = {}
@@ -30,7 +34,7 @@ var _dimensions: Vector3i
 var _codes: Dictionary
 
 
-func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, include_walls: bool = true) -> void:
+func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, include_walls: bool = true, defer_walls: bool = false) -> void:
 	patches.clear()
 	markers.clear()
 	parcels.clear()
@@ -41,6 +45,10 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	wall_metrics.clear()
 	_columns.clear()
 	_access_columns.clear()
+	exterior_roads.clear()
+	road_snapshot.clear()
+	_pending_walls.clear()
+	road_history = state.get("road_history", {})
 	_parcel_levels.clear()
 	_sample = terrain.column_sampler()
 	_dimensions = terrain.dimensions
@@ -94,6 +102,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 		if lots.size() > 1:
 			var level := State.level(state, Definition.HALL)
 			var routes: Array[Dictionary] = []
+			_restore_local_roads()
 			if include_walls:
 				var outline := Enclosure.plan(_columns, _bounds, _sample)
 				if not outline.is_empty():
@@ -103,12 +112,76 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 					outline = _columns.duplicate()
 					routes = Access.plan(outline, _bounds, elevation, _sample, _road_height)
 				wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size()}
-				_walls(content, level, routes, terrain.seed, outline)
+				if defer_walls:
+					_pending_walls = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline}
+				else:
+					_walls(content, level, routes, terrain.seed, outline)
 			else:
 				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
 			for route in routes:
 				_build_access(route)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
+	_compile_columns()
+
+
+# The saved road geometry is independent of the current wall generation.
+func road_footprint() -> Dictionary:
+	var result := exterior_roads.duplicate()
+	result.merge(_local_roads(), true)
+	return result
+
+
+func _local_roads() -> Dictionary:
+	var result := _access_columns.duplicate()
+	for point: Vector2i in _columns:
+		var profile: Dictionary = _columns[point]
+		if profile.has("shape") or int(profile["code"]) == int(_codes["voxels/dirt-block.json"]):
+			result[point] = profile
+	return result
+
+
+func growth_history() -> Dictionary:
+	var result := road_snapshot.duplicate(true)
+	var local: Array = []
+	var local_roads := _local_roads()
+	for point: Vector2i in local_roads:
+		var profile: Dictionary = local_roads[point]
+		local.append([point.x, point.y, int(profile["height"]), int(profile["base"]), int(profile["code"]), profile.get("shape", "")])
+	result["local"] = local
+	return result
+
+
+func _restore_local_roads() -> void:
+	for row in road_history.get("local", []):
+		var point := Vector2i(int(row[0]), int(row[1]))
+		if not _bounds.has_point(point):
+			continue
+		var profile := {"height": int(row[2]), "base": int(row[3]), "code": int(row[4])}
+		if not str(row[5]).is_empty():
+			profile["shape"] = str(row[5])
+		_access_columns[point] = profile
+		if _columns.has(point):
+			_columns[point] = profile
+
+
+func finish_walls(roads: Dictionary) -> void:
+	if _pending_walls.is_empty():
+		return
+	var outline: Dictionary = _pending_walls["outline"]
+	var routes: Array[Dictionary] = _pending_walls["routes"]
+	var protected := roads.duplicate()
+	protected.merge(_access_columns, true)
+	var crossings := Access.road_crossings(outline, protected)
+	for crossing in crossings:
+		for i in range(routes.size() - 1, -1, -1):
+			var previous: Vector2i = routes[i]["point"]
+			var point: Vector2i = crossing["point"]
+			if previous.distance_squared_to(point) < 49:
+				routes.remove_at(i)
+		routes.append(crossing)
+	wall_metrics["gates"] = routes.size()
+	_walls(_pending_walls["content"], int(_pending_walls["level"]), routes, str(_pending_walls["seed"]), outline, protected)
+	_pending_walls.clear()
 	_compile_columns()
 
 
@@ -170,7 +243,7 @@ func _entry_path(prefab: Dictionary, lot: Rect2i, height: int) -> void:
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json", height)
 
 
-func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String, outline: Dictionary) -> void:
+func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String, outline: Dictionary, roads: Dictionary = {}) -> void:
 	var choices: Dictionary = content["data"]["walls"][level - 1]
 	var protected: Dictionary = {}
 	for route in routes:
@@ -200,6 +273,9 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 				continue
 			if kind != "gate" and protected.has(column):
 				continue
+			if roads.has(column):
+				if kind != "gate" or point.y < int(roads[column]["height"]) + 4:
+					continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
 			# Keep each authored module horizontal. Only its solid base
 			# columns receive foundations; the rest of the land is untouched.
@@ -232,7 +308,8 @@ func _build_access(route: Dictionary) -> void:
 			code = int(_codes["voxels/stone-slope.json"]) + int(profile["orientation"])
 		elif profile["shape"] == "stair":
 			code = int(_codes["voxels/stone-stair.json"]) + int(profile["orientation"])
-		_access_columns[p] = _profile(p, int(profile["height"]), code)
+		if not _access_columns.has(p):
+			_access_columns[p] = _profile(p, int(profile["height"]), code)
 	exits.append({"position": [gate.x, int(route.get("elevation", elevation)), gate.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"]})
 
 
@@ -279,8 +356,6 @@ func _compile_columns() -> void:
 static func apply(bytes: PackedByteArray, coordinate: Vector3i, patch: Dictionary) -> PackedByteArray:
 	if patch.is_empty() or bytes.size() != Chunk.BYTE_COUNT:
 		return bytes
-	if patch.has("road"):
-		bytes = RoadOverlay.apply(bytes, patch["road"])
 	for point: Vector2i in patch["columns"]:
 		var profile: Dictionary = patch["columns"][point]
 		var height: int = profile["height"]
@@ -292,6 +367,8 @@ static func apply(bytes: PackedByteArray, coordinate: Vector3i, patch: Dictionar
 			if global_y < height:
 				code = profile["code"] if global_y == height - 1 else patch["stone"]
 			bytes.encode_u16(Chunk.index(Vector3i(point.x, y, point.y)) * 2, code)
+	if patch.has("road"):
+		bytes = RoadOverlay.apply(bytes, patch["road"])
 	for index in patch["cells"]:
 		bytes.encode_u16(int(index) * 2, patch["cells"][index])
 	return bytes
@@ -299,6 +376,8 @@ static func apply(bytes: PackedByteArray, coordinate: Vector3i, patch: Dictionar
 
 func surface_at(x: int, z: int, natural: int) -> int:
 	var point := Vector2i(x, z)
+	if exterior_roads.has(point):
+		return int(exterior_roads[point]["height"])
 	if _access_columns.has(point):
 		return int(_access_columns[point]["height"])
 	return int(_columns[point]["height"]) if _columns.has(point) else natural

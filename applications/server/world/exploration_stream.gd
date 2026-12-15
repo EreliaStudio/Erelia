@@ -61,7 +61,7 @@ func _store(world: RefCounted) -> Dictionary:
 				return {"error": "Saved city does not match the configured catalog."}
 			_city_content[id] = content
 			var overlay := CityOverlay.new()
-			overlay.compose(store.terrain, _city_content[id], world.city_state)
+			overlay.compose(store.terrain, _city_content[id], world.city_state, true, true)
 			store.replace_city(overlay, world.city_state)
 		error = store.terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, store.city != null)
 		for issue in store.terrain.exterior.issues:
@@ -405,8 +405,14 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	if CityState.level(state, CityDefinition.HALL) > 0:
 		hall = CityState.rectangle(state["buildings"][CityDefinition.HALL], Layout.HALL_SIZE)
 	var elevation := store.city.elevation
-	var cost := Layout.parcel_cost(store.terrain, elevation)
-	return CityState.construct(state, definition, hall, bounds, id, cost, Streets.TERRACED_GAP if store.terrain.floating else 4)
+	var growing := id != CityDefinition.HALL and CityState.level(state, id) == 0
+	if growing and (store.completed != world.completed or store.exit_open != world.exit_open):
+		return {"error": "stale_construction"}
+	var cost := Layout.parcel_cost(store.terrain, elevation, store.city.road_footprint())
+	var candidate := CityState.construct(state, definition, hall, bounds, id, cost, Streets.TERRACED_GAP if store.terrain.floating else 4)
+	if growing and candidate.has("state"):
+		candidate["state"]["road_history"] = store.city.growth_history()
+	return candidate
 
 
 func _entries(state: Dictionary, definition: Dictionary) -> Array:

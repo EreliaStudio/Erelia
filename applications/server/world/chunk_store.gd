@@ -110,7 +110,7 @@ func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
 	_next = CityOverlay.new()
 	_task = WorkerThreadPool.add_task(func() -> void:
 		if not content.is_empty():
-			_next.compose(terrain, content, _progress["state"])
+			_next.compose(terrain, content, _progress["state"], true, true)
 		else:
 			_next.spawn = terrain.spawn()
 		Roads.new().build(terrain, _next, _progress["events"], _progress["open"]))

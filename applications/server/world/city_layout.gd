@@ -86,7 +86,15 @@ static func parcel_elevation(parcel: Rect2i, sample: Callable, fallback: int, st
 
 # Keep room for the entrance apron and adjacent street. Sites are
 # deterministic across town levels, including before airport activation.
-static func parcel_cost(terrain: RefCounted, elevation: int) -> Callable:
+static func intersects_road(parcel: Rect2i, roads: Dictionary) -> bool:
+	for z in range(parcel.position.y, parcel.end.y):
+		for x in range(parcel.position.x, parcel.end.x):
+			if roads.has(Vector2i(x, z)):
+				return true
+	return false
+
+
+static func parcel_cost(terrain: RefCounted, elevation: int, roads: Dictionary = {}) -> Callable:
 	var clearances: Array[Rect2i] = []
 	for site in terrain.exterior.sites:
 		clearances.append(site["footprint"].grow(5))
@@ -97,6 +105,8 @@ static func parcel_cost(terrain: RefCounted, elevation: int) -> Callable:
 		for clearance in clearances:
 			if clearance.intersects(parcel):
 				return -1
+		if intersects_road(parcel, roads):
+			return -1
 		return preparation_cost(parcel, sample, elevation)
 
 
