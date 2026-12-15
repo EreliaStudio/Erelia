@@ -37,7 +37,7 @@ func _run() -> void:
 		_fail("wall visibility changes road profiles, topology or saved history")
 		return
 	var terrain = active.terrain
-	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals:
+	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals or initial.terrain.portal_approach_columns != terrain.portal_approach_columns:
 		_fail("unstable sites or initial roads")
 		return
 	if terrain.exterior.links.size() != 4 or terrain.exterior.sites.size() != 7 or not terrain.exterior.issues.is_empty():
@@ -110,6 +110,23 @@ func _island_network(scenario: Dictionary) -> bool:
 		if centers.is_empty():
 			return false
 		trees[island] = centers
+	for portal in terrain.portals:
+		var access: Vector2i = portal["access"]
+		var island: int = terrain.exterior.island(access)
+		if not trees.has(island) or not trees[island].has(access):
+			return false
+		for z in range(-2, 3):
+			for x in range(-2, 3):
+				var point := access + Vector2i(x, z)
+				var proof: Dictionary = terrain.portal_approach_columns.get(point, {})
+				if proof.get("height", -1) != portal["origin"].y or proof.get("orientation", -2) != -1:
+					return false
+				# Secondary island branches may be three lanes wide; the
+				# remainder of the authored five-wide apron stays natural.
+				if roads.columns.has(point):
+					var built: Dictionary = roads.columns[point]
+					if built["height"] != proof["height"] or built["orientation"] != -1:
+						return false
 	var pairs: Dictionary = {}
 	for site in terrain.exterior.sites:
 		var point: Vector2i = site.access
