@@ -33,6 +33,9 @@ func _run() -> void:
 		_fail("existing graded road profile must be retained")
 		return
 	planner.existing = {}
+	if not _directed_approaches(size, flat, a, b):
+		_fail("portal road must meet its front in search and replay")
+		return
 	var reserved := func(point: Vector2i) -> bool: return Rect2i(20, 10, 5, 12).has_point(point)
 	road = planner.plan(size, flat, a, b, 3, reserved)
 	if road.has("error"):
@@ -131,6 +134,24 @@ func _shared_exit_access(size: Vector3i, sample: Callable, a: Vector2i, b: Vecto
 		if visible[point] != result["columns"][point]:
 			return false
 	return not visible.is_empty()
+
+
+func _directed_approaches(size: Vector3i, sample: Callable, a: Vector2i, b: Vector2i) -> bool:
+	var planner := Route.new()
+	var direct := planner.plan(size, sample, a, b, 5)
+	if direct.has("error"):
+		return false
+	planner.departures = {a: Vector2i.DOWN, b: Vector2i.DOWN}
+	if not planner.replay(size, sample, direct["centers"], 5).has("error"):
+		return false
+	var result := planner.plan(size, sample, a, b, 5)
+	if result.has("error"):
+		return false
+	var centers: Array = result["centers"]
+	if centers[1] - a != Vector2i.DOWN or centers[-2] - b != Vector2i.DOWN:
+		return false
+	centers.reverse()
+	return not planner.replay(size, sample, centers, 5).has("error")
 
 
 func _replay_checks(size: Vector3i, sample: Callable, ramp: Dictionary) -> bool:
