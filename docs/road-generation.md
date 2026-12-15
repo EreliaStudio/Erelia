@@ -41,7 +41,10 @@ road planner used for construction. The immutable anchor is the actual
 first Guild Hall access for towns, or the initial spawn for cityless worlds.
 A remote island is eligible only through an allocated airport pair and a
 supported local path from its parent airport to the reachable network.
-No ground route is searched across island boundaries.
+No ground route is searched across island boundaries. Airport access pads
+are five cells wide, supported at the authored floor height and entirely
+outside the building footprint. Both placement and construction preserve
+the pad grade, including when a three-wide secondary road meets it.
 
 The seeded placement search allows up to 8,192 geometric samples and 48
 detailed route-planner calls. It prefers the configured separation, tries
