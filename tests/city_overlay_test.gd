@@ -301,7 +301,20 @@ func _protected_perimeter() -> bool:
 		for column in Walls.module_columns(module.kind, module.pivot, int(module.turns)):
 			if obstacle.has(column):
 				return false
-	return safe == Walls.plan(footprint, [], bounds, Callable(), 1, obstacle)
+	if safe != Walls.plan(footprint, [], bounds, Callable(), 1, obstacle):
+		return false
+	if Walls.clear_of_structures(footprint, obstacle):
+		return false
+	var routes: Array[Dictionary] = [{"point": Vector2i(30, 10), "direction": Vector2i.UP, "elevation": 1}]
+	var gate_obstacle := {Vector2i(33, 9): true}
+	var open_gate := Walls.plan(footprint, routes, bounds, Callable(), 1, gate_obstacle)
+	for module in open_gate:
+		if module.kind == "gate":
+			return false
+		for column in Walls.module_columns(module.kind, module.pivot, int(module.turns)):
+			if gate_obstacle.has(column) or column == Vector2i(30, 10):
+				return false
+	return not open_gate.is_empty()
 
 
 func _distributed_access() -> bool:
