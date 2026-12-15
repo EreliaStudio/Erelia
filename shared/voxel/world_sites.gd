@@ -54,13 +54,11 @@ func prepare(root: String, terrain: RefCounted, config: Dictionary, exclusions: 
 	var error := _airports(terrain.codes)
 	if not error.is_empty():
 		return error
-	for airport in sites:
-		var access: Vector2i = airport["access"]
-		reserved.append(Rect2i(access - Vector2i.ONE * 2, Vector2i.ONE * 5))
 	return ""
 
 
 func finish(terrain: RefCounted, config: Dictionary) -> String:
+	var airport_count := sites.size()
 	_approaches = terrain.portal_approach_columns
 	for portal in terrain.portals:
 		var area: Rect2i = portal.get("access_area", portal["footprint"])
@@ -89,6 +87,9 @@ func finish(terrain: RefCounted, config: Dictionary) -> String:
 		var error := _dungeon(entry["site"], entry["definition"])
 		if not error.is_empty():
 			return error
+	# Keep the existing camp/dungeon/airport iteration order for event replay.
+	for i in range(airport_count):
+		sites.append(sites.pop_front())
 	_compile(terrain.codes)
 	return ""
 
@@ -104,10 +105,13 @@ func _airports(codes: Dictionary) -> String:
 			return "Missing airport prefab."
 		var pair := "air-%d" % i
 		var a := _place(pair + "-a", closest, 7, i)
+		if not a.is_empty():
+			_reserve_airport_access(a)
 		var b := _place(pair + "-b", i, 7, closest)
 		if a.is_empty() or b.is_empty():
 			issues.append("No supported airport pair for " + pair)
 			return issues.back()
+		_reserve_airport_access(b)
 		var pair_assets: Array[Dictionary] = []
 		for end in [a, b]:
 			end["event"] = pair
@@ -115,6 +119,11 @@ func _airports(codes: Dictionary) -> String:
 			pair_assets.append({"origin": end["origin"], "prefab": airport})
 		airport_patches[pair] = Portal.patches(pair_assets, {}, codes)
 	return ""
+
+
+func _reserve_airport_access(site: Dictionary) -> void:
+	var access: Vector2i = site["access"]
+	reserved.append(Rect2i(access - Vector2i.ONE * 2, Vector2i.ONE * 5))
 
 
 func apply_airports(overlay: RefCounted, events: Dictionary) -> void:
