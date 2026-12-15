@@ -83,18 +83,27 @@ func _run() -> void:
 	var locked_overlay := CityOverlay.new()
 	locked_overlay.compose(earlier.terrain, content, earlier.state, true, true)
 	var camp := Example.Roads.new()
-	camp.build(earlier.terrain, locked_overlay, {"camp-0": true}, false)
-	if camp.columns.is_empty() or not camp.issues.is_empty() or not camp.columns.has(sites.sites[0].access):
-		_fail("missing first camp road")
+	camp.build(earlier.terrain, locked_overlay, {}, false)
+	if not _progression_roads(earlier.terrain, camp, []):
+		_fail("initial camps must be connected without completed events")
 		return
-	for route in camp.routes:
-		if route.id == "forward":
-			_fail("exit road published while locked")
+	var partial_state: Dictionary = earlier.state.duplicate(true)
+	partial_state["road_history"] = locked_overlay.growth_history()
+	var partial_overlay := CityOverlay.new()
+	partial_overlay.compose(earlier.terrain, content, partial_state, true, true)
+	var partial := Example.Roads.new()
+	partial.build(earlier.terrain, partial_overlay, {"camp-0": true, "dungeon-0": true}, false)
+	if not _progression_roads(earlier.terrain, partial, ["dungeon-0"]):
+		_fail("only the completed dungeon may gain an access road")
+		return
+	for point in camp.columns:
+		if partial.columns.get(point) != camp.columns[point]:
+			_fail("completing a site replaced an initial camp road")
 			return
 	# Replay the same city and saved road history, not a separately
 	# grown town whose parcel positions may depend on earlier roads.
 	var state: Dictionary = earlier.state.duplicate(true)
-	state["road_history"] = locked_overlay.growth_history()
+	state["road_history"] = partial_overlay.growth_history()
 	var unlocked_overlay := CityOverlay.new()
 	unlocked_overlay.compose(earlier.terrain, content, state, true, true)
 	var unlocked_roads := Example.Roads.new()
@@ -154,6 +163,29 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("COASTAL_WORLD_TEST_PASSED")
 	quit()
+
+
+func _progression_roads(terrain: RefCounted, roads: RefCounted, completed: Array) -> bool:
+	if roads.columns.is_empty() or not roads.issues.is_empty() or not roads.air_required.is_empty():
+		return false
+	for route: Dictionary in roads.routes:
+		var id: String = route["id"]
+		if id == "forward" or ((id.begins_with("dungeon-") or id == "grand") and id not in completed):
+			return false
+		if not RoadChecks.route_geometry(route, roads.columns):
+			return false
+	for site: Dictionary in terrain.exterior.sites:
+		var expected: bool = str(site["id"]).begins_with("camp-") or site["id"] in completed
+		var access: Vector2i = site["access"]
+		if roads.columns.has(access) != expected:
+			return false
+		if expected:
+			for z in range(-1, 2):
+				for x in range(-1, 2):
+					var p := access + Vector2i(x, z)
+					if not roads.columns.has(p) or int(roads.columns[p]["height"]) != site["origin"].y or int(roads.columns[p]["orientation"]) != -1:
+						return false
+	return not roads.columns.has(terrain.portals[0]["access"])
 
 
 # Count required destinations, not incidental town reconnections created
