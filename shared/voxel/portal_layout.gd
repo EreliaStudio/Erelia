@@ -170,11 +170,14 @@ static func patches(portals: Array[Dictionary], prefab: Dictionary, codes: Dicti
 		var anchor := Prefab.coordinate(selected["anchor"])
 		var origin: Vector3i = portal["origin"]
 		var start := origin - anchor
-		for y in range(anchor.y, size.y):
-			for z in range(size.z):
-				for x in range(size.x):
-					_set_cell(result, start + Vector3i(x, y, z), 0)
-		for cell in Prefab.placement(selected, origin, 0):
+		# Interiors occupy verified void. Clearing a full bounding box there
+		# would erase an adjacent room inside the notch of an L.
+		if not portal.get("in_void", false):
+			for y in range(anchor.y, size.y):
+				for z in range(size.z):
+					for x in range(size.x):
+						_set_cell(result, start + Vector3i(x, y, z), 0)
+		for cell in Prefab.placement(selected, origin, portal.get("turns", 0)):
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(codes[cell["voxel"]]) + int(cell["orientation"])
 			_set_cell(result, Prefab.coordinate(cell["position"]), code)
 	return result

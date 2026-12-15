@@ -5,5 +5,6 @@
     "prefabs/room-crypt.json",
     "prefabs/room-gallery.json"
   ],
-  "end": "prefabs/room-end.json"
+  "end": "prefabs/room-end.json",
+  "floors": 1
 }

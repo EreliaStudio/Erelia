@@ -5,7 +5,6 @@ const Registry = preload("res://applications/server/world/world_registry.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Session = preload("res://applications/server/session.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
-const Dungeon = preload("res://shared/voxel/dungeon_layout.gd")
 const ROOT := "res://content"
 const SEED := "wild-coast"
 var _chunks: Dictionary = {}
@@ -88,8 +87,7 @@ func _run() -> void:
 		_fail("room counts")
 		return
 	for link in sites.links:
-		var orientation := 3 if link.id.ends_with("-out") else 0
-		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != int(terrain.codes["voxels/portal.json"]) + orientation:
+		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != terrain.codes["voxels/portal.json"] + (3 if link.id.ends_with("-out") else 0):
 			_fail("unsafe gate " + link.id)
 			return
 	if not await _round_trips(stream, worlds, sites.sites):
@@ -113,13 +111,12 @@ func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 	for site in sites:
 		if not site.has("interior"):
 			continue
-		var inside: Vector3i = site.first_room + Vector3i.LEFT * Dungeon.STEP
+		var inside: Vector3i = site.gate
 		for source: Vector3i in [site.origin, inside]:
 			var destination: Vector3i = inside if source == site.origin else site.origin
-			var arrival := Vector3(destination) + (Vector3(2.5, 0, 0.5) if source == site.origin else Vector3(0.5, 0, -1.5))
+			var arrival := Vector3(destination) + (Vector3(2.5, 0, 0.5) if destination == inside else Vector3(0.5, 0, -1.5))
 			observer.motion.position = Vector3(source) + Vector3(0.5, 0, 0.5)
-			var approach := Vector3.FORWARD if source == site.origin else Vector3.RIGHT
-			await stream._portal_entry(session, observer, worlds, observer.position + approach, Callable(), send)
+			await stream._portal_entry(session, observer, worlds, observer.position + (Vector3.RIGHT if source == inside else Vector3.FORWARD) * 2, Callable(), send)
 			if observer.position != arrival or world.portal_table.at(arrival) != "" or worlds.is_unlocked("world-2"):
 				return false
 	return true
@@ -127,41 +124,47 @@ func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 
 func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 	var graph: Dictionary = site.connections
-	var queue: Array[Vector2i] = [Vector2i.ZERO]
-	var depth := {Vector2i.ZERO: 0}
+	var queue: Array[int] = [0]
+	var depth := {0: 0}
 	var links := 0
 	var fork := false
 	var cursor := 0
-	var end_depth := -1
 	while cursor < queue.size():
 		var room := queue[cursor]
 		cursor += 1
-		var center: Vector3i = site.first_room + Vector3i(room.x, 0, room.y) * Dungeon.STEP
-		if center == Vector3i(site.objective.floor()):
-			end_depth = depth[room]
 		fork = fork or graph[room].size() >= 3
-		for next: Vector2i in graph[room]:
+		for next: int in graph[room]:
 			if not graph.has(next) or room not in graph[next]:
 				return false
 			links += 1
 			if not depth.has(next):
 				depth[next] = depth[room] + 1
 				queue.append(next)
-			var direction := next - room
-			if direction.length_squared() != 1:
-				return false
-			for i in range(Dungeon.STEP / 2 + 1):
-				if not _walkable(terrain, center + Vector3i(direction.x, 0, direction.y) * i):
-					return false
-	var gate: Vector3i = site.first_room + Vector3i.LEFT * Dungeon.STEP
-	# The return gate is perpendicular to the entrance corridor, with its
-	# arrival on the room side. No detour around a portal column is needed.
-	if not _walkable(terrain, gate + Vector3i.RIGHT * 2):
+	if not fork or links < 2 * graph.size() or queue.size() != site.rooms or depth[site.rooms - 1] != depth[queue.back()]:
+		print(site.id, " graph ", graph, " depth ", depth)
 		return false
-	for i in range(Dungeon.STEP - 1):
-		if not _walkable(terrain, site.first_room + Vector3i.LEFT * i):
+	# Flood actual generated chunk cells from the arrival marker.
+	var start: Vector3i = site.gate + Vector3i.RIGHT * 2
+	var pending: Array[Vector3i] = [start]
+	var visited := {start: true}
+	while not pending.is_empty():
+		var p: Vector3i = pending.pop_back()
+		for direction: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			for dy in [0, 1, -1]:
+				var next := p + direction + Vector3i.UP * int(dy)
+				if visited.has(next):
+					break
+				if site.interior.has_point(Vector2i(next.x, next.z)) and _walkable(terrain, next):
+					visited[next] = true
+					pending.append(next)
+					break
+	var levels: Dictionary = {}
+	for chamber in site.chambers:
+		if not visited.has(chamber.center) or chamber.center.y != site.gate.y + chamber.floor * 7:
+			print(site.id, " inaccessible ", chamber)
 			return false
-	return fork and links >= 2 * graph.size() and queue.size() == site.rooms and end_depth == depth[queue.back()]
+		levels[chamber.floor] = true
+	return levels.size() == site.floors and visited.has(Vector3i(site.objective.floor()))
 
 
 func _walkable(terrain: RefCounted, p: Vector3i) -> bool:

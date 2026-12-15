@@ -5,5 +5,24 @@
     "prefabs/room-crypt.json",
     "prefabs/room-gallery.json"
   ],
-  "end": "prefabs/room-end.json"
+  "end": "prefabs/room-end.json",
+  "sequence": [
+    "rooms/atrium.json",
+    "prefabs/room-hall.json",
+    "prefabs/room-hall.json",
+    "prefabs/room-hall.json",
+    "prefabs/room-gallery.json",
+    "prefabs/room-hall.json",
+    "prefabs/room-crypt.json",
+    "rooms/elbow.json",
+    "rooms/plaza.json",
+    "rooms/banquet.json",
+    "rooms/elbow.json",
+    "prefabs/room-hall.json",
+    "prefabs/room-gallery.json",
+    "rooms/plaza.json",
+    "prefabs/room-crypt.json",
+    "rooms/elbow.json"
+  ],
+  "floors": 3
 }

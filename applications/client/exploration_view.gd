@@ -170,6 +170,8 @@ func apply_event(event: String, data: Dictionary) -> void:
 				return
 			change_world(_world_id)
 			_position = Vector3(data["position"][0], data["position"][1], data["position"][2])
+			if _vector(data.get("facing")):
+				_yaw = atan2(-float(data.facing[0]), -float(data.facing[2]))
 		"exploration.chunk":
 			if not _vector(data.get("coordinate")) or not data.get("cells") is String:
 				return

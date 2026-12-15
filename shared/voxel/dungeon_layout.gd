@@ -1,94 +1,147 @@
 extends RefCounted
 
-# A door exists only when its neighbor has a reciprocal door. The return
-# portal occupies the cell west of the first room, outside the room count.
-const SIDES := [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
-const ENTRY := Vector2i.LEFT
-const STEP := 10
-const Prefab = preload("res://shared/voxel/prefab.gd")
+const Room = preload("res://shared/voxel/dungeon_room.gd")
+
+var _occupied: Dictionary = {}
+var _frontier: Array[Dictionary] = []
+var _rooms: Array[Dictionary] = []
+var _edges: Array[Dictionary] = []
+var _graph: Dictionary = {}
+var _bounds := Rect2i(0, 0, 1, 1)
+var _rng := RandomNumberGenerator.new()
 
 
-static func plan(count: int, seed: String) -> Dictionary:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = (seed + ":graph").hash()
-	var graph := {Vector2i.ZERO: []}
-	var bounds := Rect2i(ENTRY, Vector2i(2, 1))
-	var turn := Vector2i.UP if rng.randi_range(0, 1) == 0 else Vector2i.DOWN
-	for index in range(1, count):
-		var parent := Vector2i.ZERO
-		var point := Vector2i.RIGHT
-		if index == 2:
-			point = turn
-		elif index == 3:
-			parent = turn
-			point = turn + Vector2i.RIGHT
-		elif index > 3:
-			var candidates: Array[Vector2i] = []
-			for room: Vector2i in graph:
-				if graph[room].size() >= 3:
-					continue
-				for direction: Vector2i in SIDES:
-					var neighbor := room + direction
-					if neighbor != ENTRY and not graph.has(neighbor):
-						candidates.append(neighbor)
-			point = candidates[rng.randi_range(0, candidates.size() - 1)]
-			var choices: Array[Vector2i] = []
-			for direction: Vector2i in SIDES:
-				var neighbor := point + direction
-				if graph.has(neighbor) and graph[neighbor].size() < 3:
-					choices.append(neighbor)
-			parent = choices[rng.randi_range(0, choices.size() - 1)]
-		graph[point] = [parent]
-		graph[parent].append(point)
-		bounds = bounds.merge(Rect2i(point, Vector2i.ONE))
-	# A shortcut around the entrance gives larger dungeons a second route.
-	if count >= 7:
-		graph[Vector2i.RIGHT].append(turn + Vector2i.RIGHT)
-		graph[turn + Vector2i.RIGHT].append(Vector2i.RIGHT)
-	var queue: Array[Vector2i] = [Vector2i.ZERO]
-	var depth := {Vector2i.ZERO: 0}
+func plan(kit: Dictionary, seed: String) -> Dictionary:
+	_rng.seed = (seed + ":graph").hash()
+	_occupied[Vector2i.ZERO] = true
+	_frontier.append({"at": Vector2i.ZERO, "direction": Vector2i.RIGHT, "owner": -1, "level": 0})
+	for index in range(kit.count):
+		var final: bool = index == kit.count - 1
+		var choices: Array = kit.pool.duplicate()
+		if final:
+			choices = [kit.end]
+		elif index < kit.sequence.size():
+			choices = [kit.sequence[index]]
+		else:
+			var first := _rng.randi_range(0, choices.size() - 1)
+			choices = choices.slice(first) + choices.slice(0, first)
+		var best: Dictionary = {}
+		for room in choices:
+			best = _choose(room, final, index * kit.floors / kit.count)
+			if not best.is_empty():
+				break
+		if best.is_empty():
+			return {"error": "Cannot connect room %d to any free doorway." % (index + 1)}
+		_add(best, final)
+	return {"rooms": _rooms, "edges": _edges, "graph": _graph, "bounds": _bounds, "occupied": _occupied}
+
+
+func _choose(room: Dictionary, final: bool, level: int) -> Dictionary:
+	var best: Dictionary = {}
+	var distances := _depths()
+	for link in _frontier:
+		var direction: Vector2i = link.direction
+		var rise: int = level - link.level
+		if rise < 0 or rise > 1 or _occupied.has(link.at + direction):
+			continue
+		var gap := 2 + rise
+		if rise == 1 and _occupied.has(link.at + direction * 2):
+			continue
+		for door in room.doors:
+			var turns := 0
+			while Room.rotate(door.direction, turns) != -direction:
+				turns += 1
+			var origin: Vector2i = link.at + direction * gap - Room.rotate(door.at, turns)
+			var bounds := _bounds
+			var fits := true
+			for point: Vector2i in room.footprint:
+				var p := origin + Room.rotate(point, turns)
+				if _occupied.has(p) or p == link.at + direction or (rise == 1 and p == link.at + direction * 2):
+					fits = false
+					break
+				bounds = bounds.merge(Rect2i(p, Vector2i.ONE))
+			if not fits:
+				continue
+			# Prefer a local connection, then a loop or a branch from a hub.
+			var score := _rng.randi_range(0, 999) - rise * 1000000
+			score -= (bounds.get_area() - _bounds.get_area()) * 20
+			if final or rise == 1:
+				score += 10000 * int(distances.get(link.owner, 0))
+			elif link.owner >= 0:
+				score += 250 * _rooms[link.owner].room.doors.size()
+				score += 5000 * _shortcuts(room, origin, turns, link)
+				if _rooms.size() <= 2 and link.owner == 0:
+					score += 2000
+					if (direction.y != 0) == (_rooms.size() == 1):
+						score += 2000
+			if best.is_empty() or score > best.score:
+				best = {"room": room, "origin": origin, "turns": turns, "link": link, "door": door,
+					"score": score, "bounds": bounds, "level": level}
+	return best
+
+
+func _shortcuts(room: Dictionary, origin: Vector2i, turns: int, link: Dictionary) -> int:
+	for door in room.doors:
+		var direction := Room.rotate(door.direction, turns)
+		var opposite := origin + Room.rotate(door.at, turns) + direction * 2
+		for other in _frontier:
+			if other.level == link.level and not _occupied.has(opposite - direction) and other.owner != link.owner and other.at == opposite and other.direction == -direction:
+				return 1
+	return 0
+
+
+func _add(choice: Dictionary, final: bool) -> void:
+	var index := _rooms.size()
+	_graph[index] = []
+	_bounds = choice.bounds
+	_rooms.append({"level": choice.level, "origin": choice.origin, "room": choice.room, "turns": choice.turns, "used": {}})
+	for point: Vector2i in choice.room.footprint:
+		_occupied[choice.origin + Room.rotate(point, choice.turns)] = true
+	_connect(index, choice.door.key, choice.link)
+	if final:
+		return
+	for door in choice.room.doors:
+		if door.key == choice.door.key:
+			continue
+		var at: Vector2i = choice.origin + Room.rotate(door.at, choice.turns)
+		var direction := Room.rotate(door.direction, choice.turns)
+		var match_link: Dictionary = {}
+		for other in _frontier:
+			if other.owner != index and other.level == choice.level and other.at == at + direction * 2 and other.direction == -direction and not other.owner in _graph[index] and not _occupied.has(at + direction):
+				match_link = other
+				break
+		if match_link.is_empty():
+			_frontier.append({"at": at, "direction": direction, "owner": index, "local": door.key, "level": choice.level})
+		else:
+			_connect(index, door.key, match_link)
+
+
+func _connect(index: int, local: Vector2i, link: Dictionary) -> void:
+	_frontier.erase(link)
+	_rooms[index].used[local] = true
+	if link.owner >= 0:
+		_rooms[link.owner].used[link.local] = true
+		_graph[index].append(link.owner)
+		_graph[link.owner].append(index)
+	var direction: Vector2i = link.direction
+	var rise: int = _rooms[index].level - link.level
+	for row in range(1, 2 + rise):
+		_occupied[link.at + direction * row] = true
+	_edges.append({"from": link.owner, "to": index, "at": link.at, "direction": direction,
+		"level": link.level, "rise": rise})
+
+
+func _depths() -> Dictionary:
+	if _graph.is_empty():
+		return {}
+	var queue := [0]
+	var result := {0: 0}
 	var cursor := 0
 	while cursor < queue.size():
-		var room := queue[cursor]
+		var id: int = queue[cursor]
 		cursor += 1
-		for neighbor: Vector2i in graph[room]:
-			if not depth.has(neighbor):
-				depth[neighbor] = depth[room] + 1
-				queue.append(neighbor)
-	return {"graph": graph, "bounds": bounds, "last": queue.back()}
-
-
-# Cut only matching openings in a private copy of the authored shell.
-static func fit_doors(room: Dictionary, point: Vector2i, neighbors: Array) -> Dictionary:
-	var result := room.duplicate(true)
-	var cells: Dictionary = {}
-	for cell in result["cells"]:
-		cells[Prefab.coordinate(cell["position"])] = cell
-	for side: Vector2i in SIDES:
-		var open := point + side in neighbors or (point == Vector2i.ZERO and side == ENTRY)
-		for offset in range(-1, 2):
-			for y in range(1, 4):
-				for distance in range(1, 4):
-					var p := Vector3i(3 + distance * side.x - offset * side.y, y, 3 + distance * side.y + offset * side.x)
-					if open:
-						cells.erase(p)
-					elif distance == 3 and not cells.has(p):
-						cells[p] = _block(p, "stone-block")
-	result["cells"] = cells.values()
+		for other in _graph[id]:
+			if not result.has(other):
+				result[other] = result[id] + 1
+				queue.append(other)
 	return result
-
-
-static func corridor(side: Vector2i) -> Dictionary:
-	var cells: Array[Dictionary] = []
-	var anchor := Vector3i(2 - side.x, 1, 2 - side.y)
-	for row in range(3):
-		for offset in range(-2, 3):
-			var p := Vector3i(anchor.x + (row - 1) * side.x - offset * side.y, 0, anchor.z + (row - 1) * side.y + offset * side.x)
-			cells.append(_block(p, "wood-block"))
-			if absi(offset) == 2:
-				cells.append(_block(p + Vector3i.UP, "stone-block"))
-	return {"anchor": Prefab.components(anchor), "size": [2 * anchor.x + 1, 5, 2 * anchor.z + 1], "cells": cells}
-
-
-static func _block(p: Vector3i, material: String) -> Dictionary:
-	return {"position": Prefab.components(p), "voxel": "voxels/" + material + ".json", "orientation": 0}

@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Passage = preload("res://shared/voxel/dungeon_passage.gd")
+const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Dungeon = preload("res://shared/voxel/dungeon_layout.gd")
 const Composer = preload("res://shared/voxel/site_composer.gd")
 const Portal = preload("res://shared/voxel/portal_layout.gd")
@@ -170,96 +172,113 @@ func _supported(area: Rect2i, h: int, sample: Callable) -> bool:
 
 
 func _dungeon(site: Dictionary, reference: String) -> String:
-	var definition := _composer.dungeon(reference, _seed + site["id"])
-	if definition.has("error"):
-		return definition["error"]
-	var rooms: Array = definition["rooms"]
+	var kit := _composer.dungeon(reference)
+	if kit.has("error"):
+		return kit.error
 	var gate := _composer.asset("prefabs/dungeon-gate.json")
 	if gate.is_empty() or not Portal.validate_prefab(gate).is_empty():
 		return "Invalid dungeon gate."
-	var layout := Dungeon.plan(rooms.size(), _seed + site["id"])
-	var bounds: Rect2i = layout["bounds"]
-	var area := _void_site((bounds.size - Vector2i.ONE) * Dungeon.STEP + Vector2i(7, 7))
+	var plan := Dungeon.new().plan(kit, _seed + site.id)
+	if plan.has("error"):
+		return plan.error
+	var bounds: Rect2i = plan.bounds
+	var area := _void_site(plan)
+	if not area.has_area() and mini(_size.x, _size.z) <= 256:
+		for attempt in range(8):
+			var alternative := Dungeon.new().plan(kit, _seed + site.id + ":" + str(attempt))
+			if alternative.has("error"):
+				continue
+			area = _void_site(alternative)
+			if area.has_area():
+				plan = alternative
+				bounds = plan.bounds
+				break
 	if not area.has_area():
-		return "No isolated dungeon space for " + str(site["id"])
+		return "No isolated dungeon space for " + str(site.id)
 	reserved.append(area)
-	var origin_xz := area.position + Vector2i(3, 3) - bounds.position * Dungeon.STEP
-	var first := Vector3i(origin_xz.x, _size.y / 2, origin_xz.y)
-	var start := first + Vector3i.LEFT * Dungeon.STEP
-	var outside: Vector3i = site["origin"]
-	# The outside gate faces its northern approach. The return gate must
-	# face east, directly into the first room's connecting corridor.
-	var return_gate := _rotate_gate(gate, 3)
-	var outside_arrival := _gate_arrival(gate, outside)
-	var inside_arrival := _gate_arrival(return_gate, start)
-	for origin: Vector3i in [outside, start]:
-		var selected: Dictionary = gate if origin == outside else return_gate
-		_composer.placements.append({"origin": origin, "prefab": selected})
-		var cells: Array[Vector3i] = []
-		for cell in Prefab.placement(selected, origin, 0):
-			if cell["voxel"] == Portal.PORTAL_VOXEL:
-				cells.append(Prefab.coordinate(cell["position"]))
-		links.append({"id": site["id"] + ("-in" if origin == outside else "-out"), "cells": cells,
-			"arrival": inside_arrival if origin == outside else outside_arrival})
-	var graph: Dictionary = layout["graph"]
-	var index := 0
+	var offset := area.position + Vector2i.ONE * Room.HALF - bounds.position * Room.SIDE
+	var start := Vector3i(offset.x, _size.y / 2, offset.y)
+	var outside: Vector3i = site.origin
+	var arrival := Prefab.coordinate(gate.markers.arrival) - Prefab.coordinate(gate.anchor)
+	# The island approach points north. The first corridor runs east.
+	var inside := Vector3(start + Prefab.rotate(arrival, 3)) + Vector3(0.5, 0, 0.5)
+	var returning := Vector3(outside + arrival) + Vector3(0.5, 0, 0.5)
+	_gate(site.id + "-in", gate, outside, 0, inside)
+	_gate(site.id + "-out", gate, start, 3, returning)
 	site["interior"] = area
-	site["rooms"] = graph.size()
-	site["first_room"] = first
-	site["connections"] = graph
-	for point: Vector2i in graph:
-		var center := first + Vector3i(point.x, 0, point.y) * Dungeon.STEP
-		var room: Dictionary
-		if point == layout["last"]:
-			room = rooms.back()
-			site["objective"] = Vector3(center) + Vector3(0.5, 0, 0.5)
-		else:
-			room = rooms[index]
-			index += 1
-		_composer.placements.append({"origin": center, "prefab": Dungeon.fit_doors(room, point, graph[point])})
-		for side: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
-			if point + side in graph[point]:
-				_composer.placements.append({"origin": center + Vector3i(side.x, 0, side.y) * 5, "prefab": Dungeon.corridor(side)})
-	_composer.placements.append({"origin": start + Vector3i.RIGHT * 5, "prefab": Dungeon.corridor(Vector2i.RIGHT)})
+	site["gate"] = start
+	site["rooms"] = plan.rooms.size()
+	site["connections"] = plan.graph
+	site["chambers"] = []
+	site["passages"] = []
+	site["floors"] = kit.floors
+	for entry in plan.rooms:
+		var center := start + Vector3i(entry.origin.x, entry.level, entry.origin.y) * Room.SIDE
+		if center.y - 1 < 0 or center.y - 1 + Room.SIDE > _size.y:
+			return "Room exceeds world height."
+		for tile: Vector2i in entry.room.footprint:
+			var delta := Room.rotate(tile, entry.turns)
+			var origin := center + Vector3i(delta.x, 0, delta.y) * Room.SIDE
+			var unit := Room.fit(entry.room, tile, entry.used)
+			_composer.placements.append({"origin": origin, "prefab": unit, "turns": entry.turns, "in_void": true})
+		site.chambers.append({"center": center, "prefab": entry.room.id, "turns": entry.turns,
+			"doors": entry.used.size(), "units": entry.room.footprint.size(), "floor": entry.level})
+	site["first_room"] = site.chambers.front().center
+	site["objective"] = Vector3(site.chambers.back().center) + Vector3(0.5, 0, 0.5)
+	for link in plan.edges:
+		var direction: Vector2i = link.direction
+		var point := start + Vector3i(link.at.x, link.level, link.at.y) * Room.SIDE
+		var step := Vector3i(direction.x, 0, direction.y) * Room.SIDE
+		site.passages.append({"at": point, "direction": direction, "from": link.from, "to": link.to, "rise": link.rise})
+		var first := Passage.tile(direction, 3 if link.rise else 0)
+		_composer.placements.append({"origin": point + step, "prefab": first, "in_void": true})
+		if link.rise:
+			_composer.placements.append({"origin": point + step * 2 + Vector3i.UP * 3,
+				"prefab": Passage.tile(direction, 4), "in_void": true})
 	return ""
 
 
-# Dungeon gates have a square footprint and a centered horizontal anchor.
-# Rotate a private copy so stamping and trigger registration share geometry.
-static func _rotate_gate(gate: Dictionary, turns: int) -> Dictionary:
-	var result := gate.duplicate(true)
-	var anchor := Prefab.coordinate(gate["anchor"])
-	result["cells"] = Prefab.placement(gate, anchor, turns)
-	for id in gate["markers"]:
-		var offset := Prefab.coordinate(gate["markers"][id]) - anchor
-		result["markers"][id] = Prefab.components(anchor + Prefab.rotate(offset, turns))
-	return result
+func _gate(id: String, gate: Dictionary, origin: Vector3i, turns: int, arrival: Vector3) -> void:
+	_composer.placements.append({"origin": origin, "prefab": gate, "turns": turns})
+	var cells: Array[Vector3i] = []
+	for cell in Prefab.placement(gate, origin, turns):
+		if cell.voxel == Portal.PORTAL_VOXEL:
+			cells.append(Prefab.coordinate(cell.position))
+	links.append({"id": id, "cells": cells, "arrival": arrival, "facing": Vector3.RIGHT if turns == 0 else Vector3.FORWARD})
 
 
-static func _gate_arrival(gate: Dictionary, origin: Vector3i) -> Vector3:
-	var offset := Prefab.coordinate(gate["markers"]["arrival"]) - Prefab.coordinate(gate["anchor"])
-	return Vector3(origin + offset) + Vector3(0.5, 0, 0.5)
-
-
-func _void_site(size: Vector2i) -> Rect2i:
-	# Separate interiors beyond the streamed radius on large maps.
+func _void_site(plan: Dictionary) -> Rect2i:
+	# Test only the units actually occupied. Small previews can fit an
+	# irregular dungeon around a coastline even when its bounds touch land.
+	var size: Vector2i = plan.bounds.size * Room.SIDE
 	var gap := clampi(mini(_size.x, _size.z) / 24, 2, 192)
-	for row in range(1, mini(_size.z / 2, 256), 10):
+	var compact := mini(_size.x, _size.z) <= 256
+	var checked: Dictionary = {}
+	for row in range(1, mini(_size.z / 2, 256), 4 if compact else 10):
 		for z in [row, _size.z - row - size.y]:
-			for x in range(2, _size.x - size.x, 8):
+			for x in range(1, _size.x - size.x, 3 if compact else 8):
 				var area := Rect2i(Vector2i(x, z), size)
 				if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(1)):
 					continue
 				if Portal._intersects(area.grow(gap), reserved):
 					continue
 				var clear := true
-				for u in range(x - 1, area.end.x + 1):
-					for v in range(z - 1, area.end.y + 1):
-						if _base.call(u, v)["height"] != 0:
-							clear = false
-							break
-					if not clear:
+				for tile: Vector2i in plan.occupied:
+					var corner: Vector2i = area.position + (tile - plan.bounds.position) * Room.SIDE
+					if not _empty_tile(corner, checked):
+						clear = false
 						break
 				if clear:
 					return area
 	return Rect2i()
+
+
+func _empty_tile(corner: Vector2i, checked: Dictionary) -> bool:
+	for x in range(corner.x - 1, corner.x + Room.SIDE + 1):
+		for z in range(corner.y - 1, corner.y + Room.SIDE + 1):
+			var p := Vector2i(x, z)
+			if not checked.has(p):
+				checked[p] = _base.call(x, z)["height"] == 0
+			if not checked[p]:
+				return false
+	return true

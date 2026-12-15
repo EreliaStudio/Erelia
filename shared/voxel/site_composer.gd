@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
@@ -46,7 +47,7 @@ func camp(origin: Vector3i, seed: String) -> String:
 	return ""
 
 
-func dungeon(reference: String, seed: String) -> Dictionary:
+func dungeon(reference: String) -> Dictionary:
 	var source := JsonFile.read(_root.path_join(reference))
 	if source.has("error") or not source.get("data") is Dictionary:
 		return {"error": "Invalid dungeon definition."}
@@ -57,19 +58,30 @@ func dungeon(reference: String, seed: String) -> Dictionary:
 	var count := int(amount)
 	if count < 1 or count > 64 or not data.get("rooms") is Array or data["rooms"].is_empty():
 		return {"error": "Invalid dungeon room count or pool."}
-	var random := RandomNumberGenerator.new()
-	random.seed = seed.hash()
-	var rooms: Array[Dictionary] = []
-	for index in range(count):
-		var pool: Array = data["rooms"]
-		var reference_id: Variant = data.get("end") if index == count - 1 else pool[random.randi_range(0, pool.size() - 1)]
-		if not JsonFile.valid_reference(reference_id, "prefabs"):
-			return {"error": "Invalid room reference."}
-		var room := asset(reference_id)
-		var markers: Dictionary = room.get("markers", {})
-		if room.is_empty() or Prefab.coordinate(room["size"]) != Vector3i(7, 7, 7) or Prefab.coordinate(room["anchor"]) != Vector3i(3, 1, 3):
-			return {"error": "Incompatible room dimensions."}
-		if not markers.has("west") or Prefab.coordinate(markers["west"]) != Vector3i(0, 1, 3) or (index < count - 1 and (not markers.has("east") or Prefab.coordinate(markers["east"]) != Vector3i(6, 1, 3))):
-			return {"error": "Incompatible room sockets."}
-		rooms.append(room)
-	return {"rooms": rooms}
+	var sequence: Variant = data.get("sequence", [])
+	if not sequence is Array or sequence.size() >= count:
+		return {"error": "Invalid required room sequence."}
+	if not Prefab._integer(data.get("floors", 1), 1, count):
+		return {"error": "Invalid dungeon floor count."}
+	var kit := {"count": count, "floors": int(data.get("floors", 1)), "sequence": [], "pool": []}
+	var loaded: Dictionary = {}
+	for key in ["rooms", "sequence", "end"]:
+		var references: Array = [data.get("end")] if key == "end" else data.get(key, [])
+		for path in references:
+			if not loaded.has(path):
+				if JsonFile.valid_reference(path, "rooms"):
+					var group: Variant = JsonFile.read(_root.path_join(path)).get("data")
+					if not group is Dictionary or group.get("id") != path.get_file().get_basename() or not JsonFile.valid_reference(group.get("unit"), "prefabs"):
+						return {"error": "Invalid room definition."}
+					loaded[path] = Room.read(asset(group.unit), group)
+				elif JsonFile.valid_reference(path, "prefabs"):
+					loaded[path] = Room.read(asset(path))
+				else:
+					return {"error": "Invalid room reference."}
+				if loaded[path].has("error"):
+					return loaded[path]
+			if key == "end":
+				kit.end = loaded[path]
+			else:
+				kit["pool" if key == "rooms" else key].append(loaded[path])
+	return kit

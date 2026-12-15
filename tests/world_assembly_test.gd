@@ -45,7 +45,7 @@ func _run() -> void:
 		if _code(active, cell) != 0 or _code(active, cell + Vector3i.UP) != 0 or _code(active, cell + Vector3i.DOWN) == 0:
 			_fail("unsafe arrival")
 			return
-		if _code(active, link.cells[0]) != terrain.codes["voxels/portal.json"]:
+		if _code(active, link.cells[0]) != terrain.codes["voxels/portal.json"] + (3 if link.id.ends_with("-out") else 0):
 			_fail("missing trigger")
 			return
 	# A mature first-floor town once covered the second airport access.
@@ -95,7 +95,7 @@ func _travel(config: Dictionary) -> bool:
 			if candidate.y < cell.y:
 				cell = candidate
 		observer.motion.position = Vector3(cell) + Vector3(0.5, 0, 0.5)
-		await stream._portal_entry(session, observer, worlds, observer.position + Vector3.FORWARD * 2, Callable(), send)
+		await stream._portal_entry(session, observer, worlds, observer.position + (Vector3.RIGHT if link.id.ends_with("-out") else Vector3.FORWARD) * 2, Callable(), send)
 		if observer.position != link.arrival or world.portal_table.at(link.arrival) != "" or worlds.is_unlocked("world-2"):
 			return false
 	for site in exterior.sites:

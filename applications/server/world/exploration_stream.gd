@@ -167,8 +167,13 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	if spawn.y <= 0 or (store.terrain.floating and not store.terrain.layout.spawn_reserved(floori(spawn.x), floori(spawn.z))):
 		spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
-	_send(send, session, "exploration.reset", {"world_id": id, "position": _position(observer.position),
-		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)})
+	var reset := {"world_id": id, "position": _position(observer.position),
+		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)}
+	for link in store.terrain.exterior.links:
+		if observer.position == link.arrival:
+			reset["facing"] = _position(link.facing)
+			break
+	_send(send, session, "exploration.reset", reset)
 	_publish_city(session, store, id, send)
 	var placements: Array[Dictionary] = []
 	for portal in store.terrain.portals:

@@ -115,9 +115,16 @@ func _coast() -> void:
 
 func _rooms(scenario: Dictionary, site: Dictionary, label: String) -> void:
 	var area: Rect2i = site.interior
-	var target := Vector3(area.get_center().x + 0.5, site.first_room.y, area.get_center().y + 0.5)
-	_load(scenario, target, ceili(float(maxi(area.size.x, area.size.y)) / 32.0) + 1, 1)
+	var target := Vector3(area.get_center().x + 0.5, site.gate.y + 3.5 * (site.floors - 1), area.get_center().y + 0.5)
+	_load(scenario, target, ceili(float(maxi(area.size.x, area.size.y)) / 32.0) + 1, 2)
 	await _capture(label, target, maxf(area.size.x / 1.42, area.size.y) * 1.34)
+	if site.id == "grand":
+		await _capture("gate-interior", Vector3(site.gate) + Vector3(4, 1, 0), 17)
+		for edge in site.passages:
+			if edge.rise == 1:
+				var center := Vector3(edge.at) + Vector3(edge.direction.x, 0, edge.direction.y) * 10.5
+				await _capture("staircase", center + Vector3.UP * 4, 24)
+				break
 
 
 func _load(scenario: Dictionary, target: Vector3, radius: int, height: int) -> void:

@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "content"
 SHARED = ("shapes", "voxels")
 CLIENT = SHARED + ("textures",)
-SERVER = SHARED + ("servers", "worlds", "biomes", "prefabs", "cities", "dungeons")
+SERVER = SHARED + ("servers", "worlds", "biomes", "prefabs", "cities", "dungeons", "rooms")
 
 
 def digest(path):
@@ -28,7 +28,7 @@ def install(directory, role, folders):
     for folder in folders:
         source = SOURCE / folder
         if not source.is_dir():
-            if folder in ("biomes", "prefabs", "cities", "dungeons"):
+            if folder in ("biomes", "prefabs", "cities", "dungeons", "rooms"):
                 continue
             raise RuntimeError(f"Missing content directory: {source}")
         shutil.copytree(source, target / folder,

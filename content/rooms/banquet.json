@@ -1,0 +1,50 @@
+{
+  "id": "banquet",
+  "unit": "prefabs/room-floor.json",
+  "units": [
+    [
+      0,
+      0
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      2,
+      0
+    ]
+  ],
+  "doors": [
+    [
+      0,
+      0,
+      "north"
+    ],
+    [
+      0,
+      0,
+      "south"
+    ],
+    [
+      2,
+      0,
+      "north"
+    ],
+    [
+      2,
+      0,
+      "south"
+    ],
+    [
+      0,
+      0,
+      "west"
+    ],
+    [
+      2,
+      0,
+      "east"
+    ]
+  ]
+}
