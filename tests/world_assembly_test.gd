@@ -129,6 +129,39 @@ func _island_network(scenario: Dictionary) -> bool:
 			return false
 		if not trees.has(island) or not trees[island].has(centers.front()) or not trees[island].has(centers.back()):
 			return false
+	# Check that each nontrivial local tree is connected by constructed
+	# routes, not merely by its serialized list of centers.
+	for island in trees:
+		var pending: Array[Dictionary] = []
+		for route in roads.routes:
+			if terrain.exterior.island(route.centers.front()) == island:
+				pending.append(route)
+		if pending.is_empty():
+			if trees[island].size() != 1:
+				return false
+			continue
+		var reached_centers: Dictionary = {pending[0]["centers"][0]: true}
+		while not pending.is_empty():
+			var remaining: Array[Dictionary] = []
+			for route in pending:
+				var joined := false
+				for point: Vector2i in route.centers:
+					if reached_centers.has(point):
+						joined = true
+						break
+				if joined:
+					for point: Vector2i in route.centers:
+						if not roads.columns.has(point):
+							return false
+						reached_centers[point] = true
+				else:
+					remaining.append(route)
+			if remaining.size() == pending.size():
+				return false
+			pending = remaining
+		for point in trees[island]:
+			if not reached_centers.has(point):
+				return false
 	var reached: Dictionary = {0: true}
 	for pair in pairs.values():
 		if pair.size() != 2 or pair[0] == pair[1]:
