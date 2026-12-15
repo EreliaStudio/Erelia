@@ -4,6 +4,7 @@ const Route = preload("res://shared/voxel/road_route.gd")
 const Overlay = preload("res://shared/voxel/road_overlay.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Visibility = preload("res://shared/voxel/road_visibility.gd")
+const RoadChecks = preload("res://tests/road_network_checks.gd")
 
 
 func _initialize() -> void:
@@ -63,6 +64,27 @@ func _run() -> void:
 				return
 	if rising != 9:
 		_fail("three rows of three-wide slopes")
+		return
+	var route := {"centers": ramp["centers"], "width": 3}
+	if not RoadChecks.route_geometry(route, ramp["columns"]):
+		_fail("valid ramp geometry rejected")
+		return
+	var reverse := Route.new().plan(size, terrace, b, a, 3)
+	if reverse.has("error") or not RoadChecks.route_geometry({"centers": reverse["centers"], "width": 3}, reverse["columns"]):
+		_fail("valid downhill ramp geometry rejected")
+		return
+	var invalid: Dictionary = ramp["columns"].duplicate(true)
+	for point in invalid:
+		if int(invalid[point]["orientation"]) >= 0:
+			invalid[point]["orientation"] = 2
+			break
+	if RoadChecks.route_geometry(route, invalid):
+		_fail("incorrect ramp orientation accepted")
+		return
+	invalid = ramp["columns"].duplicate(true)
+	invalid.erase(a + Vector2i(1, 1))
+	if RoadChecks.route_geometry(route, invalid):
+		_fail("missing pad corner accepted")
 		return
 	var steep := func(x: int, _z: int) -> Dictionary: return {"height": 8 if x < 24 else 30, "bottom": 2}
 	if not planner.plan(size, steep, a, b, 5).has("error"):
