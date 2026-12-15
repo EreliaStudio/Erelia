@@ -17,6 +17,7 @@ var _departures: Dictionary = {}
 var _trees: Dictionary = {}
 var _reserved: Array[Rect2i] = []
 var _access_slopes: Dictionary = {}
+var _closed_landings: Dictionary = {}
 var _terrain: RefCounted
 var _layout := Layout.new()
 var material := "voxels/dirt-block.json"
@@ -54,6 +55,9 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		for z in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
 				_landings[site["access"] + Vector2i(x, z)] = site["origin"].y
+		# A road to another site must not expose an unfinished dungeon pad.
+		if str(site["id"]).begins_with("dungeon-") or site["id"] == "grand":
+			_set_closed_landing(site["access"], radius, true)
 	for parcel in city.parcels.values():
 		_reserved.append(Rect2i(parcel.position[0], parcel.position[1], parcel.size[0], parcel.size[1]))
 	var hall: Dictionary = city.parcels.get("guild-hall", {})
@@ -117,6 +121,10 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	if not _trees.is_empty():
 		if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
 			_attach(finish, 5, "forward")
+		if finish.x >= 0 and not unlocked:
+			# Other branches may use the shared approach, but cannot reach
+			# the locked portal landing or use it as a junction.
+			_set_closed_landing(finish, 2, true)
 		# Camps are accessible before any progression event. Keep their seeded
 		# order and do not record their completion just to build a road.
 		for camp in camps:
@@ -131,6 +139,8 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		for event in events:
 			for site in terrain.exterior.sites:
 				if event == site["event"] and not str(site["id"]).begins_with("camp-"):
+					if str(site["id"]).begins_with("dungeon-") or site["id"] == "grand":
+						_set_closed_landing(site["access"], 1, false)
 					var failures := issues.size()
 					_attach(site["access"], _site_width(site), site["id"])
 					if issues.size() == failures:
@@ -275,8 +285,18 @@ func reserve_prefabs(terrain: RefCounted, city: RefCounted) -> void:
 			city.patches[coordinate]["reserved"] = masks[key]
 
 
+func _set_closed_landing(access: Vector2i, radius: int, closed: bool) -> void:
+	for z in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			var point := access + Vector2i(x, z)
+			if closed:
+				_closed_landings[point] = true
+			else:
+				_closed_landings.erase(point)
+
+
 func _blocked(p: Vector2i) -> bool:
-	if _access_slopes.has(p):
+	if _access_slopes.has(p) or _closed_landings.has(p):
 		return true
 	for area in _reserved:
 		if area.has_point(p):
