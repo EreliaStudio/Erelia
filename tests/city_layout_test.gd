@@ -193,6 +193,13 @@ func _road_landings() -> bool:
 		return {"height": 30 if x == center.x + 1 else 20, "bottom": 2}
 	if not Access._route({}, bounds, 20, approach_cut, center, Vector2i.RIGHT).is_empty():
 		return false
+	# A complete pad may be graded within the permitted limit. Requiring
+	# identical natural heights on every lane would discard this gate.
+	var uneven := func(_x: int, z: int) -> Dictionary:
+		return {"height": 20 if z == center.y else 23, "bottom": 2}
+	var graded := Access._route({}, bounds, 20, uneven, center, Vector2i.RIGHT)
+	if graded.is_empty() or int(graded["target"]) != 20:
+		return false
 	var shallow := func(_x: int, _z: int) -> Dictionary: return {"height": 22, "bottom": 20}
 	if Access._road_landing({}, bounds, shallow, center, 20) or Access._road_landing({}, bounds, flat, Vector2i(1, 24), 20):
 		return false
