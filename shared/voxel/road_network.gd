@@ -65,8 +65,9 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		else:
 			_access_slopes[point] = true
 	var supported_gates: Array[Vector2i] = []
+	var gate_sample: Callable = terrain.column_sampler()
 	for gate in gates:
-		if _endpoint_supported(gate, 5):
+		if not _endpoint_plan(gate, 5, gate_sample).has("error"):
 			supported_gates.append(gate)
 	if supported_gates.is_empty() and not hall.is_empty():
 		issues.append("town: no_supported_road_endpoint (candidates: %s)" % [str(gates)])
@@ -205,34 +206,47 @@ func _on_apron(endpoint: Vector2i, p: Vector2i) -> bool:
 	return false
 
 
-func _endpoint_supported(point: Vector2i, width: int) -> bool:
+func _endpoint_plan(point: Vector2i, width: int, sample: Callable) -> Dictionary:
 	var planner := Route.new()
 	planner.existing = columns
 	planner.landings = _landings
 	var blocked := func(p: Vector2i) -> bool:
 		return _blocked(p) and not _on_apron(point, p)
-	return not planner.plan(_terrain.dimensions, _terrain.column_sampler(), point, point, width, blocked).has("error")
+	return planner.plan(_terrain.dimensions, sample, point, point, width, blocked)
 
 
 func _attach(point: Vector2i, width: int, id: String) -> void:
 	var island: int = _terrain.exterior.island(point)
+	# Validate the source before considering any candidate junction.
+	var sample: Callable = _terrain.column_sampler()
+	var endpoint := _endpoint_plan(point, width, sample)
+	if endpoint.has("error"):
+		issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
+		return
 	if not _trees.has(island):
-		if not _endpoint_supported(point, width):
-			issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
-			return
 		_trees[island] = [point]
 		if island != 0:
 			air_required.append(island)
 		return
-	# Natural passage metadata is cached by the sampler. Bound its
-	# lifetime to this branch instead of retaining the entire network.
-	var sample: Callable = _terrain.column_sampler()
+	# A registered center is not proof that the requested width exists.
+	# In particular, a three-wide branch must not count as a five-wide
+	# town connection until the actual wider route has been constructed.
 	var targets: Array = _trees[island].duplicate()
 	if point in targets:
-		if not _endpoint_supported(point, width):
-			issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
-		return
-	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return point.distance_squared_to(a) < point.distance_squared_to(b))
+		if targets.size() == 1:
+			return
+		var complete := true
+		for p: Vector2i in endpoint["columns"]:
+			if not columns.has(p):
+				complete = false
+				break
+		if complete:
+			return
+		targets.erase(point)
+	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da := point.distance_squared_to(a)
+		var db := point.distance_squared_to(b)
+		return da < db or (da == db and (a.y < b.y or (a.y == b.y and a.x < b.x))))
 	var error := "unsupported_road_endpoint"
 	var attempts := 0
 	var last := Vector2i(-100, -100)
