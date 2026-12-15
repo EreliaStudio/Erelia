@@ -242,7 +242,8 @@ func _portal_access(preview: Dictionary) -> bool:
 		var arrival := Vector3i(Vector3(portal["arrival"]).floor())
 		var access: Vector2i = portal["access"]
 		var direction: Vector2i = portal["direction"]
-		var distance := (access - Vector2i(arrival.x, arrival.z)).dot(direction)
+		var offset := access - Vector2i(arrival.x, arrival.z)
+		var distance: int = offset.x * direction.x + offset.y * direction.y
 		if distance < 0:
 			return false
 		for step in range(distance + 1):
