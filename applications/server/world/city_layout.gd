@@ -101,12 +101,13 @@ static func parcel_cost(terrain: RefCounted, elevation: int, roads: Dictionary =
 	for portal in terrain.portals:
 		var area: Rect2i = portal.get("access_area", portal["footprint"])
 		clearances.append(area.grow(5))
+	var approaches: Dictionary = terrain.portal_approach_columns
 	var sample: Callable = terrain.column_sampler()
 	return func(parcel: Rect2i) -> int:
 		for clearance in clearances:
 			if clearance.intersects(parcel):
 				return -1
-		if intersects_road(parcel, roads):
+		if intersects_road(parcel, roads) or intersects_road(parcel, approaches):
 			return -1
 		return preparation_cost(parcel, sample, elevation)
 
