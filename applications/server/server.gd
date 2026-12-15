@@ -359,6 +359,9 @@ func _travel_portal(session: Session, link: Dictionary) -> void:
 		return
 	var previous := member.world_id
 	var destination: String = link["world_id"]
+	if not _worlds.is_unlocked(destination):
+		_send(session, Protocol.make_notification("portal.failed", {"world_id": previous, "code": "world_locked"}))
+		return
 	_portal_transfers += 1
 	var preparation := await _exploration.prepare(_worlds.world(destination), _worlds, get_tree())
 	if not preparation.is_empty() or _session_for(session.account_id) != session or _worlds.player(session.account_id) == null or _worlds.player(session.account_id).world_id != previous:
