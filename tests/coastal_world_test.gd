@@ -55,8 +55,16 @@ func _run() -> void:
 	if earlier.has("error"):
 		_fail(earlier.error)
 		return
+	var content := CityDefinition.for_world(ROOT, world.definition.generation)
+	if content.has("error"):
+		_fail(str(content["error"]))
+		return
+	# Match server generation: compose a fresh overlay with deferred walls
+	# before building the exterior network, not an already finalized one.
+	var locked_overlay := CityOverlay.new()
+	locked_overlay.compose(earlier.terrain, content, earlier.state, true, true)
 	var camp := Example.Roads.new()
-	camp.build(earlier.terrain, earlier.overlay, {"camp-0": true}, false)
+	camp.build(earlier.terrain, locked_overlay, {"camp-0": true}, false)
 	if camp.columns.is_empty() or not camp.issues.is_empty() or not camp.columns.has(sites.sites[0].access):
 		_fail("missing first camp road")
 		return
@@ -66,12 +74,8 @@ func _run() -> void:
 			return
 	# Replay the same city and saved road history, not a separately
 	# grown town whose parcel positions may depend on earlier roads.
-	var content := CityDefinition.for_world(ROOT, world.definition.generation)
-	if content.has("error"):
-		_fail(str(content["error"]))
-		return
 	var state: Dictionary = earlier.state.duplicate(true)
-	state["road_history"] = earlier.overlay.growth_history()
+	state["road_history"] = locked_overlay.growth_history()
 	var unlocked_overlay := CityOverlay.new()
 	unlocked_overlay.compose(earlier.terrain, content, state, true, true)
 	var unlocked_roads := Example.Roads.new()
