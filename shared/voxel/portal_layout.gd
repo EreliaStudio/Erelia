@@ -18,7 +18,7 @@ const CLEARANCE := 2
 static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable(), trigger_refs: Array[String] = [PORTAL_VOXEL], approach: Approach = null) -> Dictionary:
 	var portals: Array[Dictionary] = []
 	if previous.is_empty() and following.is_empty():
-		return {"portals": portals, "approach_columns": {}}
+		return {"portals": portals, "approach_columns": {}, "approach_routes": []}
 	if not previous.is_empty() and previous == following:
 		return {"error": "Duplicate portal destinations."}
 	if not sample.is_valid() or not is_finite(separation) or separation < 0.0:
@@ -113,7 +113,8 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		portals.append(_portal("backward", previous, first, trigger_refs))
 	if not following.is_empty():
 		portals.append(_portal("forward", following, first if previous.is_empty() else second, trigger_refs))
-	return {"portals": portals, "approach_columns": second_proof.get("columns", first_proof.get("columns", {}))}
+	var proof := second_proof if not second_proof.is_empty() else first_proof
+	return {"portals": portals, "approach_columns": proof["columns"], "approach_routes": proof["routes"]}
 
 
 # The first viable site can occupy a bottleneck in a cramped world. Try
