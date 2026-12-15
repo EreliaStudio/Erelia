@@ -23,6 +23,9 @@ static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample
 				var point := Vector2i(x, z)
 				if _inside_lot(point, lots):
 					continue
+				# A reserved exterior footprint is represented by an unsupported sample.
+				if int(sample.call(point.x, point.y).get("height", 0)) <= 0:
+					continue
 				if constraints.has(point) and (constraints[point]["height"] != levels[lot] or constraints[point]["shape"] != "flat"):
 					continue
 				var distance := point.distance_squared_to(point.clamp(lot.position, lot.end - Vector2i.ONE))
