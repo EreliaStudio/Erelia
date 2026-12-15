@@ -6,6 +6,7 @@ const JsonFile = preload("res://shared/content_json.gd")
 const DEFAULT_PREFAB := "prefabs/world-portal.json"
 const PORTAL_VOXEL := "voxels/portal.json"
 const SAMPLE_COUNT := 512
+const FALLBACK_COUNT := 8192
 const CLEARANCE := 2
 
 
@@ -32,7 +33,10 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 	var first: Dictionary = {}
 	var second: Dictionary = {}
 	var greatest_distance := -1.0
-	for attempt in range(SAMPLE_COUNT):
+	for attempt in range(FALLBACK_COUNT):
+		# Preserve previously valid layouts, including close portal pairs.
+		if attempt == SAMPLE_COUNT and not second.is_empty():
+			break
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
 		var selected := prefab
 		var site_anchor := anchor

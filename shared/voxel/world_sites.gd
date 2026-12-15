@@ -123,7 +123,7 @@ func island(point: Vector2i) -> int:
 func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 	var random := RandomNumberGenerator.new()
 	random.seed = (_seed + ":" + id).hash()
-	for attempt in range(512):
+	for attempt in range(4096 if toward >= 0 or id == "grand" else 512):
 		var angle := random.randf_range(-PI, PI)
 		var radius := random.randf_range(0.35, 0.81)
 		if toward >= 0:
