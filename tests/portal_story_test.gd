@@ -58,6 +58,8 @@ func _run() -> void:
 	var arrival := _point(start["arrival"])
 	var entry := _point(start["entry"])
 	var normal := (entry - arrival).normalized()
+	if not _check_orientation(normal, "forward"):
+		return
 	var outside := arrival - normal * 3.0
 	# Walk to a clear approach, then to the opening. The fixture never assigns
 	# the player position or requests world.travel.
@@ -74,9 +76,29 @@ func _run() -> void:
 	if exploration._world_id != "world-1" or _world_changes != 1:
 		_fail("locked portal changed membership")
 		return
+	var stopped: Vector3 = exploration._position
 	await _hold(0.5)
+	if exploration._position.distance_to(stopped) > 0.3 or _locked_rejections != 1 or exploration._world_id != "world-1":
+		_fail("standing in locked portal moved or retriggered")
+		return
 	if not await _walk(arrival, "world-1"):
 		return
+	if exploration._position.distance_to(arrival) > 0.6:
+		_fail("locked portal retreat missed arrival")
+		return
+	if not OS.get_environment("TEST_PORTAL_ROTATION").is_empty():
+		if not await _walk(entry, "world-1"):
+			return
+		if not await _wait(func() -> bool: return _locked_rejections == 2, "repeated locked rejection"):
+			return
+		if exploration._world_id != "world-1" or _world_changes != 1:
+			_fail("second rejection changed membership")
+			return
+		if not await _walk(arrival, "world-1"):
+			return
+		if exploration._position.distance_to(arrival) > 0.6:
+			_fail("second retreat missed arrival")
+			return
 	_recording = false
 	if Fixture.complete("world-1") != OK:
 		_fail("authoritative completion fixture")
@@ -97,6 +119,8 @@ func _run() -> void:
 	# Orient toward the reciprocal portal and keep the player outside it.
 	var return_entry := _point(reciprocal["entry"])
 	var heading := return_entry - destination
+	if not _check_orientation(heading.normalized(), "reciprocal"):
+		return
 	exploration._yaw = atan2(-heading.x, -heading.z)
 	await _hold(1.0)
 	if exploration._world_id != "world-2" or _world_changes != 2:
@@ -111,8 +135,23 @@ func _run() -> void:
 		return
 	await _hold(1.0)
 	_recording = false
+	if exploration._world_id != "world-1" or _world_changes != 3:
+		_fail("return arrival retriggered the portal")
+		return
 	print("PORTAL_STORY_TEST_PASSED frames=", _frame)
 	quit(0)
+
+
+func _check_orientation(normal: Vector3, direction: String) -> bool:
+	var value := OS.get_environment("TEST_PORTAL_ROTATION")
+	if value.is_empty():
+		return true
+	var turns := int(value)
+	var expected: Array[Vector3] = [Vector3.BACK, Vector3.RIGHT, Vector3.FORWARD, Vector3.LEFT]
+	if not value.is_valid_int() or turns < 0 or turns >= expected.size() or not normal.is_equal_approx(expected[turns]):
+		_fail("%s orientation: expected rotation %s, got %s" % [direction, value, normal])
+		return false
+	return true
 
 
 func _point(values: Array) -> Vector3:

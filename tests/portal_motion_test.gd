@@ -88,7 +88,9 @@ func _exercise(prefab: Dictionary, turns: int) -> bool:
 	var arrival := entry + Vector3(Prefab.rotate(local, turns))
 	var normal := Driver.horizontal_normal(entry, arrival)
 	var axis := Vector3(normal.x, 0, normal.y)
-	var rear := Driver.retreat_point(entry, arrival, entry + axis)
+	var rear := entry + (entry - arrival)
+	if Driver.retreat_point(entry, arrival, entry + axis) != rear:
+		return _fail("incorrect rear retreat target")
 	var tangent := Vector3(-axis.z, 0, axis.x)
 	var center := Vector2(entry.x, entry.z)
 	var obstacles: Array[Rect2] = [Driver.exclusion(center, normal)]
@@ -98,28 +100,29 @@ func _exercise(prefab: Dictionary, turns: int) -> bool:
 	for i in range(1, route.size()):
 		if not await _walk(Vector3(route[i].x, arrival.y, route[i].y)):
 			return _fail("walk around frame, waypoint %d" % i)
-	if _entries != 0:
-		return _fail("unintended activation while approaching or at arrival")
+	if _entries != 0 or not _outside_at(arrival):
+		return _fail("unintended activation or incorrect arrival after detour")
 
 	# Enter, remain in the trigger, back out after a rejected transfer, then
 	# enter again. No teleport is simulated here; the table observes motion.
-	if not await _enter(entry) or _entries != 1:
+	if not await _enter(entry) or _entries != 1 or not _inside():
 		return _fail("first physical entry")
+	var stopped := _motion.position
 	for i in range(8):
 		await physics_frame
 		_step(Vector2.ZERO)
-	if _entries != 1:
-		return _fail("standing inside retriggered portal")
-	if not await _walk(Driver.retreat_point(entry, arrival, _motion.position)) or _entries != 1:
-		return _fail("retreat after entry")
-	if not await _walk(entry) or _entries != 2:
+		if _entries != 1 or not _inside() or _motion.position.distance_to(stopped) > 0.1:
+			return _fail("standing inside moved or retriggered portal")
+	if not await _walk(Driver.retreat_point(entry, arrival, _motion.position)) or _entries != 1 or not _outside_at(arrival):
+		return _fail("retreat did not return to the front arrival")
+	if not await _walk(entry) or _entries != 2 or not _inside():
 		return _fail("repeated physical entry")
-	if not await _walk(rear) or _entries != 2:
-		return _fail("leaving through rear retriggered portal")
-	if not await _enter(entry) or _entries != 3:
+	if not await _walk(rear) or _entries != 2 or not _outside_at(rear):
+		return _fail("leaving through rear failed or retriggered portal")
+	if not await _enter(entry) or _entries != 3 or not _inside():
 		return _fail("physical entry from rear")
-	if not await _walk(Driver.retreat_point(entry, arrival, _motion.position)) or _entries != 3:
-		return _fail("rear retreat retriggered portal")
+	if not await _walk(Driver.retreat_point(entry, arrival, _motion.position)) or _entries != 3 or not _outside_at(rear):
+		return _fail("rear retreat did not return to the rear arrival")
 
 	# The opening is passable, but its side pillars must remain collidable.
 	for side: int in [-1, 1]:
@@ -140,6 +143,14 @@ func _exercise(prefab: Dictionary, turns: int) -> bool:
 
 func _place(target: Vector3) -> bool:
 	return _motion.place(target + Vector3.UP * 0.05) and _table.at(_motion.position + HERO_OFFSET).is_empty()
+
+
+func _inside() -> bool:
+	return _motion.grounded and _table.at(_motion.position + HERO_OFFSET) == "forward"
+
+
+func _outside_at(expected: Vector3) -> bool:
+	return _motion.grounded and _motion.position.distance_to(expected) < 0.15 and _table.at(_motion.position + HERO_OFFSET).is_empty()
 
 
 # Stop on the first sampled entry, as the network driver does on a refusal.

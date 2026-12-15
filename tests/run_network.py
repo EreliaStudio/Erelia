@@ -49,6 +49,7 @@ def check_script(script, marker, env, graphical=False):
     print(result.stdout, flush=True)
     if result.returncode or marker not in result.stdout or "SCRIPT ERROR" in result.stdout:
         raise RuntimeError(f"Failed {script}")
+    return result.stdout
 
 
 def stop(process):
@@ -210,7 +211,31 @@ with tempfile.TemporaryDirectory() as temp:
         if portal_only:
             if visual:
                 (root / "build/portal-evidence/frames").mkdir(parents=True, exist_ok=True)
-            check_script("tests/portal_story_test.gd", "PORTAL_STORY_TEST_PASSED", env, graphical=visual)
+                check_script("tests/portal_story_test.gd", "PORTAL_STORY_TEST_PASSED", env, graphical=True)
+            else:
+                stop(server_a)
+                output = check_script("tests/portal_matrix_seeds.gd", "PORTAL_MATRIX_SEEDS_PASSED", env)
+                seeds = {}
+                for line in output.splitlines():
+                    if line.startswith("PORTAL_MATRIX_SEED "):
+                        _, rotation, seed = line.split()
+                        if int(rotation) in seeds:
+                            raise RuntimeError(f"Duplicate portal rotation {rotation}")
+                        seeds[int(rotation)] = seed
+                if set(seeds) != set(range(4)) or len(set(seeds.values())) != 4:
+                    raise RuntimeError(f"Incomplete portal rotation matrix: {seeds}")
+                for rotation, seed in sorted(seeds.items()):
+                    case_env = dict(server_envs["A"], ERELIA_SERVER_SEED=seed,
+                                    ERELIA_WORLD_STATE=str(temp / f"portal-rotation-{rotation}.sqlite3"))
+                    fixture = start([godot, "--headless", "--script", "tests/world_server_fixture.gd"],
+                                    f"portal-rotation-{rotation}", "SERVER_READY", case_env)
+                    try:
+                        check_script("tests/portal_story_test.gd", "PORTAL_STORY_TEST_PASSED",
+                                     dict(env, TEST_PORTAL_ROTATION=str(rotation)))
+                    finally:
+                        stop(fixture)
+                    print(f"PORTAL_NETWORK_CASE_PASSED rotation={rotation}", flush=True)
+                print("PORTAL_NETWORK_MATRIX_PASSED cases=4", flush=True)
             sys.exit(0)
         if town_only:
             if visual:
