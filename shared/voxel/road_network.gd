@@ -244,8 +244,9 @@ func _endpoint_plan(point: Vector2i, width: int, sample: Callable) -> Dictionary
 	var planner := Route.new()
 	planner.existing = columns
 	planner.landings = _landings
+	var island: int = _terrain.exterior.island(point)
 	var blocked := func(p: Vector2i) -> bool:
-		return _blocked(p) and not _on_apron(point, p)
+		return _terrain.exterior.island(p) != island or (_blocked(p) and not _on_apron(point, p))
 	return planner.plan(_terrain.dimensions, sample, point, point, width, blocked)
 
 
@@ -295,6 +296,8 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		# Permit a landing to overlap an authored apron. Its prefab keeps
 		# priority over the road and is never cut or replaced by the route.
 		var blocked := func(p: Vector2i) -> bool:
+			if _terrain.exterior.island(p) != island:
+				return true
 			if not _blocked(p):
 				return false
 			return not _on_apron(point, p) and not _on_apron(target, p)
