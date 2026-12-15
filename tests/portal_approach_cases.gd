@@ -71,6 +71,12 @@ static func _alternate_orientation(prefab: Dictionary) -> String:
 		if not proof.is_empty():
 			if not _pad(proof["columns"], sites[i]["access"], 8):
 				return "alternative orientation lost a lane"
+			var centers: Array = proof["routes"].back()["centers"]
+			if centers.front() != sites[i]["access"]:
+				centers = centers.duplicate()
+				centers.reverse()
+			if centers.size() < 2 or centers[1] - centers[0] != sites[i]["direction"]:
+				return "accepted portal road does not approach its front"
 			return ""
 	return "failed to find a viable alternative orientation"
 
@@ -183,6 +189,9 @@ static func _three_islands() -> String:
 	if proof.is_empty():
 		return "valid chained airport approaches rejected"
 	var columns: Dictionary = proof["columns"]
+	for route in proof["routes"]:
+		if route["width"] != 5 or not Checks.route_geometry(route, columns):
+			return "chained airport proof lacks a five-wide primary link"
 	if not _pad(columns, site["access"], 8) or not columns.has(root):
 		return "chained airport proof misses the root or portal landing"
 	for airport in airports:
@@ -208,7 +217,7 @@ static func _growth() -> String:
 		var grown := Example.compose(ROOT, config, seed, {"guild-hall": 1, "forge": 1}, {"roads": true, "portal": "Open"})
 		if initial.has("error") or grown.has("error"):
 			return "portal growth fixture: " + str(initial.get("error", grown.get("error", "")))
-		if initial.terrain.portals != grown.terrain.portals or initial.terrain.portal_approach_columns != grown.terrain.portal_approach_columns:
+		if initial.terrain.portals != grown.terrain.portals or initial.terrain.portal_approach_columns != grown.terrain.portal_approach_columns or initial.terrain.portal_approach_routes != grown.terrain.portal_approach_routes:
 			return "portal layout changes when town grows or exit unlocks"
 		if not initial.roads.columns.is_empty() or not _connected(grown, true):
 			return "grown town lacks a continuous portal road network"
