@@ -231,7 +231,12 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 	# A registered center is not proof that the requested width exists.
 	# In particular, a three-wide branch must not count as a five-wide
 	# town connection until the actual wider route has been constructed.
-	var targets: Array = _trees[island].duplicate()
+	var targets: Array[Vector2i] = []
+	var seen: Dictionary = {}
+	for target: Vector2i in _trees[island]:
+		if not seen.has(target):
+			seen[target] = true
+			targets.append(target)
 	if point in targets:
 		if targets.size() == 1:
 			return
