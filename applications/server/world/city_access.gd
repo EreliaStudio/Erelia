@@ -1,5 +1,7 @@
 extends RefCounted
 
+const RoadRoute = preload("res://shared/voxel/road_route.gd")
+
 const WIDTH := 5
 const MAX_LENGTH := 24
 const MAX_APPROACH := 32
@@ -215,29 +217,39 @@ static func _route(footprint: Dictionary, bounds: Rect2i, elevation: int, sample
 			if not bounds.has_point(p) or footprint.has(p):
 				return best
 			var column: Dictionary = sample.call(p.x, p.y)
-			row.append(int(column["height"]))
+			row.append(column)
 		rows.append(row)
 		if not best.is_empty() and distance * 5 >= best["score"]:
 			break
 		if distance < 3:
 			continue
-		var target := int(row[2])
+		var target := int(row[2]["height"])
 		var delta := target - elevation
-		if target < 2 or absi(delta) > distance - 3:
+		if target < 2 or absi(delta) > maxi(0, distance - 4):
 			continue
-		# Two complete natural landing rows, not a road ending over the void.
-		if not _landing(row, target) or not _landing(rows[distance - 2], target):
+		# The detailed planner requires a five-by-five flat pad, including
+		# the final three access rows and two rows beyond the access.
+		# Natural lanes need not have identical heights: bounded grading
+		# to the constructed landing height is valid.
+		if not _road_landing(footprint, bounds, sample, point + direction * distance, target):
 			continue
 		var candidate := _profile(point, direction, rows, elevation, target)
-		if best.is_empty() or candidate["score"] < best["score"]:
+		if not candidate.is_empty() and (best.is_empty() or candidate["score"] < best["score"]):
 			best = candidate
 	return best
 
 
-static func _landing(row: Array, height: int) -> bool:
-	for value in row:
-		if value != height:
-			return false
+static func _road_landing(footprint: Dictionary, bounds: Rect2i, sample: Callable, center: Vector2i, height: int) -> bool:
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var p := center + Vector2i(x, z)
+			if not bounds.has_point(p) or footprint.has(p):
+				return false
+			var column: Dictionary = sample.call(p.x, p.y)
+			var surface := int(column.get("height", 0))
+			var bottom := int(column.get("bottom", 0))
+			if surface <= bottom or bottom < 0 or bottom >= height or absi(surface - height) > RoadRoute.EARTHWORK:
+				return false
 	return true
 
 
@@ -257,7 +269,12 @@ static func _profile(point: Vector2i, direction: Vector2i, rows: Array[Array], e
 		var shape := transition if next != previous else "flat"
 		for offset in range(-2, 3):
 			var p := point + direction * distance + side * offset
-			var natural := int(rows[distance - 1][offset + 2])
-			score += 20 if natural == 0 else absi(height - natural)
+			var column: Dictionary = rows[distance - 1][offset + 2]
+			var natural := int(column["height"])
+			var bottom := int(column.get("bottom", 0))
+			var support := height - (1 if shape == "flat" else 2)
+			if natural <= bottom or bottom < 0 or bottom > support or absi(height - natural) > RoadRoute.EARTHWORK:
+				return {}
+			score += absi(height - natural)
 			columns[p] = {"height": height, "shape": shape, "orientation": orientation}
 	return {"point": point, "direction": direction, "length": length, "target": target, "style": transition, "columns": columns, "score": score}

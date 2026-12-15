@@ -146,6 +146,12 @@ func road_footprint() -> Dictionary:
 	return result
 
 
+# Exterior routes must respect the constructed access and streets,
+# including restored local profiles, rather than regrade their stairs.
+func exterior_access_profiles() -> Dictionary:
+	return _local_roads()
+
+
 func _local_roads() -> Dictionary:
 	var result: Dictionary = {}
 	for point: Vector2i in _columns:

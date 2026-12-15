@@ -6,6 +6,9 @@ const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Session = preload("res://applications/server/session.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Drop = preload("res://shared/voxel/dungeon_drop.gd")
+const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
+const CityDefinition = preload("res://applications/server/world/city_definition.gd")
+const RoadChecks = preload("res://tests/road_network_checks.gd")
 const ROOT := "res://content"
 const SEED := "wild-coast"
 var _chunks: Dictionary = {}
@@ -46,19 +49,23 @@ func _run() -> void:
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
 		_fail("incomplete site layout")
 		return
-	if not preview.roads.issues.is_empty() or preview.roads.routes.size() != 18:
-		_fail("expected one main road and 17 branches")
+	if not _road_network(preview):
+		_fail("incomplete or disconnected coastal road network")
 		return
-	for site in sites.sites:
-		if not preview.roads.columns.has(site.access):
-			_fail("unconnected site " + site.id)
-			return
 	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": false})
 	if earlier.has("error"):
 		_fail(earlier.error)
 		return
+	var content := CityDefinition.for_world(ROOT, world.definition.generation)
+	if content.has("error"):
+		_fail(str(content["error"]))
+		return
+	# Match server generation: compose a fresh overlay with deferred walls
+	# before building the exterior network, not an already finalized one.
+	var locked_overlay := CityOverlay.new()
+	locked_overlay.compose(earlier.terrain, content, earlier.state, true, true)
 	var camp := Example.Roads.new()
-	camp.build(earlier.terrain, earlier.overlay, {"camp-0": true}, false)
+	camp.build(earlier.terrain, locked_overlay, {"camp-0": true}, false)
 	if camp.columns.is_empty() or not camp.issues.is_empty() or not camp.columns.has(sites.sites[0].access):
 		_fail("missing first camp road")
 		return
@@ -66,9 +73,29 @@ func _run() -> void:
 		if route.id == "forward":
 			_fail("exit road published while locked")
 			return
+	# Replay the same city and saved road history, not a separately
+	# grown town whose parcel positions may depend on earlier roads.
+	var state: Dictionary = earlier.state.duplicate(true)
+	state["road_history"] = locked_overlay.growth_history()
+	var unlocked_overlay := CityOverlay.new()
+	unlocked_overlay.compose(earlier.terrain, content, state, true, true)
+	var unlocked_roads := Example.Roads.new()
+	var events: Dictionary = {"camp-0": true}
+	for site in sites.sites:
+		events[site.event] = true
+	unlocked_roads.build(earlier.terrain, unlocked_overlay, events, true)
+	if not _road_network({"terrain": earlier.terrain, "roads": unlocked_roads}):
+		_fail("incomplete network after replaying the saved history")
+		return
 	for point in camp.columns:
-		if preview.roads.columns.get(point) != camp.columns[point]:
+		if unlocked_roads.columns.get(point) != camp.columns[point]:
 			_fail("opening the portal replaced an earlier road")
+			return
+	var restored := Example.Roads.new()
+	restored._restore(state["road_history"])
+	for point in restored.columns:
+		if unlocked_roads.columns.get(point) != restored.columns[point]:
+			_fail("replaying the saved network changed a planned profile")
 			return
 	var counts: Array[int] = []
 	var interiors: Array[Rect2i] = []
@@ -102,6 +129,78 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("COASTAL_WORLD_TEST_PASSED")
 	quit()
+
+
+# Count required destinations, not incidental town reconnections created
+# during growth. Every named branch must still exist and reach the main road.
+func _road_network(preview: Dictionary) -> bool:
+	var roads = preview.roads
+	var terrain = preview.terrain
+	var expected: Dictionary = {"forward": terrain.portals[0]["access"]}
+	for site in terrain.exterior.sites:
+		expected[site.id] = site.access
+	var ids: Array[String] = []
+	for route in roads.routes:
+		ids.append(route.id)
+	print("COASTAL_ROAD_IDS ", ids, " issues=", roads.issues)
+	if expected.size() != 18 or not roads.issues.is_empty() or not roads.air_required.is_empty():
+		return false
+	var seen: Dictionary = {}
+	var pending: Array[Dictionary] = []
+	for route in roads.routes:
+		var centers: Array = route["centers"]
+		var id: String = route["id"]
+		if centers.size() < 2:
+			return false
+		if expected.has(id):
+			if seen.has(id) or expected[id] not in [centers.front(), centers.back()]:
+				return false
+			seen[id] = true
+		elif id != "town":
+			return false
+		pending.append(route)
+	# A destination already on another route does not need a duplicate
+	# branch. It must still be physically present at the required width.
+	var reached: Dictionary = {expected["forward"]: true}
+	while not pending.is_empty():
+		var remaining: Array[Dictionary] = []
+		for route in pending:
+			var joined := false
+			for p: Vector2i in route.centers:
+				if reached.has(p):
+					joined = true
+					break
+			if joined:
+				for p: Vector2i in route.centers:
+					if not roads.columns.has(p):
+						return false
+					reached[p] = true
+			else:
+				remaining.append(route)
+		if remaining.size() == pending.size():
+			return false
+		pending = remaining
+	for id in expected:
+		var p: Vector2i = expected[id]
+		if not reached.has(p) or not roads.columns.has(p):
+			return false
+		var radius := 2 if id == "forward" else 1
+		var height := int(roads.columns[p]["height"])
+		for z in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
+				var lane := p + Vector2i(x, z)
+				if not roads.columns.has(lane):
+					return false
+				var profile: Dictionary = roads.columns[lane]
+				if int(profile["height"]) != height or int(profile["orientation"]) != -1:
+					return false
+	for route in roads.routes:
+		if not RoadChecks.route_geometry(route, roads.columns):
+			return false
+	for profile in roads.columns.values():
+		if int(profile["natural"]) <= 0 or absi(int(profile["height"]) - int(profile["natural"])) > 3:
+			return false
+	return true
 
 
 func _drop_connections() -> bool:

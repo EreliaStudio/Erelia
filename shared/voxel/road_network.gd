@@ -13,6 +13,7 @@ var air_required: Array[int] = []
 var _landings: Dictionary = {}
 var _trees: Dictionary = {}
 var _reserved: Array[Rect2i] = []
+var _access_slopes: Dictionary = {}
 var _terrain: RefCounted
 var _layout := Layout.new()
 var material := "voxels/dirt-block.json"
@@ -46,18 +47,41 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	var hall: Dictionary = city.parcels.get("guild-hall", {})
 	if int(hall.get("level", 0)) >= 2:
 		material = "voxels/stone-block.json"
+	_restore(city.road_history)
+	# Keep saved exterior profiles authoritative. For new links, the
+	# actual constructed town access determines the landing grade.
+	var dirt := int(terrain.codes["voxels/dirt-block.json"])
+	var access_profiles: Dictionary = city.exterior_access_profiles()
+	for point: Vector2i in access_profiles:
+		if columns.has(point):
+			continue
+		var profile: Dictionary = access_profiles[point]
+		if int(profile["code"]) == dirt:
+			_landings[point] = int(profile["height"])
+		else:
+			_access_slopes[point] = true
 	var gates: Array[Vector2i] = []
+	var rejected_gates: Array[Vector2i] = []
+	var gate_sample: Callable = terrain.column_sampler()
 	for gate in city.exits:
 		var p := Vector2i(gate.position[0], gate.position[2])
-		gates.append(p + Vector2i(gate.direction[0], gate.direction[1]) * int(gate.length))
+		var direction := Vector2i(gate.direction[0], gate.direction[1])
+		var endpoint := p + direction * int(gate.length)
+		var landing := _endpoint_plan(endpoint, 5, gate_sample)
+		if not landing.has("error") and _matches_town_access(gate, endpoint, direction, landing["columns"], access_profiles, dirt):
+			gates.append(endpoint)
+		else:
+			rejected_gates.append(endpoint)
 	if gates.is_empty() and not hall.is_empty():
-		gates.append(Vector2i(hall.position[0] + 16, hall.position[1] - 3))
+		issues.append("town: no_supported_road_endpoint (candidates: %s)" % [str(rejected_gates)])
 	if start == spawn and not gates.is_empty():
 		start = gates[0]
-	_restore(city.road_history)
+	var active_accesses: Array[Vector2i] = []
 	if _trees.is_empty():
 		_attach(start, 5, "origin")
-	if not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
+		if start in gates and not _trees.is_empty():
+			active_accesses.append(start)
+	if not _trees.is_empty() and not gates.is_empty() and (start not in gates or not city.road_history.is_empty()):
 		# Prefer an access already served by the immutable road network,
 		# then a short new connection. Break ties deterministically.
 		gates.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
@@ -69,19 +93,29 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		for gate in gates:
 			var failures := issues.size()
 			_attach(gate, 5, "town")
-			if issues.size() == failures or gate == gates.back():
+			if issues.size() == failures:
+				active_accesses.append(gate)
+				break
+			if gate == gates.back():
 				break
 			issues.pop_back()
-	if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
-		_attach(finish, 5, "forward")
-	# Replay completed branches in the server's persisted event order.
-	for event in events:
-		for site in terrain.exterior.sites:
-			if event == site["event"]:
-				_attach(site["access"], 3, site["id"])
+	# Never silently promote a destination to the main root after the
+	# required origin failed. Separate-island roots are allowed only once
+	# a valid origin or an existing network has been established.
+	if not _trees.is_empty():
+		if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
+			_attach(finish, 5, "forward")
+		# Replay completed branches in the server's persisted event order.
+		for event in events:
+			for site in terrain.exterior.sites:
+				if event == site["event"]:
+					var failures := issues.size()
+					_attach(site["access"], 3, site["id"])
+					if issues.size() == failures:
+						active_accesses.append(site["access"])
 	city.road_snapshot = _snapshot()
 	if not unlocked and finish.x >= 0:
-		columns = Visibility.before_exit(routes, columns, finish)
+		columns = Visibility.before_exit(routes, columns, finish, active_accesses)
 	city.exterior_roads = columns.duplicate()
 	city.finish_walls(columns)
 	terrain.exterior.apply_airports(city, events)
@@ -94,6 +128,24 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	_terrain = null
 	for error in issues:
 		push_warning(error)
+
+
+# Saved exterior profiles are immutable, but they must not be used to
+# claim a town connection at a different height from its actual landing.
+static func _matches_town_access(gate: Dictionary, endpoint: Vector2i, direction: Vector2i, landing: Dictionary, local: Dictionary, dirt: int) -> bool:
+	var side := Vector2i(-direction.y, direction.x)
+	var height := int(gate["target"])
+	for depth in range(3 if int(gate["length"]) >= 3 else 1):
+		for offset in range(-2, 3):
+			var p := endpoint - direction * depth + side * offset
+			var profile: Dictionary = local.get(p, {})
+			if int(gate["length"]) >= 3 and profile.is_empty():
+				return false
+			if not profile.is_empty() and (int(profile["height"]) != height or int(profile["code"]) != dirt):
+				return false
+			if not landing.has(p) or int(landing[p]["height"]) != height:
+				return false
+	return true
 
 
 func _connection_distance(point: Vector2i, fallback: Vector2i) -> int:
@@ -171,6 +223,8 @@ func _protect_prefabs(terrain: RefCounted, city: RefCounted) -> void:
 
 
 func _blocked(p: Vector2i) -> bool:
+	if _access_slopes.has(p):
+		return true
 	for area in _reserved:
 		if area.has_point(p):
 			return true
@@ -185,32 +239,58 @@ func _on_apron(endpoint: Vector2i, p: Vector2i) -> bool:
 	return false
 
 
+func _endpoint_plan(point: Vector2i, width: int, sample: Callable) -> Dictionary:
+	var planner := Route.new()
+	planner.existing = columns
+	planner.landings = _landings
+	var blocked := func(p: Vector2i) -> bool:
+		return _blocked(p) and not _on_apron(point, p)
+	return planner.plan(_terrain.dimensions, sample, point, point, width, blocked)
+
+
 func _attach(point: Vector2i, width: int, id: String) -> void:
 	var island: int = _terrain.exterior.island(point)
+	# Validate the source before considering any candidate junction.
+	var sample: Callable = _terrain.column_sampler()
+	var endpoint := _endpoint_plan(point, width, sample)
+	if endpoint.has("error"):
+		issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
+		return
 	if not _trees.has(island):
 		_trees[island] = [point]
 		if island != 0:
 			air_required.append(island)
 		return
-	# Natural passage metadata is cached by the sampler. Bound its
-	# lifetime to this branch instead of retaining the entire network.
-	var sample: Callable = _terrain.column_sampler()
-	var targets: Array = _trees[island].duplicate()
+	# A registered center is not proof that the requested width exists.
+	# In particular, a three-wide branch must not count as a five-wide
+	# town connection until the actual wider route has been constructed.
+	var targets: Array[Vector2i] = []
+	var seen: Dictionary = {}
+	for target: Vector2i in _trees[island]:
+		if not seen.has(target):
+			seen[target] = true
+			targets.append(target)
 	if point in targets:
-		return
-	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return point.distance_squared_to(a) < point.distance_squared_to(b))
-	var error := ""
+		if targets.size() == 1:
+			return
+		var complete := true
+		for p: Vector2i in endpoint["columns"]:
+			if not columns.has(p):
+				complete = false
+				break
+		if complete:
+			return
+		targets.erase(point)
+	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da := point.distance_squared_to(a)
+		var db := point.distance_squared_to(b)
+		return da < db or (da == db and (a.y < b.y or (a.y == b.y and a.x < b.x))))
+	var error := "unsupported_road_endpoint"
 	var attempts := 0
 	var last := Vector2i(-100, -100)
 	for target: Vector2i in targets:
 		if target.distance_squared_to(last) < 64:
 			continue
-		last = target
-		var corridor: Array = []
-		if point.distance_to(target) > 96:
-			if _layout.stride == 0:
-				_layout.configure(_terrain.dimensions, _terrain.column_sampler(false))
-			corridor = _layout.corridor(point, target).get("centers", [])
 		# Permit a landing to overlap an authored apron. Its prefab keeps
 		# priority over the road and is never cut or replaced by the route.
 		var blocked := func(p: Vector2i) -> bool:
@@ -220,6 +300,16 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		var planner := Route.new()
 		planner.existing = columns
 		planner.landings = _landings
+		# A narrow branch or a ramp can be a valid existing link but not a
+		# full-width junction. Do not spend a route search on such a target.
+		if planner.plan(_terrain.dimensions, sample, target, target, width, blocked).has("error"):
+			continue
+		last = target
+		var corridor: Array = []
+		if point.distance_to(target) > 96:
+			if _layout.stride == 0:
+				_layout.configure(_terrain.dimensions, _terrain.column_sampler(false))
+			corridor = _layout.corridor(point, target).get("centers", [])
 		var result := planner.plan(_terrain.dimensions, sample, point, target, width, blocked, corridor)
 		if result.get("error", "") == "conflicting_road_surface":
 			result = planner.plan(_terrain.dimensions, sample, target, point, width, blocked, corridor)

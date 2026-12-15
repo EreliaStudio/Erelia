@@ -6,6 +6,7 @@ const Walls = preload("res://applications/server/world/city_walls.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
 const Roads = preload("res://shared/voxel/road_network.gd")
+const Route = preload("res://shared/voxel/road_route.gd")
 
 
 func _initialize() -> void:
@@ -154,8 +155,177 @@ func _initialize() -> void:
 	if restored._snapshot() != road._snapshot():
 		_fail("preserve road profiles and route topology across save and load")
 		return
+	if not _road_landings():
+		_fail("town access must provide a complete supported road landing")
+		return
+	if not _supported_junction_search():
+		_fail("invalid wide junctions must not exhaust the route search budget")
+		return
+	if not _widen_registered_center():
+		_fail("a registered narrow center must not count as a five-wide connection")
+		return
+	if not _town_access_grade():
+		_fail("town connection must match the actual constructed landing")
+		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)
+
+
+func _road_landings() -> bool:
+	var bounds := Rect2i(0, 0, 48, 48)
+	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 20, "bottom": 2}
+	var center := Vector2i(24, 24)
+	if not Access._road_landing({}, bounds, flat, center, 20):
+		return false
+	# All 25 columns matter, including corners outside the old two rows.
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var bad := center + Vector2i(x, z)
+			var hole := func(px: int, pz: int) -> Dictionary:
+				return {"height": 0, "bottom": 0} if Vector2i(px, pz) == bad else flat.call(px, pz)
+			if Access._road_landing({}, bounds, hole, center, 20):
+				return false
+	var raised := func(_x: int, _z: int) -> Dictionary: return {"height": 23, "bottom": 2}
+	if not Access._road_landing({}, bounds, raised, center, 20) or Access._road_landing({}, bounds, raised, center, 19):
+		return false
+	var approach_gap := func(x: int, _z: int) -> Dictionary:
+		return {"height": 0, "bottom": 0} if x == center.x + 1 else {"height": 20, "bottom": 2}
+	if not Access._route({}, bounds, 20, approach_gap, center, Vector2i.RIGHT).is_empty():
+		return false
+	var approach_cut := func(x: int, _z: int) -> Dictionary:
+		return {"height": 30 if x == center.x + 1 else 20, "bottom": 2}
+	if not Access._route({}, bounds, 20, approach_cut, center, Vector2i.RIGHT).is_empty():
+		return false
+	# A complete pad may be graded within the permitted limit. Requiring
+	# identical natural heights on every lane would discard this gate.
+	var uneven := func(_x: int, z: int) -> Dictionary:
+		return {"height": 20 if z == center.y else 23, "bottom": 2}
+	var graded := Access._route({}, bounds, 20, uneven, center, Vector2i.RIGHT)
+	if graded.is_empty() or int(graded["target"]) != 20:
+		return false
+	var shallow := func(_x: int, _z: int) -> Dictionary: return {"height": 22, "bottom": 20}
+	if Access._road_landing({}, bounds, shallow, center, 20) or Access._road_landing({}, bounds, flat, Vector2i(1, 24), 20):
+		return false
+	if Access._road_landing({center + Vector2i(2, 2): true}, bounds, flat, center, 20):
+		return false
+	# Exercise the access planner, and verify its selected landing with
+	# the actual detailed five-wide road planner at every orientation.
+	for direction: Vector2i in Access.DIRECTIONS:
+		var access := Access._route({}, bounds, 17, flat, center, direction)
+		if access.is_empty():
+			return false
+		var endpoint := center + direction * int(access["length"])
+		var planner := Route.new()
+		for p: Vector2i in access["columns"]:
+			var profile: Dictionary = access["columns"][p]
+			if profile["shape"] == "flat":
+				planner.landings[p] = int(profile["height"])
+		var blocked := func(p: Vector2i) -> bool:
+			return access["columns"].has(p) and access["columns"][p]["shape"] != "flat"
+		if planner.plan(Vector3i(48, 48, 48), flat, endpoint, endpoint, 5, blocked).has("error"):
+			return false
+	return true
+
+
+class JunctionIsland extends RefCounted:
+	func island(_point: Vector2i) -> int:
+		return 0
+
+
+class JunctionTerrain extends RefCounted:
+	var dimensions := Vector3i(64, 48, 64)
+	var portals: Array[Dictionary] = []
+	var exterior := JunctionIsland.new()
+
+	func column_sampler(_include_passages: bool = true) -> Callable:
+		return func(x: int, z: int) -> Dictionary:
+			var hole := x in [22, 32] and z in [20, 30]
+			return {"height": 0, "bottom": 0} if hole else {"height": 12, "bottom": 2}
+
+
+func _supported_junction_search() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var source := Vector2i(25, 25)
+	var valid := Vector2i(45, 25)
+	var targets: Array[Vector2i] = [Vector2i(20, 20), Vector2i(20, 30), Vector2i(30, 20), Vector2i(30, 30), valid]
+	roads._trees[0] = targets
+	# All five existing junctions support three-wide roads. Four cannot
+	# accommodate the wider town link because their outer lane is void.
+	for target in targets:
+		for z in range(-1, 2):
+			for x in range(-1, 2):
+				roads.columns[target + Vector2i(x, z)] = {"height": 12, "orientation": -1, "base": 11, "natural": 12}
+	var prior := roads.columns.duplicate(true)
+	roads._attach(source, 5, "town")
+	if not roads.issues.is_empty() or roads.routes.size() != 1:
+		return false
+	var centers: Array = roads.routes[0]["centers"]
+	if centers.front() != source or centers.back() != valid:
+		return false
+	for point in prior:
+		if roads.columns[point] != prior[point]:
+			return false
+	return true
+
+
+func _widen_registered_center() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var a := Vector2i(12, 40)
+	var b := Vector2i(36, 40)
+	var narrow := Route.new().plan(roads._terrain.dimensions, roads._terrain.column_sampler(), a, b, 3)
+	if narrow.has("error"):
+		return false
+	roads.columns = narrow["columns"]
+	roads._trees[0] = narrow["centers"].duplicate()
+	# Persisted trees can contain repeated junction centers.
+	roads._trees[0].append(a)
+	roads.routes.append({"id": "camp-0", "centers": narrow["centers"], "width": 3})
+	var prior := roads.columns.duplicate(true)
+	roads._attach(a, 5, "town")
+	if not roads.issues.is_empty() or roads.routes.size() != 2 or roads.routes.back()["width"] != 5:
+		return false
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			if not roads.columns.has(a + Vector2i(x, z)):
+				return false
+	for point in prior:
+		if roads.columns[point] != prior[point]:
+			return false
+	# A second request is idempotent and must not add another link.
+	roads._attach(a, 5, "town")
+	return roads.issues.is_empty() and roads.routes.size() == 2
+
+
+func _town_access_grade() -> bool:
+	var endpoint := Vector2i(12, 12)
+	var gate := {"target": 20, "length": 6}
+	var landing: Dictionary = {}
+	var local: Dictionary = {}
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var point := endpoint + Vector2i(x, z)
+			landing[point] = {"height": 20}
+			if x <= 0:
+				local[point] = {"height": 20, "code": 1}
+	if not Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	var corner := endpoint + Vector2i(-2, 2)
+	local[corner]["height"] = 21
+	if Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	local[corner]["height"] = 20
+	local[corner]["code"] = 2
+	if Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	local[corner]["code"] = 1
+	landing[corner]["height"] = 21
+	if Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	landing[corner]["height"] = 20
+	local.erase(corner)
+	return not Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1)
 
 
 func _fail(message: String) -> void:
