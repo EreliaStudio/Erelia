@@ -20,6 +20,9 @@ var _remaining := MAX_ROUTES
 
 
 func configure(size: Vector3i, sample: Callable, base: Callable, anchor: Dictionary, centers: Array[Vector2], airports: Array[Dictionary], obstacles: Array[Rect2i]) -> void:
+	_remaining = MAX_ROUTES
+	_layout = Layout.new()
+	_parents.clear()
 	_size = size
 	_sample = sample
 	_base = base if base.is_valid() else sample
@@ -51,6 +54,10 @@ func exhausted() -> bool:
 	return _remaining <= 0
 
 
+func remaining() -> int:
+	return _remaining
+
+
 # The proof is internal to placement. It is not a constructed road or an
 # unlocked transport link. Reuse its profiles to avoid incompatible crossings.
 func connect(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -> Dictionary:
@@ -63,18 +70,39 @@ func connect(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -
 		obstacles.append(first["footprint"])
 		_set_landing(landings, first["access"], first["origin"].y, 2)
 	var existing: Dictionary = prior.get("columns", {}).duplicate()
-	for point: Vector2i in existing:
-		if footprint.has_point(point):
+	# A second portal may obstruct the first proof. Replan that proof
+	# around both envelopes instead of rejecting an otherwise valid pair.
+	if not first.is_empty() and not _compatible(existing, footprint, landings):
+		existing.clear()
+	if not first.is_empty() and existing.is_empty():
+		if not _connect_site(first, obstacles, landings, existing):
 			return {}
+	if not _connect_site(site, obstacles, landings, existing):
+		return {}
+	return {"columns": existing}
+
+
+func _connect_site(site: Dictionary, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary) -> bool:
 	var island := _island(site["access"])
 	var anchor := _reachable_anchor(island, obstacles, landings, existing)
 	if anchor.is_empty():
-		return {}
+		return false
 	var result := _route(site["access"], anchor["point"], WIDTH, island, obstacles, landings, existing)
 	if result.is_empty():
-		return {}
+		return false
 	existing.merge(result["columns"])
-	return {"columns": existing}
+	return true
+
+
+static func _compatible(columns: Dictionary, footprint: Rect2i, landings: Dictionary) -> bool:
+	for point: Vector2i in columns:
+		if footprint.has_point(point):
+			return false
+		if landings.has(point):
+			var profile: Dictionary = columns[point]
+			if profile["height"] != landings[point] or profile["orientation"] != -1:
+				return false
+	return true
 
 
 # Only the authored, paired airport sites may connect islands. Every parent
