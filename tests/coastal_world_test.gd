@@ -86,6 +86,12 @@ func _run() -> void:
 		if unlocked_roads.columns.get(point) != camp.columns[point]:
 			_fail("opening the portal replaced an earlier road")
 			return
+	var restored := Example.Roads.new()
+	restored._restore(state["road_history"])
+	for point in restored.columns:
+		if unlocked_roads.columns.get(point) != restored.columns[point]:
+			_fail("replaying the saved network changed a planned profile")
+			return
 	var counts: Array[int] = []
 	var interiors: Array[Rect2i] = []
 	for site in sites.sites:
