@@ -229,8 +229,8 @@ static func _route(footprint: Dictionary, bounds: Rect2i, elevation: int, sample
 			continue
 		# The detailed planner requires a five-by-five flat pad, including
 		# the final three access rows and two rows beyond the access.
-		if not _landing(row, target) or not _landing(rows[distance - 2], target):
-			continue
+		# Natural lanes need not have identical heights: bounded grading
+		# to the constructed landing height is valid.
 		if not _road_landing(footprint, bounds, sample, point + direction * distance, target):
 			continue
 		var candidate := _profile(point, direction, rows, elevation, target)
@@ -250,13 +250,6 @@ static func _road_landing(footprint: Dictionary, bounds: Rect2i, sample: Callabl
 			var bottom := int(column.get("bottom", 0))
 			if surface <= bottom or bottom < 0 or bottom >= height or absi(surface - height) > RoadRoute.EARTHWORK:
 				return false
-	return true
-
-
-static func _landing(row: Array, height: int) -> bool:
-	for column: Dictionary in row:
-		if int(column["height"]) != height:
-			return false
 	return true
 
 
