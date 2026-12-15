@@ -22,18 +22,8 @@ var _sequence := 0
 
 
 func plan(size: Vector3i, sample: Callable, start: Vector2i, finish: Vector2i, width: int, blocked: Callable = Callable(), corridor: Array = []) -> Dictionary:
-	if width not in [3, 5] or size.x <= 0 or size.y <= 0 or size.z <= 0 or not sample.is_valid():
+	if not _configure(size, sample, width, blocked):
 		return {"error": "invalid_road_arguments"}
-	_bounds = Rect2i(0, 0, size.x, size.z)
-	_ceiling = size.y
-	_sample = sample
-	_blocked = blocked
-	_radius = width / 2
-	_rejected.clear()
-	_samples.clear()
-	_pads.clear()
-	_heap.clear()
-	_sequence = 0
 	if _pad(start).is_empty() or _pad(finish).is_empty():
 		return {"error": "unsupported_road_endpoint"}
 	# First refine the proposed coarse corridor. Widen it once if necessary.
@@ -58,6 +48,49 @@ func plan(size: Vector3i, sample: Callable, start: Vector2i, finish: Vector2i, w
 		# offending approach so another turn can still reach this landing.
 		_rejected[result["conflict"]] = true
 	return {"error": "conflicting_road_surface"}
+
+
+# Recheck every landing and ramp against current obstacles and immutable
+# profiles. A layout proof is not permission to overwrite constructed roads.
+func replay(size: Vector3i, sample: Callable, centers: Array, width: int, blocked: Callable = Callable()) -> Dictionary:
+	if centers.is_empty() or not _configure(size, sample, width, blocked):
+		return {"error": "invalid_road_arguments"}
+	var previous: Dictionary = {}
+	var seen: Dictionary = {centers[0]: true}
+	if _pad(centers[0]).is_empty():
+		return {"error": "unsupported_road_endpoint"}
+	for i in range(1, centers.size()):
+		var from: Vector2i = centers[i - 1]
+		var to: Vector2i = centers[i]
+		var delta := to - from
+		var distance := absi(delta.x) + absi(delta.y)
+		if seen.has(to) or (delta.x != 0 and delta.y != 0) or distance == 0:
+			return {"error": "invalid_road_segment"}
+		if _pad(to).is_empty():
+			return {"error": "unsupported_road_endpoint"}
+		var rise := distance - width
+		var difference := absi(int(_pad(to)["height"]) - int(_pad(from)["height"]))
+		if (distance == 1 and difference != 0) or (distance > 1 and (rise < 1 or rise > MAX_RISE or difference != rise)):
+			return {"error": "invalid_road_segment"}
+		previous[to] = from
+		seen[to] = true
+	return _assemble(centers[0], centers.back(), previous)
+
+
+func _configure(size: Vector3i, sample: Callable, width: int, blocked: Callable) -> bool:
+	if width not in [3, 5] or size.x <= 0 or size.y <= 0 or size.z <= 0 or not sample.is_valid():
+		return false
+	_bounds = Rect2i(0, 0, size.x, size.z)
+	_ceiling = size.y
+	_sample = sample
+	_blocked = blocked
+	_radius = width / 2
+	_rejected.clear()
+	_samples.clear()
+	_pads.clear()
+	_heap.clear()
+	_sequence = 0
+	return true
 
 
 func _column(point: Vector2i) -> Dictionary:
