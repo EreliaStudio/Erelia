@@ -50,6 +50,27 @@ func _run() -> void:
 		_fail("active site or airport is not connected to its local ground network")
 		return
 	var sample: Callable = terrain.column_sampler()
+	for site in terrain.exterior.sites:
+		if not str(site["id"]).begins_with("air-"):
+			continue
+		var airport_access: Vector2i = site["access"]
+		var airport_pad := Rect2i(airport_access - Vector2i.ONE * 2, Vector2i.ONE * 5)
+		var footprint: Rect2i = site["footprint"]
+		if footprint.intersects(airport_pad):
+			_fail("five-wide airport approach overlaps the airport footprint")
+			return
+		for z in range(airport_pad.position.y, airport_pad.end.y):
+			for x in range(airport_pad.position.x, airport_pad.end.x):
+				var column: Dictionary = sample.call(x, z)
+				if column["height"] != site["origin"].y or column["bottom"] >= column["height"] or column.has("transition") or column.get("passage", false):
+					_fail("airport approach is not a supported flat five-wide landing")
+					return
+				var point := Vector2i(x, z)
+				if active.roads.columns.has(point):
+					var profile: Dictionary = active.roads.columns[point]
+					if profile["height"] != site["origin"].y or profile["orientation"] != -1:
+						_fail("constructed road changes the airport landing grade")
+						return
 	for portal in terrain.portals:
 		var access: Vector2i = portal["access"]
 		var pad := Rect2i(access - Vector2i(2, 2), Vector2i(5, 5))
