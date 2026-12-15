@@ -72,10 +72,14 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	var proof: Dictionary = terrain.portal_approach_columns
 	_portal_corridors = proof
 	var compatible := func(route: Dictionary) -> bool: return Access.compatible_profiles(route, proof)
-	var route_sample := func(x: int, z: int) -> Dictionary:
+	var exterior_blocked := func(point: Vector2i) -> bool:
 		for area in exterior_footprints:
-			if area.has_point(Vector2i(x, z)):
-				return {"height": 0, "bottom": 0}
+			if area.has_point(point):
+				return true
+		return false
+	var route_sample := func(x: int, z: int) -> Dictionary:
+		if exterior_blocked.call(Vector2i(x, z)):
+			return {"height": 0, "bottom": 0}
 		return _sample.call(x, z)
 	var initial: Vector3 = terrain.spawn()
 	var hall := Layout.hall_site(_bounds, Vector2i(floori(initial.x), floori(initial.z)))
@@ -104,7 +108,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_parcel_levels[lot] = height
 			parcels[id] = {"position": [lot.position.x, lot.position.y], "size": [lot.size.x, lot.size.y], "level": State.level(state, id), "elevation": height}
 		if lots.size() > 1:
-			_streets(lots, proof, route_sample)
+			_streets(lots, proof, route_sample, exterior_blocked)
 		for lot in lots:
 			_ground(lot, "voxels/grass-block.json", int(_parcel_levels[lot]))
 		for id in buildings:
@@ -310,8 +314,8 @@ func _road_height(point: Vector2i) -> int:
 	return int(_sample.call(point.x, point.y)["height"])
 
 
-func _streets(lots: Array[Rect2i], proof: Dictionary, route_sample: Callable) -> void:
-	var plan := Streets.plan(lots, _parcel_levels, _bounds, route_sample, proof)
+func _streets(lots: Array[Rect2i], proof: Dictionary, route_sample: Callable, exterior_blocked: Callable) -> void:
+	var plan := Streets.plan(lots, _parcel_levels, _bounds, route_sample, proof, exterior_blocked)
 	street_links.assign(plan["links"])
 	unconnected_lots = int(plan["unconnected"])
 	for point: Vector2i in plan["columns"]:
