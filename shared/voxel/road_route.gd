@@ -9,6 +9,7 @@ const MAX_VISITS := 60000
 
 var landings: Dictionary = {}
 var existing: Dictionary = {}
+var departures: Dictionary = {}
 var _rejected: Dictionary = {}
 var _bounds: Rect2i
 var _ceiling: int
@@ -64,7 +65,7 @@ func replay(size: Vector3i, sample: Callable, centers: Array, width: int, blocke
 		var to: Vector2i = centers[i]
 		var delta := to - from
 		var distance := absi(delta.x) + absi(delta.y)
-		if seen.has(to) or (delta.x != 0 and delta.y != 0) or distance == 0:
+		if seen.has(to) or (delta.x != 0 and delta.y != 0) or distance == 0 or not _approach_step(from, to):
 			return {"error": "invalid_road_segment"}
 		if _pad(to).is_empty():
 			return {"error": "unsupported_road_endpoint"}
@@ -234,7 +235,16 @@ func _overlaps_flight(from: Vector2i, to: Vector2i, previous: Dictionary) -> boo
 	return false
 
 
+func _approach_step(from: Vector2i, to: Vector2i) -> bool:
+	var delta := to - from
+	# A portal's front landing must continue straight onto an adjacent
+	# flat pad. Other roads cannot use that center as a lateral junction.
+	return (not departures.has(from) or delta == departures[from]) and (not departures.has(to) or -delta == departures[to])
+
+
 func _relax(from: Vector2i, to: Vector2i, finish: Vector2i, cost: int, distance: Dictionary, previous: Dictionary) -> void:
+	if not _approach_step(from, to):
+		return
 	if not _rejected.is_empty() and _rejected.has(Vector4i(from.x, from.y, to.x, to.y)):
 		return
 	var total := int(distance[from]) + cost
