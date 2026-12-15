@@ -99,10 +99,22 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 		for depth in range(-2, 3):
 			for offset in range(-2, 3):
 				protected[p + d * depth + side * offset] = true
-		# A gate may cross a road, but never an existing structure.
-		if _fits(remaining, structures, bounds, "gate", p, turns):
+		# Keep both gate pillars intact: a wider junction or a parallel
+		# existing road cannot be treated as a five-wide framed opening.
+		var obstacles := structures.duplicate()
+		var height := int(route.get("elevation", heights[p]))
+		for column in module_columns("gate", p, turns):
+			if not road_columns.has(column):
+				continue
+			var offset: Vector2i = column - p
+			var profile: Variant = road_columns[column]
+			# A raised lane would cause the actual stamping pass to clip
+			# the lintel. Reject that module rather than mislabeling a gap.
+			if absi(offset.x * side.x + offset.y * side.y) > 2 or (profile is Dictionary and int(profile.get("height", height)) > height):
+				obstacles[column] = true
+		if _fits(remaining, obstacles, bounds, "gate", p, turns):
 			_reserve(result, remaining, "gate", p, turns)
-			result.back()["height"] = int(route.get("elevation", heights[p]))
+			result.back()["height"] = height
 	for point in protected:
 		remaining.erase(point)
 	var points := remaining.keys()
@@ -137,6 +149,16 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 	for module in result:
 		if not module.has("height"):
 			module["height"] = heights[module.pivot]
+	return result
+
+
+# Measure the real tiled centerline, including the gate lintels, rather
+# than counting the desired gates as if every prefab could be placed.
+static func uncovered(footprint: Dictionary, modules: Array[Dictionary]) -> Dictionary:
+	var result := perimeter(footprint)
+	for module in modules:
+		for point in _core(module["kind"]):
+			result.erase(module["pivot"] + _rotate(point, int(module["turns"])))
 	return result
 
 

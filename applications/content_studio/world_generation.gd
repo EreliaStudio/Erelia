@@ -374,6 +374,9 @@ func _visualize() -> void:
 	_flight._view.grab_focus()
 	var warnings: Array = scenario["terrain"].exterior.issues.duplicate()
 	warnings.append_array(scenario["roads"].issues)
+	var wall_warning := _wall_warning(scenario["overlay"], bool(scenario["configuration"].get("walls", true)))
+	if not wall_warning.is_empty():
+		warnings.append(wall_warning)
 	_finish("Fly around the generated world. Exact voxel chunks load around the camera." if warnings.is_empty() else " ".join(warnings))
 
 
@@ -499,7 +502,25 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 			if not _images.has("city"):
 				return
 		_tabs.current_tab = 2
-	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates. Natural assets use sampled proxies; exact voxels are available in Visualize. Use Visualize for exact chunk geometry." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, resolution.x, resolution.y, stride, overlay.parcels.size(), overlay.exits.size()])
+	var gate_count := 0
+	for module in overlay.wall_modules:
+		if module["kind"] == "gate":
+			gate_count += 1
+	var warning := _wall_warning(overlay, bool(configuration.get("walls", true)))
+	if not warning.is_empty():
+		warning = " | " + warning
+	_finish("%d × %d chunks | %d voxel height | %d × %d PNG | %d voxel sample stride | %d buildings | %d gates%s. Natural assets use sampled proxies; exact voxels are available in Visualize." % [terrain.dimensions.x / Chunk.SIDE, terrain.dimensions.z / Chunk.SIDE, terrain.dimensions.y, resolution.x, resolution.y, stride, overlay.parcels.size(), gate_count, warning])
+
+
+func _wall_warning(overlay: Overlay, enabled: bool) -> String:
+	if not enabled:
+		return ""
+	if overlay.wall_metrics.get("omitted", false):
+		return "No feasible wall enclosure."
+	var gaps := int(overlay.wall_metrics.get("open_perimeter_columns", 0))
+	if gaps > 0:
+		return "%d uncovered wall columns (%d reserved road columns)" % [gaps, int(overlay.wall_metrics["unframed_road_columns"])]
+	return ""
 
 
 func _add_proxies(parent: Node3D, sites: Dictionary, proxies: Dictionary, origin: Vector3) -> int:

@@ -160,16 +160,15 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			if routes.is_empty():
 				# Preserve viable access even when the hull needs a later road crossing.
 				routes = Access.plan(_columns, _bounds, elevation, route_sample, _road_height, compatible)
-			wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size(), "omitted": not simplified}
+			wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": 0, "omitted": not simplified}
 			if simplified:
-				if defer_walls:
-					_pending_enclosure = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline, "include_walls": include_walls}
-				elif include_walls:
-					_walls(content, level, routes, terrain.seed, outline)
+				_pending_enclosure = {"content": content, "level": level, "routes": routes, "seed": terrain.seed, "outline": outline, "urban": _columns.duplicate(), "include_walls": include_walls}
 			for route in routes:
 				_build_access(route)
 	spawn = Vector3(center.x + 0.5, elevation, center.y + 4.5)
 	_compile_columns()
+	if not defer_walls:
+		finish_walls({})
 
 
 # Compute the first Hall's actual access, never the currently saved town.
@@ -257,26 +256,88 @@ func finish_walls(roads: Dictionary) -> void:
 		return
 	var outline: Dictionary = _pending_enclosure["outline"]
 	var routes: Array[Dictionary] = _pending_enclosure["routes"]
-	var protected := roads.duplicate()
-	protected.merge(_access_columns, true)
-	var crossings := Access.road_crossings(outline, protected)
-	for crossing in crossings:
-		for i in range(routes.size() - 1, -1, -1):
-			var previous: Vector2i = routes[i]["point"]
-			var point: Vector2i = crossing["point"]
-			if previous.distance_squared_to(point) < 49:
-				routes.remove_at(i)
-		routes.append(crossing)
-	wall_metrics["gates"] = routes.size()
+	var corridors := _portal_corridors.duplicate()
+	corridors.merge(_local_roads(), true)
+	corridors.merge(roads, true)
+	# The road and street plan is already committed. Search only for a
+	# better horizontal enclosure; never move its streets or access pads.
+	var best := _wall_plan(outline, routes, corridors)
+	if not best["gaps"].is_empty():
+		var urban: Dictionary = _pending_enclosure["urban"]
+		for margin: int in [Enclosure.MARGIN, 6, 8, 10, 12, 16, 20, 24, 2, 0]:
+			for phase: Vector2i in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(0, 5), Vector2i(5, 5)]:
+				var candidate := Enclosure.plan(urban, _bounds, _sample, margin, phase)
+				if candidate.is_empty() or candidate == outline or not Walls.clear_of_structures(candidate, _structure_columns):
+					continue
+				var plan := _wall_plan(candidate, routes, corridors)
+				if plan["gaps"].size() < best["gaps"].size():
+					best = plan
+					outline = candidate
+				if best["gaps"].is_empty():
+					break
+			if best["gaps"].is_empty():
+				break
+	var modules: Array[Dictionary] = best["modules"]
+	var gaps: Dictionary = best["gaps"]
+	var gates: Dictionary = {}
+	for module in modules:
+		if module["kind"] == "gate":
+			gates[module["pivot"]] = true
+	var unframed := 0
+	for point in gaps:
+		if corridors.has(point):
+			unframed += 1
+	wall_metrics["corners"] = Enclosure.corners(outline)
+	wall_metrics["enclosed_area"] = outline.size()
+	wall_metrics["gates"] = gates.size()
+	wall_metrics["open_perimeter_columns"] = gaps.size()
+	wall_metrics["unframed_road_columns"] = unframed
+	# Keep logical road exits (including their original connection endpoints)
+	# distinct from physical gate prefabs. Report new actual wall crossings.
+	var exits_by_point: Dictionary = {}
+	for route in routes:
+		exits_by_point[route["point"]] = route
+	for crossing in best["crossings"]:
+		if not exits_by_point.has(crossing["point"]):
+			exits_by_point[crossing["point"]] = crossing
 	exits.clear()
+	for route in exits_by_point.values():
+		var point: Vector2i = route["point"]
+		var direction: Vector2i = route["direction"]
+		exits.append({"position": [point.x, int(route.get("elevation", elevation)), point.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"], "gate_planned": gates.has(point)})
+	if _pending_enclosure["include_walls"]:
+		_walls(_pending_enclosure["content"], int(_pending_enclosure["level"]), str(_pending_enclosure["seed"]), modules, corridors)
+		if not gaps.is_empty():
+			push_warning("Town wall has %d uncovered perimeter columns (%d reserved road columns); roads remain unobstructed." % [gaps.size(), unframed])
+	_pending_enclosure.clear()
+	_compile_columns()
+
+
+func _wall_plan(outline: Dictionary, routes: Array[Dictionary], corridors: Dictionary) -> Dictionary:
+	var crossings := Access.road_crossings(outline, corridors)
+	var candidates: Array[Dictionary] = []
 	for route in routes:
 		var point: Vector2i = route["point"]
 		var direction: Vector2i = route["direction"]
-		exits.append({"position": [point.x, int(route.get("elevation", elevation)), point.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"]})
-	if _pending_enclosure["include_walls"]:
-		_walls(_pending_enclosure["content"], int(_pending_enclosure["level"]), routes, str(_pending_enclosure["seed"]), outline, protected)
-	_pending_enclosure.clear()
-	_compile_columns()
+		if Access._edge(outline, point, direction, Vector2i(-direction.y, direction.x)):
+			candidates.append(route)
+	for crossing in crossings:
+		for i in range(candidates.size() - 1, -1, -1):
+			if candidates[i]["point"].distance_squared_to(crossing["point"]) < 49:
+				candidates.remove_at(i)
+		candidates.append(crossing)
+	var blocked := corridors.duplicate()
+	for route in candidates:
+		var gate: Vector2i = route["point"]
+		var direction: Vector2i = route["direction"]
+		var side := Vector2i(-direction.y, direction.x)
+		for depth in range(-2, 3):
+			for offset in range(-2, 3):
+				var point := gate + direction * depth + side * offset
+				if not blocked.has(point):
+					blocked[point] = true
+	var modules := Walls.plan(outline, candidates, _bounds, _road_height, elevation, _structure_columns, blocked)
+	return {"modules": modules, "gaps": Walls.uncovered(outline, modules), "crossings": crossings}
 
 
 # Road columns retain their natural surface, including terrace passages.
@@ -337,25 +398,8 @@ func _entry_path(prefab: Dictionary, lot: Rect2i, height: int) -> void:
 	_ground(Rect2i(door.x - 1, lot.position.y, 3, maxi(1, door.y - lot.position.y + 1)), "voxels/dirt-block.json", height)
 
 
-func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: String, outline: Dictionary, roads: Dictionary = {}) -> void:
+func _walls(content: Dictionary, level: int, seed: String, modules: Array[Dictionary], corridors: Dictionary) -> void:
 	var choices: Dictionary = content["data"]["walls"][level - 1]
-	var protected: Dictionary = {}
-	for route in routes:
-		var gate: Vector2i = route["point"]
-		var direction: Vector2i = route["direction"]
-		var side := Vector2i(-direction.y, direction.x)
-		if not Access._edge(outline, gate, direction, side):
-			continue
-		for depth in range(-2, 3):
-			for offset in range(-2, 3):
-				protected[gate + direction * depth + side * offset] = true
-	var corridors := _portal_corridors.duplicate()
-	corridors.merge(_local_roads(), true)
-	corridors.merge(roads, true)
-	var blocked := corridors.duplicate()
-	blocked.merge(protected)
-	var modules := Walls.plan(outline, routes, _bounds, _road_height, elevation, _structure_columns, blocked)
-	var uncovered := Walls.perimeter(outline)
 	var stone: int = _codes["voxels/stone-block.json"]
 	for module in modules:
 		var kind: String = module["kind"]
@@ -363,8 +407,6 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 		var reference := Definition.choose(choices[kind], seed, "wall:" + kind + ":" + str(pivot))
 		var height: int = module["height"]
 		var origin := Vector3i(pivot.x, height, pivot.y)
-		for point in Walls._core(kind):
-			uncovered.erase(pivot + Walls._rotate(point, int(module["turns"])))
 		for column in Walls.module_columns(kind, pivot, int(module["turns"])):
 			_wall_columns[column] = true
 		wall_modules.append({"kind": kind, "position": [pivot.x, pivot.y], "turns": module["turns"], "prefab": reference, "elevation": height})
@@ -374,18 +416,15 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			if not _bounds.has_point(column):
 				continue
 			# The planner rejected any module overlapping a structure.
-			if kind != "gate" and protected.has(column):
-				continue
 			if corridors.has(column):
 				if kind != "gate" or point.y < int(corridors[column]["height"]) + 4:
 					continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
 			# The initial wall representation only supports actual void.
 			# Adjacent modules may step abruptly to their own ground height.
-			if code != 0 and point.y == height and not protected.has(column) and not corridors.has(column):
+			if code != 0 and point.y == height and not corridors.has(column):
 				_wall_support(column, height, stone)
 			_cell(point, code)
-	wall_metrics["open_perimeter_columns"] = uncovered.size()
 
 
 func _reserve_area(area: Rect2i) -> void:

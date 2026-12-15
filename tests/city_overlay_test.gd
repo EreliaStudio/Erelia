@@ -30,6 +30,12 @@ func _initialize() -> void:
 	if not _protected_perimeter():
 		_fail("wall modules must not intersect reserved structures")
 		return
+	if not _framed_crossings():
+		_fail("physical gate coverage and explicit impossible crossings")
+		return
+	if not _enclosure_repair():
+		_fail("wall enclosure can move away from a wide junction without moving the road")
+		return
 	if not _distributed_access():
 		_fail("multiple distributed gates and non-overlapping routes")
 		return
@@ -315,6 +321,89 @@ func _protected_perimeter() -> bool:
 			if gate_obstacle.has(column) or column == Vector2i(30, 10):
 				return false
 	return not open_gate.is_empty()
+
+
+func _framed_crossings() -> bool:
+	var footprint: Dictionary = {}
+	for z in range(10, 70):
+		for x in range(10, 70):
+			footprint[Vector2i(x, z)] = true
+	var bounds := Rect2i(0, 0, 96, 96)
+	var roads: Dictionary = {}
+	for z in range(4, 76):
+		for x in range(24, 29):
+			roads[Vector2i(x, z)] = {"height": 20, "orientation": -1}
+		for x in range(48, 51):
+			roads[Vector2i(x, z)] = {"height": 20, "orientation": -1}
+	var crossings := Access.road_crossings(footprint, roads)
+	if crossings.size() != 4:
+		return false
+	var flat := func(_p: Vector2i) -> int: return 20
+	var modules := Walls.plan(footprint, crossings, bounds, flat, 20, {}, roads)
+	var count := 0
+	for module in modules:
+		if module.kind == "gate":
+			count += 1
+		else:
+			for column in Walls.module_columns(module.kind, module.pivot, int(module.turns)):
+				if roads.has(column):
+					return false
+	if count != 4 or not Walls.uncovered(footprint, modules).is_empty():
+		return false
+	var before := roads.duplicate(true)
+	# Extend one road into a gate pillar; this gate cannot fit intact.
+	roads[Vector2i(23, 10)] = {"height": 20, "orientation": -1}
+	var widened := Walls.plan(footprint, crossings, bounds, flat, 20, {}, roads)
+	var gaps := Walls.uncovered(footprint, widened)
+	if not gaps.has(Vector2i(26, 10)):
+		return false
+	for module in widened:
+		if module.kind == "gate" and module.pivot == Vector2i(26, 10):
+			return false
+	for point in before:
+		if roads[point] != before[point]:
+			return false
+	# A raised lane at a crossing must not erase the prefab's lintel.
+	roads = before.duplicate(true)
+	roads[Vector2i(25, 10)]["height"] = 21
+	var raised := Walls.plan(footprint, crossings, bounds, flat, 20, {}, roads)
+	for module in raised:
+		if module.kind == "gate" and module.pivot == Vector2i(26, 10):
+			return false
+	return Walls.uncovered(footprint, raised).has(Vector2i(26, 10))
+
+
+func _enclosure_repair() -> bool:
+	var urban: Dictionary = {}
+	for z in range(32, 54):
+		for x in range(32, 54):
+			urban[Vector2i(x, z)] = {"height": 20}
+	var bounds := Rect2i(0, 0, 128, 128)
+	var sample := func(_x: int, _z: int) -> Dictionary: return {"height": 20, "bottom": 8}
+	var outline := Enclosure.plan(urban, bounds, sample)
+	var edge := 0
+	for point: Vector2i in outline:
+		if point.y == 42:
+			edge = maxi(edge, point.x)
+	var roads: Dictionary = {}
+	# This junction is too wide precisely at the initial wall. Either
+	# approach narrows to five lanes, so a nearby straight gate can fit.
+	for x in range(48, 120):
+		var radius := 4 if absi(x - edge) <= 2 else 2
+		for z in range(42 - radius, 43 + radius):
+			roads[Vector2i(x, z)] = {"height": 20, "orientation": -1}
+	var before := roads.duplicate(true)
+	var overlay := Overlay.new()
+	overlay._bounds = bounds
+	overlay._dimensions = Vector3i(128, 64, 128)
+	overlay._sample = sample
+	overlay.elevation = 20
+	var no_routes: Array[Dictionary] = []
+	if overlay._wall_plan(outline, no_routes, roads)["gaps"].is_empty():
+		return false
+	overlay._pending_enclosure = {"outline": outline, "routes": no_routes, "urban": urban, "include_walls": false}
+	overlay.finish_walls(roads)
+	return roads == before and overlay.wall_metrics["open_perimeter_columns"] == 0 and overlay.wall_metrics["gates"] > 0 and overlay.wall_metrics["enclosed_area"] != outline.size()
 
 
 func _distributed_access() -> bool:

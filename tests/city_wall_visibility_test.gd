@@ -124,6 +124,22 @@ func _compare_layout(walled: Overlay, open_town: Overlay) -> String:
 		return "street connectivity or access changed"
 	if walled.road_footprint() != open_town.road_footprint() or walled.growth_history() != open_town.growth_history():
 		return "road profiles or saved history changed"
+	if walled.wall_metrics != open_town.wall_metrics:
+		return "wall diagnostics depend on visibility"
+	var gates: Dictionary = {}
+	for module in walled.wall_modules:
+		if module.kind == "gate":
+			gates[Vector2i(module.position[0], module.position[1])] = true
+	var planned: Dictionary = {}
+	for exit in walled.exits:
+		if exit.get("gate_planned", false):
+			planned[Vector2i(exit.position[0], exit.position[2])] = true
+	if planned.size() != int(walled.wall_metrics.get("gates", 0)):
+		return "gate diagnostics disagree with the planned prefabs"
+	# Visibility may be toggled off during the repeated-toggle test.
+	# In that case the planned gates remain, but no prefab is emitted.
+	if not walled.wall_modules.is_empty() and gates != planned:
+		return "visible gate metadata claims a missing prefab"
 	return ""
 
 
