@@ -5,6 +5,7 @@ const Prefab = preload("res://shared/voxel/prefab.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Config = preload("res://shared/world_config.gd")
+const ApproachCases = preload("res://tests/portal_approach_cases.gd")
 
 
 func _initialize() -> void:
@@ -184,6 +185,10 @@ func _run() -> void:
 	var custom_triggers: Array[String] = ["voxels/custom-portal.json"]
 	if not Portal.validate_prefab(tagged, custom_triggers).is_empty():
 		_fail("custom tagged trigger voxel")
+		return
+	var approach_error := ApproachCases.run(prefab)
+	if not approach_error.is_empty():
+		_fail(approach_error)
 		return
 	print("PORTAL_LAYOUT_TEST_PASSED")
 	quit()
