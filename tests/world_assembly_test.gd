@@ -37,7 +37,7 @@ func _run() -> void:
 		_fail("wall visibility changes road profiles, topology or saved history")
 		return
 	var terrain = active.terrain
-	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals or initial.terrain.portal_approach_columns != terrain.portal_approach_columns:
+	if not initial.roads.columns.is_empty() or initial.terrain.exterior.sites != terrain.exterior.sites or initial.terrain.portals != terrain.portals or initial.terrain.portal_approach_columns != terrain.portal_approach_columns or initial.terrain.portal_approach_routes != terrain.portal_approach_routes:
 		_fail("unstable sites or initial roads")
 		return
 	if terrain.exterior.links.size() != 4 or terrain.exterior.sites.size() != 7 or not terrain.exterior.issues.is_empty():
@@ -59,6 +59,9 @@ func _run() -> void:
 		if footprint.intersects(airport_pad):
 			_fail("five-wide airport approach overlaps the airport footprint")
 			return
+		if not _walkable_landing(active, airport_pad, site["origin"].y):
+			_fail("actual airport landing voxels obstruct movement")
+			return
 		for z in range(airport_pad.position.y, airport_pad.end.y):
 			for x in range(airport_pad.position.x, airport_pad.end.x):
 				var column: Dictionary = sample.call(x, z)
@@ -76,6 +79,9 @@ func _run() -> void:
 		var pad := Rect2i(access - Vector2i(2, 2), Vector2i(5, 5))
 		if not portal["access_area"].encloses(pad) or portal["footprint"].intersects(pad):
 			_fail("portal road access must be outside its prefab")
+			return
+		if not _walkable_landing(active, pad, portal["origin"].y):
+			_fail("actual portal landing voxels obstruct movement")
 			return
 		for z in range(pad.position.y, pad.end.y):
 			for x in range(pad.position.x, pad.end.x):
@@ -219,6 +225,22 @@ func _island_network(scenario: Dictionary) -> bool:
 		if island == 0 or not trees.has(island) or not reached.has(island):
 			return false
 	return reached.size() == 3
+
+
+func _walkable_landing(scenario: Dictionary, pad: Rect2i, height: int) -> bool:
+	var chunks: Dictionary = {}
+	for z in range(pad.position.y, pad.end.y):
+		for x in range(pad.position.x, pad.end.x):
+			for y in range(height - 1, height + 2):
+				var point := Vector3i(x, y, z)
+				var key := Chunk.coordinate(Vector3(point))
+				if not chunks.has(key):
+					var patch: Dictionary = scenario.overlay.patches.get(key, {})
+					chunks[key] = Overlay.apply(scenario.terrain.generate(key, Callable(), patch.get("reserved", {})), key, patch)
+				var code := Chunk.cell(chunks[key], point - key * Chunk.SIDE)
+				if (y == height - 1 and code == 0) or (y >= height and code != 0):
+					return false
+	return true
 
 
 func _code(scenario: Dictionary, point: Vector3i) -> int:
