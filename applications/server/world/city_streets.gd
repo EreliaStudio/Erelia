@@ -7,7 +7,12 @@ const HALF_WIDTH := 2
 
 # Each street ring is horizontal at its parcel level. Links are straight
 # flights of consecutive stair rows, with flat landings on either side.
-static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample: Callable) -> Dictionary:
+static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample: Callable, reserved: Dictionary = {}) -> Dictionary:
+	var constraints: Dictionary = {}
+	for point: Vector2i in reserved:
+		var profile: Dictionary = reserved[point]
+		var orientation := int(profile["orientation"])
+		constraints[point] = {"height": profile["height"], "shape": "flat" if orientation < 0 else "slope", "orientation": maxi(0, orientation), "linked": true}
 	var columns: Dictionary = {}
 	var owners: Dictionary = {}
 	var links: Array[Dictionary] = []
@@ -17,6 +22,8 @@ static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample
 			for x in range(region.position.x, region.end.x):
 				var point := Vector2i(x, z)
 				if _inside_lot(point, lots):
+					continue
+				if constraints.has(point) and (constraints[point]["height"] != levels[lot] or constraints[point]["shape"] != "flat"):
 					continue
 				var distance := point.distance_squared_to(point.clamp(lot.position, lot.end - Vector2i.ONE))
 				if owners.has(point) and distance >= int(owners[point]):
@@ -31,9 +38,11 @@ static func plan(lots: Array[Rect2i], levels: Dictionary, bounds: Rect2i, sample
 	while not remaining.is_empty():
 		var best: Dictionary = {}
 		var target := Rect2i()
+		var profiles := columns.duplicate()
+		profiles.merge(constraints, true)
 		for a in connected:
 			for b in remaining:
-				var candidate := _link(a, b, levels, lots, bounds, sample, columns)
+				var candidate := _link(a, b, levels, lots, bounds, sample, profiles)
 				if not candidate.is_empty() and (best.is_empty() or int(candidate["score"]) < int(best["score"])):
 					best = candidate
 					target = b
