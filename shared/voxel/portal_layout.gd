@@ -217,8 +217,8 @@ static func _arrival_exit_clear(prefab: Dictionary, arrival: Vector3i, direction
 		cells[Prefab.coordinate(cell["position"])] = cell["voxel"]
 	var point := arrival
 	while point.x >= 0 and point.x < size.x and point.z >= 0 and point.z < size.z:
-		var floor: String = cells.get(point - Vector3i.UP, "")
-		if floor == Prefab.AIR or floor in trigger_refs:
+		var floor_reference: String = cells.get(point - Vector3i.UP, "")
+		if floor_reference == Prefab.AIR or floor_reference in trigger_refs:
 			return false
 		for y in range(CLEARANCE):
 			if cells.get(point + Vector3i.UP * y, Prefab.AIR) != Prefab.AIR:
