@@ -83,13 +83,14 @@ func _build_layout(snapshot: Dictionary) -> Dictionary:
 			portal_anchor = CityOverlay.new().initial_portal_anchor(terrain, content)
 			if portal_anchor.has("error"):
 				return portal_anchor
-		overlay = CityOverlay.new()
-		overlay.compose(terrain, content, snapshot["state"], true, true)
 	error = terrain.assemble(_root, snapshot["config"], snapshot["previous"], snapshot["following"], snapshot["city"], true, portal_anchor)
 	for issue in terrain.exterior.issues:
 		push_warning(issue)
 	if not error.is_empty():
 		return {"error": error}
+	if snapshot["city"]:
+		overlay = CityOverlay.new()
+		overlay.compose(terrain, content, snapshot["state"], true, true)
 	if snapshot["open"] or not snapshot["events"].is_empty() or (overlay != null and not overlay.parcels.is_empty()):
 		if overlay == null:
 			overlay = CityOverlay.new()
