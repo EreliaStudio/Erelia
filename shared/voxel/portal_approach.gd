@@ -77,27 +77,30 @@ func connect(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -
 		obstacles.append(first["footprint"])
 		_set_landing(landings, first["access"], first["origin"].y, 2)
 	var existing: Dictionary = prior.get("columns", {}).duplicate()
+	var routes: Array = prior.get("routes", []).duplicate()
 	# A second portal may obstruct the first proof. Replan that proof
 	# around both envelopes instead of rejecting an otherwise valid pair.
 	if not first.is_empty() and not _compatible(existing, footprint, landings):
 		existing.clear()
+		routes.clear()
 	if not first.is_empty() and existing.is_empty():
-		if not _connect_site(first, obstacles, landings, existing):
+		if not _connect_site(first, obstacles, landings, existing, routes):
 			return {}
-	if not _connect_site(site, obstacles, landings, existing):
+	if not _connect_site(site, obstacles, landings, existing, routes):
 		return {}
-	return {"columns": existing}
+	return {"columns": existing, "routes": routes}
 
 
-func _connect_site(site: Dictionary, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary) -> bool:
+func _connect_site(site: Dictionary, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary, routes: Array) -> bool:
 	var island := _island(site["access"])
-	var anchor := _reachable_anchor(island, obstacles, landings, existing)
+	var anchor := _reachable_anchor(island, obstacles, landings, existing, routes)
 	if anchor.is_empty():
 		return false
 	var result := _route(site["access"], anchor["point"], WIDTH, island, obstacles, landings, existing)
 	if result.is_empty():
 		return false
 	existing.merge(result["columns"])
+	routes.append({"centers": result["centers"], "width": WIDTH})
 	return true
 
 
@@ -114,7 +117,7 @@ static func _compatible(columns: Dictionary, footprint: Rect2i, landings: Dictio
 
 # Only the authored, paired airport sites may connect islands. Every parent
 # endpoint must have a physical local route to the already reachable anchor.
-func _reachable_anchor(island: int, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary) -> Dictionary:
+func _reachable_anchor(island: int, obstacles: Array[Rect2i], landings: Dictionary, existing: Dictionary, routes: Array) -> Dictionary:
 	if island == 0:
 		return {"point": _root}
 	if not _parents.has(island):
@@ -123,13 +126,14 @@ func _reachable_anchor(island: int, obstacles: Array[Rect2i], landings: Dictiona
 	var parent: Vector2i = pair["parent"]["access"]
 	var child: Vector2i = pair["child"]["access"]
 	var parent_island := _island(parent)
-	var anchor := _reachable_anchor(parent_island, obstacles, landings, existing)
+	var anchor := _reachable_anchor(parent_island, obstacles, landings, existing, routes)
 	if anchor.is_empty():
 		return {}
 	var route := _route(parent, anchor["point"], 3, parent_island, obstacles, landings, existing)
 	if route.is_empty():
 		return {}
 	existing.merge(route["columns"])
+	routes.append({"centers": route["centers"], "width": 3})
 	return {"point": child}
 
 
