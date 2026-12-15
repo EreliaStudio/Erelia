@@ -80,6 +80,8 @@ static func road_crossings(footprint: Dictionary, roads: Dictionary) -> Array[Di
 				continue
 			if not roads.has(point - direction) or not roads.has(point + direction):
 				continue
+			if not roads.has(point + side) or not roads.has(point - side):
+				continue
 			if roads.has(point + side * 3) or roads.has(point - side * 3):
 				continue
 			var height := int(roads[point]["height"])

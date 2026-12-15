@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Layout = preload("res://applications/server/world/city_layout.gd")
+const Access = preload("res://applications/server/world/city_access.gd")
+const Roads = preload("res://shared/voxel/road_network.gd")
 
 
 func _initialize() -> void:
@@ -68,6 +70,25 @@ func _initialize() -> void:
 	var sample := func(x: int, _z: int) -> Dictionary: return {"height": 0 if x < 32 else 48}
 	if Layout.preparation_cost(Rect2i(0, 0, 32, 32), sample, 48) <= Layout.preparation_cost(Rect2i(32, 0, 32, 32), sample, 48):
 		_fail("prefer solid terrain over void")
+		return
+	var footprint: Dictionary = {}
+	for z in range(16):
+		for x in range(16):
+			footprint[Vector2i(x, z)] = true
+	var road := Roads.new()
+	for z in range(6, 11):
+		for x in range(12, 21):
+			road.columns[Vector2i(x, z)] = {"height": 20, "orientation": -1, "base": 19, "natural": 20}
+	var gates := Access.road_crossings(footprint, road.columns)
+	if gates.size() != 1 or gates[0]["point"] != Vector2i(15, 8) or gates[0]["direction"] != Vector2i.RIGHT:
+		_fail("center the gate on the existing five-wide road")
+		return
+	road.routes.append({"id": "town", "width": 5, "centers": [Vector2i(12, 8), Vector2i(20, 8)]})
+	road._trees[0] = [Vector2i(12, 8), Vector2i(20, 8)]
+	var restored := Roads.new()
+	restored._restore(JSON.parse_string(JSON.stringify(road._snapshot())))
+	if restored._snapshot() != road._snapshot():
+		_fail("preserve road profiles and route topology across save and load")
 		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)

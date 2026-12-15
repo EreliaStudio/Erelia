@@ -127,16 +127,19 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 # The saved road geometry is independent of the current wall generation.
 func road_footprint() -> Dictionary:
 	var result := exterior_roads.duplicate()
+	for row in road_snapshot.get("profiles", []):
+		result[Vector2i(int(row[0]), int(row[1]))] = true
 	result.merge(_local_roads(), true)
 	return result
 
 
 func _local_roads() -> Dictionary:
-	var result := _access_columns.duplicate()
+	var result: Dictionary = {}
 	for point: Vector2i in _columns:
 		var profile: Dictionary = _columns[point]
 		if profile.has("shape") or int(profile["code"]) == int(_codes["voxels/dirt-block.json"]):
 			result[point] = profile
+	result.merge(_access_columns, true)
 	return result
 
 
@@ -180,6 +183,11 @@ func finish_walls(roads: Dictionary) -> void:
 				routes.remove_at(i)
 		routes.append(crossing)
 	wall_metrics["gates"] = routes.size()
+	exits.clear()
+	for route in routes:
+		var point: Vector2i = route["point"]
+		var direction: Vector2i = route["direction"]
+		exits.append({"position": [point.x, int(route.get("elevation", elevation)), point.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"]})
 	_walls(_pending_walls["content"], int(_pending_walls["level"]), routes, str(_pending_walls["seed"]), outline, protected)
 	_pending_walls.clear()
 	_compile_columns()

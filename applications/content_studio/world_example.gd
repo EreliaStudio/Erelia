@@ -117,7 +117,7 @@ static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, s
 			roads.build(terrain, overlay, events, options.get("portal", "Closed") == "Open")
 		else:
 			terrain.exterior.apply_airports(overlay, events)
-		overlay.finish_walls({})
+	overlay.finish_walls({})
 	return {"terrain": terrain, "overlay": overlay, "state": state, "catalog": catalog, "seed": terrain.seed, "roads": roads}
 
 
