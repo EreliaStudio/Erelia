@@ -54,6 +54,8 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_dimensions = terrain.dimensions
 	_codes = terrain.codes
 	_bounds = Rect2i(0, 0, _dimensions.x, _dimensions.z)
+	var proof: Dictionary = terrain.portal_approach_columns
+	var compatible := func(route: Dictionary) -> bool: return Access.compatible_profiles(route, proof)
 	var initial: Vector3 = terrain.spawn()
 	var hall := Layout.hall_site(_bounds, Vector2i(floori(initial.x), floori(initial.z)))
 	spawn = initial
@@ -90,7 +92,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_entry_path(prefab, lot, int(_parcel_levels[lot]))
 			_place(prefab, lot, id, interactions.get(id, {}), int(_parcel_levels[lot]))
 		if lots.size() == 1:
-			var access := Access.plan(_columns, _bounds, elevation, _sample, _road_height)
+			var access := Access.plan(_columns, _bounds, elevation, _sample, _road_height, compatible)
 			var front := Vector2i(hall.get_center().x, hall.position.y)
 			access.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.point.distance_squared_to(front) < b.point.distance_squared_to(front))
 			if not access.is_empty():
@@ -111,7 +113,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 					var candidate := Enclosure.plan(_columns, _bounds, _sample, margin, phase)
 					if candidate.is_empty():
 						continue
-					var access := Access.plan_enclosure(candidate, _columns, _bounds, _sample)
+					var access := Access.plan_enclosure(candidate, _columns, _bounds, _sample, compatible)
 					if outline.is_empty():
 						outline = candidate
 					if access.is_empty():
@@ -124,7 +126,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			var simplified := not outline.is_empty()
 			if routes.is_empty():
 				# Preserve viable access even when the hull needs a later road crossing.
-				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height)
+				routes = Access.plan(_columns, _bounds, elevation, _sample, _road_height, compatible)
 			wall_metrics = {"raw_corners": Enclosure.corners(_columns), "corners": Enclosure.corners(outline), "urban_area": _columns.size(), "enclosed_area": outline.size(), "simplified": simplified, "gates": routes.size(), "omitted": not simplified}
 			if simplified:
 				if defer_walls:
