@@ -137,6 +137,38 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_compile_columns()
 
 
+# Compute the first Hall's actual access, never the currently saved town.
+# Server and Studio use this same immutable target for portal placement.
+static func initial_portal_anchor(terrain: RefCounted, content: Dictionary) -> Dictionary:
+	var initial: Vector3 = terrain.spawn()
+	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
+	var hall := Layout.hall_site(bounds, Vector2i(floori(initial.x), floori(initial.z)))
+	if not hall.has_area():
+		return {"error": "World is too small for a town."}
+	var state := State.set_level(State.initial(), content["data"], hall, bounds, Definition.HALL, 1)
+	if state.has("error"):
+		return state
+	var overlay := new()
+	overlay.compose(terrain, content, state["state"], false, true)
+	if overlay.exits.is_empty():
+		return {"error": "No supported first Guild Hall road approach."}
+	var gate: Dictionary = overlay.exits[0]
+	var point := Vector2i(gate["position"][0], gate["position"][2])
+	var direction := Vector2i(gate["direction"][0], gate["direction"][1])
+	var endpoint := point + direction * int(gate["length"])
+	var landings: Dictionary = {}
+	var slopes: Dictionary = {}
+	var dirt: int = terrain.codes["voxels/dirt-block.json"]
+	var profiles := overlay.exterior_access_profiles()
+	for p: Vector2i in profiles:
+		var profile: Dictionary = profiles[p]
+		if int(profile["code"]) == dirt:
+			landings[p] = int(profile["height"])
+		else:
+			slopes[p] = true
+	return {"point": endpoint, "obstacles": [hall], "landings": landings, "slopes": slopes}
+
+
 # The saved road geometry is independent of the current wall generation.
 func road_footprint() -> Dictionary:
 	var result := exterior_roads.duplicate()
