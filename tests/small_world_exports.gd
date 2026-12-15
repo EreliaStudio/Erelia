@@ -3,6 +3,7 @@ extends SceneTree
 const Studio = preload("res://applications/content_studio/studio.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const RoadChecks = preload("res://tests/road_network_checks.gd")
 const OUTPUT := "res://build/small-world-exports/"
 
 
@@ -65,6 +66,11 @@ func _run() -> void:
 		if scenario["overlay"].patches.is_empty() == bool(item["city"]):
 			_fail("city option mismatch")
 			return
+		if item["id"] == "16x32-highlands":
+			var approach_error := _check_highland_approaches(terrain)
+			if not approach_error.is_empty():
+				_fail(str(item["id"]) + ": " + approach_error)
+				return
 		if metadata_only:
 			var sampler := terrain.column_sampler(false)
 			var heights: Array[int] = []
@@ -128,6 +134,33 @@ func _run() -> void:
 		return
 	print("SMALL_WORLD_EXPORTS_PASSED")
 	quit(0)
+
+
+func _check_highland_approaches(terrain: Terrain) -> String:
+	# The default first-world preview requires a forward portal and its
+	# complete five-wide ground approach, not just successful composition.
+	if terrain.portals.size() != 1 or terrain.portals[0]["id"] != "forward":
+		return "missing forward progression portal"
+	var portal: Dictionary = terrain.portals[0]
+	var access: Vector2i = portal["access"]
+	var direction: Vector2i = portal["direction"]
+	var height: int = portal["origin"].y
+	var columns := terrain.portal_approach_columns
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var profile: Dictionary = columns.get(access + Vector2i(x, z), {})
+			if profile.get("height", -1) != height or profile.get("orientation", -2) != -1:
+				return "incomplete highland portal landing"
+	var connected := false
+	for route: Dictionary in terrain.portal_approach_routes:
+		if route["width"] != 5 or not RoadChecks.route_geometry(route, columns):
+			return "invalid highland portal approach geometry"
+		var centers: Array = route["centers"]
+		if centers.front() == access and centers[1] - access == direction:
+			connected = true
+		elif centers.back() == access and centers[centers.size() - 2] - access == direction:
+			connected = true
+	return "" if connected else "missing road connection at the portal entrance"
 
 
 func _fail(reason: String) -> void:
