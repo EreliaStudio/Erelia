@@ -84,7 +84,7 @@ unresolved connections. It never substitutes a bridge.
 
 Main roads are five cells wide and branches three. Flat surfaces change from
 dirt to stone at Guild Hall level two. The server rebuilds the overlay from
-the saved city, unlocked Worlds and ordered site events. Locked exits reserve their future profiles when a branch is needed.
+the saved city, unlocked Worlds and ordered site events. Camp roads are built from the beginning, without marking camps complete. Minor and Grand Dungeon branches are added only after their own completion events. Remote camps connect to their local road tree; this does not activate airport transport or build roads across the void. Locked exits reserve their future profiles when a branch is needed.
 Only the shared prefix up to the last active junction is published. A change
 to the town gates can still move a branch. The live server prepares world metadata on a worker from a private
 state snapshot; reciprocal layouts must be ready before entry or transfer.
