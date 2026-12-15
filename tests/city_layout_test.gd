@@ -6,6 +6,7 @@ const Walls = preload("res://applications/server/world/city_walls.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
 const Roads = preload("res://shared/voxel/road_network.gd")
+const Route = preload("res://shared/voxel/road_route.gd")
 
 
 func _initialize() -> void:
@@ -154,8 +155,52 @@ func _initialize() -> void:
 	if restored._snapshot() != road._snapshot():
 		_fail("preserve road profiles and route topology across save and load")
 		return
+	if not _road_landings():
+		_fail("town access must provide a complete supported road landing")
+		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)
+
+
+func _road_landings() -> bool:
+	var bounds := Rect2i(0, 0, 48, 48)
+	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 20, "bottom": 2}
+	var center := Vector2i(24, 24)
+	if not Access._road_landing({}, bounds, flat, center, 20):
+		return false
+	# All 25 columns matter, including corners outside the old two rows.
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var bad := center + Vector2i(x, z)
+			var hole := func(px: int, pz: int) -> Dictionary:
+				return {"height": 0, "bottom": 0} if Vector2i(px, pz) == bad else flat.call(px, pz)
+			if Access._road_landing({}, bounds, hole, center, 20):
+				return false
+	var raised := func(_x: int, _z: int) -> Dictionary: return {"height": 23, "bottom": 2}
+	if not Access._road_landing({}, bounds, raised, center, 20) or Access._road_landing({}, bounds, raised, center, 19):
+		return false
+	var shallow := func(_x: int, _z: int) -> Dictionary: return {"height": 22, "bottom": 20}
+	if Access._road_landing({}, bounds, shallow, center, 20) or Access._road_landing({}, bounds, flat, Vector2i(1, 24), 20):
+		return false
+	if Access._road_landing({center + Vector2i(2, 2): true}, bounds, flat, center, 20):
+		return false
+	# Exercise the access planner, and verify its selected landing with
+	# the actual detailed five-wide road planner at every orientation.
+	for direction: Vector2i in Access.DIRECTIONS:
+		var access := Access._route({}, bounds, 17, flat, center, direction)
+		if access.is_empty():
+			return false
+		var endpoint := center + direction * int(access["length"])
+		var planner := Route.new()
+		for p: Vector2i in access["columns"]:
+			var profile: Dictionary = access["columns"][p]
+			if profile["shape"] == "flat":
+				planner.landings[p] = int(profile["height"])
+		var blocked := func(p: Vector2i) -> bool:
+			return access["columns"].has(p) and access["columns"][p]["shape"] != "flat"
+		if planner.plan(Vector3i(48, 48, 48), flat, endpoint, endpoint, 5, blocked).has("error"):
+			return false
+	return true
 
 
 func _fail(message: String) -> void:
