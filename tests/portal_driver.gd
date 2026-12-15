@@ -99,8 +99,22 @@ func move_to(target: Vector3) -> bool:
 
 # These are test-fixture clearances for the authored rectangular frame,
 # including the capsule radius. This is not the procedural road planner.
-static func exclusion(entry: Vector2) -> Rect2:
-	return Rect2(entry - Vector2(3.5, 1.25), Vector2(7.0, 2.5))
+static func horizontal_normal(entry: Vector3, arrival: Vector3) -> Vector2:
+	return Vector2(entry.x - arrival.x, entry.z - arrival.z).normalized()
+
+
+static func exclusion(entry: Vector2, normal: Vector2) -> Rect2:
+	var size := Vector2(2.5, 7.0) if absf(normal.x) > absf(normal.y) else Vector2(7.0, 2.5)
+	return Rect2(entry - size * 0.5, size)
+
+
+static func retreat_point(entry: Vector3, arrival: Vector3, current: Vector3) -> Vector3:
+	var normal := horizontal_normal(entry, arrival)
+	var offset := Vector2(current.x - entry.x, current.z - entry.z)
+	if offset.dot(normal) <= 0.0:
+		return arrival
+	# Reflect the arrival marker across the frame on the rear side.
+	return Vector3(2.0 * entry.x - arrival.x, arrival.y, 2.0 * entry.z - arrival.z)
 
 
 static func _clear_segment(from: Vector2, to: Vector2, obstacles: Array[Rect2]) -> bool:
@@ -147,15 +161,11 @@ func approach(destination: String) -> bool:
 	var obstacles: Array[Rect2] = []
 	for placed: Dictionary in portals:
 		var entry := point(placed["entry"])
-		var rect := exclusion(Vector2(entry.x, entry.z))
+		var placed_arrival := point(placed["arrival"])
+		var rect := exclusion(Vector2(entry.x, entry.z), horizontal_normal(entry, placed_arrival))
 		obstacles.append(rect)
 		if rect.has_point(Vector2(position.x, position.z)):
-			var exit_point := point(placed["arrival"])
-			# From the rear of a frame, retreat to the rear rather than
-			# cross its trigger a second time.
-			if position.z > entry.z + 0.5:
-				exit_point = entry + Vector3(0, 0, 2)
-			if not await move_to(exit_point):
+			if not await move_to(retreat_point(entry, placed_arrival, position)):
 				return false
 	if position.distance_to(arrival) < 0.4:
 		return true
@@ -177,11 +187,11 @@ func traverse(destination: String, expected_error: String = "") -> bool:
 	var source := world
 	var item := portal(destination)
 	var entry := point(item["entry"])
-	var normal := (entry - point(item["arrival"])).normalized()
+	var normal := horizontal_normal(entry, point(item["arrival"]))
 	last_error = ""
 	var deadline := Time.get_ticks_msec() + 15000
 	while world == source and last_error.is_empty() and Time.get_ticks_msec() < deadline:
-		input(Vector2(normal.x, normal.z))
+		input(normal)
 		await _tree.create_timer(0.10).timeout
 	if not expected_error.is_empty():
 		input(Vector2.ZERO)

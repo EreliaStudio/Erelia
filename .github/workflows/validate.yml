@@ -172,8 +172,6 @@ jobs:
           "$GODOT" --headless --script tests/city_commands_test.gd 2>&1 | tee city-commands.log
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
-      - name: Test physical traversal through locked and unlocked portals
-        run: python3 tests/run_network.py "$GODOT" --portal-only
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Assert no automatic evidence images
@@ -188,6 +186,41 @@ jobs:
               exit 1
             fi
           fi
+  portals:
+    name: Portal physics and network regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+        id: setup
+      - name: Test physical portal motion for all prefab orientations
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/portal_motion_test.gd 2>&1 | tee portal-motion.log
+          grep -q "PORTAL_MOTION_TEST_PASSED cases=12" portal-motion.log
+          test "$(grep -c '^PORTAL_MOTION_CASE_PASSED ' portal-motion.log)" -eq 12
+          if grep -E "SCRIPT ERROR|Parse Error" portal-motion.log; then exit 1; fi
+      - name: Test physical traversal through locked and unlocked portals
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          python3 tests/run_network.py "$GODOT" --portal-only 2>&1 | tee portal-network.log
+          grep -q '^PORTAL_NETWORK_MATRIX_PASSED cases=4$' portal-network.log
+          test "$(grep -c '^PORTAL_NETWORK_CASE_PASSED ' portal-network.log)" -eq 4
+      - name: Assert no automatic evidence images
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d build ]; then
+            images=$(find build -type f \( -iname '*.png' -o -iname '*.gif' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -print)
+            if [ -n "$images" ]; then
+              printf 'Unexpected generated evidence images:\n%s\n' "$images"
+              exit 1
+            fi
+          fi
+
   visuals:
     name: Geometry and physics regressions
     runs-on: ubuntu-latest
@@ -425,7 +458,7 @@ jobs:
           if-no-files-found: error
   validate:
     # Preserve the original required check and fail if any independent job did not pass.
-    needs: [hosting, gameplay, visuals, world_exports, package]
+    needs: [hosting, gameplay, portals, visuals, world_exports, package]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
