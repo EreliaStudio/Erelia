@@ -16,6 +16,9 @@ static func run(prefab: Dictionary) -> String:
 	error = _alternate_orientation(prefab)
 	if not error.is_empty():
 		return error
+	error = _blocked_authored_exit(prefab)
+	if not error.is_empty():
+		return error
 	error = _seeded_disconnected_land(prefab)
 	if not error.is_empty():
 		return error
@@ -70,6 +73,21 @@ static func _alternate_orientation(prefab: Dictionary) -> String:
 				return "alternative orientation lost a lane"
 			return ""
 	return "failed to find a viable alternative orientation"
+
+
+static func _blocked_authored_exit(prefab: Dictionary) -> String:
+	var size := Vector3i(80, 64, 64)
+	var sample := func(_x: int, _z: int) -> Dictionary: return {"height": 8, "bottom": 0}
+	var blocked := prefab.duplicate(true)
+	var arrival := Vector3i(int(prefab["markers"]["arrival"][0]), int(prefab["markers"]["arrival"][1]), int(prefab["markers"]["arrival"][2]))
+	var anchor := Vector3i(int(prefab["anchor"][0]), int(prefab["anchor"][1]), int(prefab["anchor"][2]))
+	var exit := arrival + Portal._arrival_facing(arrival - anchor)
+	blocked["cells"].append({"position": [exit.x, exit.y, exit.z], "voxel": "voxels/stone-block.json", "orientation": 0})
+	if not Portal.validate_prefab(blocked).is_empty():
+		return "blocked exit fixture must retain a valid arrival marker"
+	if not Portal._oriented_sites(blocked, Vector2i(30, 32), size, sample, sample, [], Vector2i(60, 32)).is_empty():
+		return "portal with an obstructed authored exit accepted"
+	return ""
 
 
 static func _seeded_disconnected_land(prefab: Dictionary) -> String:
