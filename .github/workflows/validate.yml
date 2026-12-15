@@ -317,7 +317,7 @@ jobs:
           set -o pipefail
           "$GODOT" --headless --script tests/small_world_exports.gd -- --metadata-only 2>&1 | tee small-world-metadata.log
           grep -q SMALL_WORLD_METADATA_PASSED small-world-metadata.log
-          if grep -E "SCRIPT ERROR|Parse Error" small-world-metadata.log; then exit 1; fi
+          if grep -E "SCRIPT ERROR|Parse Error|unsupported_road_endpoint|no_supported_road_endpoint" small-world-metadata.log; then exit 1; fi
       - name: Export small worlds with independent seeds and dimensions
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_evidence == true }}
         run: |
