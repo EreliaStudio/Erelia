@@ -40,9 +40,19 @@ def check_script(script, marker, env, graphical=False):
         if town_only or portal_only:
             command[1:1] = ["--max-fps", "30", "--audio-driver", "Dummy"]
         command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
+    timeout = 90
+    if script == "tests/world_network_test.gd":
+        timeout = 600
+    elif town_only or portal_only or script == "tests/world_visual_test.gd":
+        timeout = 480
+    elif script == "tests/exploration_test.gd":
+        # Two independent worlds can each spend two minutes on generation.
+        timeout = 360
+    elif "local_hosting" in script or "visual_test" in script:
+        timeout = 180
     try:
         result = subprocess.run(command, cwd=root, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=600 if script == "tests/world_network_test.gd" else (480 if town_only or portal_only or script == "tests/world_visual_test.gd" else (180 if "local_hosting" in script or "visual_test" in script else 90)))
+                                stderr=subprocess.STDOUT, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         print((error.stdout or b"").decode(errors="replace") if isinstance(error.stdout, bytes) else error.stdout, flush=True)
         raise
