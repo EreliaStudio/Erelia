@@ -109,6 +109,12 @@ func sample(graph: Dictionary, contexts: Dictionary, noise: Dictionary, x: int, 
 		height = clampf(float(settings["altitude"]) + variation * float(settings["relief"]) * inland + (local - 12.0) * 0.6 * inland, 4.0, dimensions.y - 12.0)
 	var spawn_distance := Vector2(x + 0.5, z + 0.5).distance_to(centers[0])
 	height = lerpf(float(settings["altitude"]), height, smoothstep(4.0, 8.0, spawn_distance))
+	# Keep the artificial spawn clearing from introducing a cliff too
+	# steep for a five-wide road to leave. Preserve the natural terrain
+	# wherever its elevation already fits the transition envelope.
+	var spawn_altitude := float(settings["altitude"])
+	var maximum_delta := maxf(3.0, (spawn_distance - 4.0) * 0.375)
+	height = clampf(height, spawn_altitude - maximum_delta, spawn_altitude + maximum_delta)
 	var thickness := maxi(2, roundi(float(settings["depth"]) * pow(strength, 0.65) * (0.85 + 0.15 * underside.get_noise_2d(x, z))))
 	# Quantize the surface relative to the configured altitude. All natural
 	# plateaus differ by a multiple of three voxels; the underside stays irregular.
