@@ -35,7 +35,7 @@ func configure(size: Vector3i, sample: Callable, base: Callable, anchor: Diction
 	var pairs: Dictionary = {}
 	for airport in airports:
 		_obstacles.append(airport["footprint"])
-		_set_landing(_landings, airport["access"], airport["origin"].y, 1)
+		_set_landing(_landings, airport["access"], airport["origin"].y, 2)
 		var event: String = airport["event"]
 		if not pairs.has(event):
 			pairs[event] = {}
