@@ -65,52 +65,52 @@ func _layout_input(world: RefCounted) -> Dictionary:
 	}
 
 
-func _build_layout(input: Dictionary) -> Dictionary:
+func _build_layout(snapshot: Dictionary) -> Dictionary:
 	var terrain := Terrain.new()
-	var error := terrain.configure(_root, input["config"], input["seed"], _catalog)
+	var error := terrain.configure(_root, snapshot["config"], snapshot["seed"], _catalog)
 	if not error.is_empty():
 		return {"error": error}
 	var content: Dictionary = {}
 	var overlay: CityOverlay
 	var portal_anchor: Dictionary = {}
-	if input["city"]:
-		content = CityDefinition.for_world(_root, input["config"])
+	if snapshot["city"]:
+		content = CityDefinition.for_world(_root, snapshot["config"])
 		if content.has("error"):
 			return content
-		if not CityState.compatible(input["state"], content["data"]):
+		if not CityState.compatible(snapshot["state"], content["data"]):
 			return {"error": "Saved city does not match the configured catalog."}
-		if not input["previous"].is_empty() or not input["following"].is_empty():
+		if not snapshot["previous"].is_empty() or not snapshot["following"].is_empty():
 			portal_anchor = CityOverlay.new().initial_portal_anchor(terrain, content)
 			if portal_anchor.has("error"):
 				return portal_anchor
 		overlay = CityOverlay.new()
-		overlay.compose(terrain, content, input["state"], true, true)
-	error = terrain.assemble(_root, input["config"], input["previous"], input["following"], input["city"], true, portal_anchor)
+		overlay.compose(terrain, content, snapshot["state"], true, true)
+	error = terrain.assemble(_root, snapshot["config"], snapshot["previous"], snapshot["following"], snapshot["city"], true, portal_anchor)
 	for issue in terrain.exterior.issues:
 		push_warning(issue)
 	if not error.is_empty():
 		return {"error": error}
-	if input["open"] or not input["events"].is_empty() or (overlay != null and not overlay.parcels.is_empty()):
+	if snapshot["open"] or not snapshot["events"].is_empty() or (overlay != null and not overlay.parcels.is_empty()):
 		if overlay == null:
 			overlay = CityOverlay.new()
 			overlay.spawn = terrain.spawn()
-		Store.Roads.new().build(terrain, overlay, input["events"], input["open"])
+		Store.Roads.new().build(terrain, overlay, snapshot["events"], snapshot["open"])
 	return {"terrain": terrain, "overlay": overlay, "content": content}
 
 
-func _publish_layout(input: Dictionary, result: Dictionary) -> Dictionary:
+func _publish_layout(snapshot: Dictionary, result: Dictionary) -> Dictionary:
 	if result.has("error"):
 		return result
-	var id: String = input["id"]
+	var id: String = snapshot["id"]
 	if not _stores.has(id):
 		var store := Store.new()
 		store.geometry = _geometry
 		store.terrain = result["terrain"]
 		if result["overlay"] != null:
-			store.replace_city(result["overlay"], input["state"])
-			store.completed = input["events"].duplicate()
-			store.exit_open = input["open"]
-		if input["city"]:
+			store.replace_city(result["overlay"], snapshot["state"])
+			store.completed = snapshot["events"].duplicate()
+			store.exit_open = snapshot["open"]
+		if snapshot["city"]:
 			_city_content[id] = result["content"]
 		_stores[id] = store
 	return {"store": _stores[id]}
@@ -122,8 +122,8 @@ func _store(world: RefCounted) -> Dictionary:
 	var id: String = world.definition.id
 	if _stores.has(id):
 		return {"store": _stores[id]}
-	var input := _layout_input(world)
-	return _publish_layout(input, _build_layout(input))
+	var snapshot := _layout_input(world)
+	return _publish_layout(snapshot, _build_layout(snapshot))
 
 
 func prepare(world: RefCounted, worlds: RefCounted, tree: SceneTree) -> String:
@@ -146,27 +146,27 @@ func _prepare_store(world: RefCounted, tree: SceneTree) -> String:
 	while not _closing:
 		if _stores.has(id):
 			return ""
-		var input := _layout_input(world)
-		if _layout_errors.has(id) and _layout_errors[id]["input"] == input:
+		var snapshot := _layout_input(world)
+		if _layout_errors.has(id) and _layout_errors[id]["snapshot"] == snapshot:
 			return str(_layout_errors[id]["error"])
 		if not _layout_tasks.has(id):
 			var output: Array[Dictionary] = [{}]
 			var task := WorkerThreadPool.add_task(func() -> void:
-				output[0] = _build_layout(input))
-			_layout_tasks[id] = {"task": task, "input": input, "output": output}
+				output[0] = _build_layout(snapshot))
+			_layout_tasks[id] = {"task": task, "snapshot": snapshot, "output": output}
 		var pending: Dictionary = _layout_tasks[id]
 		if not WorkerThreadPool.is_task_completed(pending["task"]):
 			await tree.process_frame
 			continue
 		WorkerThreadPool.wait_for_task_completion(pending["task"])
 		_layout_tasks.erase(id)
-		if pending["input"] != input:
+		if pending["snapshot"] != snapshot:
 			continue
 		var result: Dictionary = pending["output"][0]
 		if result.has("error"):
-			_layout_errors[id] = {"input": input, "error": result["error"]}
+			_layout_errors[id] = {"snapshot": snapshot, "error": result["error"]}
 			return str(result["error"])
-		_publish_layout(input, result)
+		_publish_layout(snapshot, result)
 		return ""
 	return "Server is shutting down."
 
@@ -225,8 +225,12 @@ func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, 
 	observer.portal_pending = false
 
 
+func matches_content(revision: String) -> bool:
+	return not _catalog.has("error") and revision == _catalog.get("revision")
+
+
 func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null) -> String:
-	if _catalog.has("error") or revision != _catalog.get("revision"):
+	if not matches_content(revision):
 		return "content_mismatch"
 	if _observers.has(session):
 		return "already_exploring"
