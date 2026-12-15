@@ -4,6 +4,7 @@ const Studio = preload("res://applications/content_studio/studio.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Walls = preload("res://applications/server/world/city_walls.gd")
 
 const OUTPUT := "res://build/world-generation-options/"
 
@@ -25,6 +26,9 @@ func _run() -> void:
 	var full := panel._compose_selected()
 	if full.has("error") or full["overlay"].parcels.size() != 4 or full["overlay"].wall_modules.is_empty():
 		_fail("default town and wall generation")
+		return
+	if not _wall_reservations(full):
+		_fail("walls must reserve their full footprint in neighboring chunk generation")
 		return
 	var initial_options: Dictionary = full["configuration"]
 	if not initial_options["vegetation"] or not initial_options["natural_prefabs"] or not initial_options["city"] or not initial_options["walls"]:
@@ -98,6 +102,18 @@ func _run() -> void:
 			return
 	print("WORLD_GENERATION_OPTIONS_PASSED")
 	quit(0)
+
+
+func _wall_reservations(scenario: Dictionary) -> bool:
+	var overlay = scenario["overlay"]
+	for module in overlay.wall_modules:
+		var pivot := Vector2i(int(module.position[0]), int(module.position[1]))
+		for column in Walls.module_columns(module.kind, pivot, int(module.turns)):
+			var coordinate := Vector3i(column.x / Chunk.SIDE, 0, column.y / Chunk.SIDE)
+			var mask: Dictionary = overlay.patches.get(coordinate, {}).get("reserved", {})
+			if not mask.has(column):
+				return false
+	return not overlay.wall_modules.is_empty()
 
 
 func _road_sampling(terrain: Terrain) -> bool:
