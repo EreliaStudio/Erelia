@@ -67,7 +67,7 @@ func target_for(point: Vector2i) -> Vector2i:
 
 # The proof is internal to placement. It is not a constructed road or an
 # unlocked transport link. Reuse its profiles to avoid incompatible crossings.
-func connect(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -> Dictionary:
+func prove_connection(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -> Dictionary:
 	var obstacles := _obstacles.duplicate()
 	var footprint: Rect2i = site["footprint"]
 	obstacles.append(footprint)
