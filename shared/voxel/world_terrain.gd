@@ -183,10 +183,10 @@ func _reserved(x: int, z: int) -> bool:
 	for site in exterior.sites:
 		if site["footprint"].has_point(point):
 			return true
-		if str(site["id"]).begins_with("air-"):
-			var access: Vector2i = site["access"]
-			if Rect2i(access - Vector2i.ONE * 2, Vector2i.ONE * 5).has_point(point):
-				return true
+		var radius := 2 if str(site["id"]).begins_with("air-") else 1
+		var access: Vector2i = site["access"]
+		if Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1)).has_point(point):
+			return true
 	for portal in portals:
 		var footprint: Rect2i = portal.get("access_area", portal["footprint"])
 		if footprint.has_point(point):
