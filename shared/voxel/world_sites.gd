@@ -181,7 +181,7 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 	issues.append("No supported site for " + id)
 	return {}
 
-	
+
 
 func _intersects_approach(area: Rect2i) -> bool:
 	for z in range(area.position.y, area.end.y):
