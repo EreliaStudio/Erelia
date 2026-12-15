@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const Visibility = preload("res://shared/voxel/road_visibility.gd")
 const Layout = preload("res://shared/voxel/road_layout.gd")
 const Route = preload("res://shared/voxel/road_route.gd")
 const Overlay = preload("res://shared/voxel/road_overlay.gd")
@@ -30,7 +31,7 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 		_reserved.append(area)
 		if portal["id"] == "backward":
 			start = access
-		elif unlocked:
+		elif unlocked or not events.is_empty():
 			finish = access
 	for site in terrain.exterior.sites:
 		_reserved.append(site["footprint"])
@@ -59,13 +60,15 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 			if issues.size() == failures or gate == gates.back():
 				break
 			issues.pop_back()
-	if finish.x >= 0:
+	if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
 		_attach(finish, 5, "forward")
 	# Replay completed branches in the server's persisted event order.
 	for event in events:
 		for site in terrain.exterior.sites:
 			if event == site["event"]:
 				_attach(site["access"], 3, site["id"])
+	if not unlocked and finish.x >= 0:
+		columns = Visibility.before_exit(routes, columns, finish)
 	terrain.exterior.apply_airports(city, events)
 	_protect_prefabs(terrain, city)
 	var edits := Overlay.compile(columns, terrain.codes, material) if not columns.is_empty() else {}

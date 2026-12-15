@@ -48,6 +48,17 @@ func _run() -> void:
 		if _code(active, link.cells[0]) != terrain.codes["voxels/portal.json"]:
 			_fail("missing trigger")
 			return
+	# A mature first-floor town once covered the second airport access.
+	var first := Example.compose(ROOT, config, "erelia", LEVELS, {"role": 0, "roads": true, "completed": true, "portal": "Open"})
+	if first.has("error") or not first.roads.issues.is_empty():
+		_fail("first-floor airport access")
+		return
+	for site in first.terrain.exterior.sites:
+		for parcel in first.overlay.parcels.values():
+			var lot := Rect2i(parcel.position[0], parcel.position[1], parcel.size[0], parcel.size[1])
+			if lot.intersects(site.footprint.grow(5)):
+				_fail("town expansion obstructed a site")
+				return
 	if not await _travel(config):
 		_fail("local transfers, construction or persisted progression")
 		return

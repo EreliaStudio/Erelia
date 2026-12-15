@@ -399,9 +399,8 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	var hall := Layout.hall_site(bounds, Vector2i(floori(initial.x), floori(initial.z)))
 	if CityState.level(state, CityDefinition.HALL) > 0:
 		hall = CityState.rectangle(state["buildings"][CityDefinition.HALL], Layout.HALL_SIZE)
-	var sample: Callable = store.terrain.column_sampler()
 	var elevation := store.city.elevation
-	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
+	var cost := Layout.parcel_cost(store.terrain, elevation)
 	return CityState.construct(state, definition, hall, bounds, id, cost, Streets.TERRACED_GAP if store.terrain.floating else 4)
 
 

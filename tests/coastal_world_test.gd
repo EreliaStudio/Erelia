@@ -50,6 +50,23 @@ func _run() -> void:
 		if not preview.roads.columns.has(site.access):
 			_fail("unconnected site " + site.id)
 			return
+	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": false})
+	if earlier.has("error"):
+		_fail(earlier.error)
+		return
+	var camp := Example.Roads.new()
+	camp.build(earlier.terrain, earlier.overlay, {"camp-0": true}, false)
+	if camp.columns.is_empty() or not camp.issues.is_empty() or not camp.columns.has(sites.sites[0].access):
+		_fail("missing first camp road")
+		return
+	for route in camp.routes:
+		if route.id == "forward":
+			_fail("exit road published while locked")
+			return
+	for point in camp.columns:
+		if preview.roads.columns.get(point) != camp.columns[point]:
+			_fail("opening the portal replaced an earlier road")
+			return
 	var counts: Array[int] = []
 	var interiors: Array[Rect2i] = []
 	for site in sites.sites:

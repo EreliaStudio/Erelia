@@ -59,6 +59,8 @@ static func find_site(hall: Rect2i, occupied: Array[Rect2i], bounds: Rect2i, str
 		if not available:
 			continue
 		var cost := int(terrain_cost.call(candidate)) if terrain_cost.is_valid() else 0
+		if cost < 0:
+			continue
 		var offset := candidate.get_center() - hall.get_center()
 		var distance := absi(offset.x) + absi(offset.y)
 		var score: Array[int] = [cost, -contact, distance, candidate.position.y, candidate.position.x]
@@ -80,6 +82,22 @@ static func parcel_elevation(parcel: Rect2i, sample: Callable, fallback: int, st
 		return fallback
 	heights.sort()
 	return heights[heights.size() / 2]
+
+
+# Keep room for the entrance apron and adjacent street. Sites are
+# deterministic across town levels, including before airport activation.
+static func parcel_cost(terrain: RefCounted, elevation: int) -> Callable:
+	var clearances: Array[Rect2i] = []
+	for site in terrain.exterior.sites:
+		clearances.append(site["footprint"].grow(5))
+	for portal in terrain.portals:
+		clearances.append(portal["footprint"].grow(5))
+	var sample: Callable = terrain.column_sampler()
+	return func(parcel: Rect2i) -> int:
+		for clearance in clearances:
+			if clearance.intersects(parcel):
+				return -1
+		return preparation_cost(parcel, sample, elevation)
 
 
 # Score local earthwork, not the difference from the Hall's altitude.

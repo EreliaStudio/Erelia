@@ -43,8 +43,9 @@ unresolved connections. It never substitutes a bridge.
 
 Main roads are five cells wide and branches three. Flat surfaces change from
 dirt to stone at Guild Hall level two. The server rebuilds the overlay from
-the saved city, unlocked Worlds and ordered site events. A changed gate or
-new backbone can reroute a branch. Terrain workers read a snapshot of the
+the saved city, unlocked Worlds and ordered site events. Locked exits reserve their future profiles when a branch is needed.
+Only the shared prefix up to the last active junction is published. A change
+to the town gates can still move a branch. Terrain workers read a snapshot of the
 patches. Changed chunks are unloaded, remeshed and recooked for collision.
 Natural prefab placement excludes the entire road footprint across seams.
 

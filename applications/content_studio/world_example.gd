@@ -52,12 +52,16 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		if not bool(options.get("vegetation" if vegetation else "natural_prefabs", true)):
 			excluded[reference] = true
 	terrain.prepared["excluded_prefabs"] = excluded
+	if options.has("portals") or options.has("roads"):
+		error = _place_sites(root, config, options, terrain)
+		if not error.is_empty():
+			return {"error": error}
 	var spawn := terrain.spawn()
 	var overlay := Overlay.new()
 	if not bool(options.get("city", true)):
 		overlay.spawn = spawn
 		overlay.elevation = int(spawn.y)
-		return _assemble(root, config, options, terrain, overlay, State.initial(), catalog)
+		return _assemble(options, terrain, overlay, State.initial(), catalog)
 	var content := Definition.for_world(root, config)
 	if content.has("error"):
 		return content
@@ -66,9 +70,8 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 	if not hall.has_area():
 		return {"error": "World is too small for a town."}
 	var state := State.initial()
-	var sample := terrain.column_sampler()
 	var elevation := clampi(int(spawn.y), 4, terrain.dimensions.y - 1)
-	var cost := func(parcel: Rect2i) -> int: return Layout.preparation_cost(parcel, sample, elevation)
+	var cost := Layout.parcel_cost(terrain, elevation)
 	var order: Array = content["data"]["buildings"].keys()
 	order.erase(Definition.HALL)
 	order.push_front(Definition.HALL)
@@ -81,23 +84,24 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 			return {"error": "%s: %s" % [id, candidate["error"]]}
 		state = candidate["state"]
 	overlay.compose(terrain, content, state, bool(options.get("walls", true)))
-	return _assemble(root, config, options, terrain, overlay, state, catalog)
+	return _assemble(options, terrain, overlay, state, catalog)
 
 
-static func _assemble(root: String, config: Dictionary, options: Dictionary, terrain: Terrain, overlay: Overlay, state: Dictionary, catalog: Dictionary) -> Dictionary:
+static func _place_sites(root: String, config: Dictionary, options: Dictionary, terrain: Terrain) -> String:
+	var settings := config.duplicate(true)
+	settings["camps"] = int(options.get("camps", config.get("camps", 0)))
+	if options.has("dungeons"):
+		var pool: Array = config["minor_dungeons"]
+		settings["minor_dungeons"] = []
+		for i in range(int(options["dungeons"])):
+			settings["minor_dungeons"].append("dungeons/ruins.json" if pool.is_empty() else pool[i % pool.size()])
+	var role := int(options.get("role", 1))
+	return terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", options.get("city", true), options.get("portals", true))
+
+
+static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, state: Dictionary, catalog: Dictionary) -> Dictionary:
 	var roads := Roads.new()
 	if options.has("portals") or options.has("roads"):
-		var settings := config.duplicate(true)
-		settings["camps"] = int(options.get("camps", config.get("camps", 0)))
-		if options.has("dungeons"):
-			var pool: Array = config["minor_dungeons"]
-			settings["minor_dungeons"] = []
-			for i in range(int(options["dungeons"])):
-				settings["minor_dungeons"].append("dungeons/ruins.json" if pool.is_empty() else pool[i % pool.size()])
-		var role := int(options.get("role", 1))
-		var error := terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", options.get("city", true), options.get("portals", true))
-		if not error.is_empty():
-			return {"error": error}
 		var events: Dictionary = {}
 		if options.get("completed", false):
 			for site in terrain.exterior.sites:
