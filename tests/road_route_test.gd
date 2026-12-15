@@ -3,6 +3,7 @@ extends SceneTree
 const Route = preload("res://shared/voxel/road_route.gd")
 const Overlay = preload("res://shared/voxel/road_overlay.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const Visibility = preload("res://shared/voxel/road_visibility.gd")
 
 
 func _initialize() -> void:
@@ -80,8 +81,31 @@ func _run() -> void:
 		if code != expected:
 			_fail("chunk-local surface voxel")
 			return
+	if not _shared_exit_access(size, flat, a, b):
+		_fail("active site already on the locked exit route must remain visible")
+		return
 	print("ROAD_ROUTE_TEST_PASSED")
 	quit(0)
+
+
+func _shared_exit_access(size: Vector3i, sample: Callable, a: Vector2i, b: Vector2i) -> bool:
+	var result := Route.new().plan(size, sample, b, a, 5)
+	if result.has("error"):
+		return false
+	var access := Vector2i(23, 16)
+	var routes: Array[Dictionary] = [{"id": "forward", "centers": result["centers"].duplicate(), "width": 5}]
+	var active: Array[Vector2i] = [access]
+	var visible := Visibility.before_exit(routes, result["columns"], b, active)
+	if routes.size() != 1 or routes[0]["id"] != "junction" or routes[0]["centers"].back() != access or visible.has(b):
+		return false
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			if visible.get(access + Vector2i(x, z)) != result["columns"].get(access + Vector2i(x, z)):
+				return false
+	for point in visible:
+		if visible[point] != result["columns"][point]:
+			return false
+	return not visible.is_empty()
 
 
 func _fail(reason: String) -> void:
