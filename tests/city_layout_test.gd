@@ -170,6 +170,9 @@ func _initialize() -> void:
 	if not _reserved_approach_profiles():
 		_fail("secondary road must preserve reserved future profiles")
 		return
+	if not _reserved_town_gate():
+		_fail("town gate must preserve a reserved exterior grade")
+		return
 	if not _town_access_grade():
 		_fail("town connection must match the actual constructed landing")
 		return
@@ -356,6 +359,25 @@ func _reserved_approach_profiles() -> bool:
 	if roads.columns.has(reserved_point) and roads.columns[reserved_point] != prior[reserved_point]:
 		return false
 	return true
+
+
+func _reserved_town_gate() -> bool:
+	var point := Vector2i(12, 12)
+	var route := {"point": point, "direction": Vector2i.RIGHT, "length": 6, "target": 20,
+		"columns": {point + Vector2i.RIGHT: {"height": 20, "shape": "flat", "orientation": 0}}}
+	var overlap := point + Vector2i.RIGHT
+	var reserved := {overlap: {"height": 20, "orientation": -1}}
+	if not Access.compatible_profiles(route, reserved):
+		return false
+	reserved[overlap]["orientation"] = 0
+	if Access.compatible_profiles(route, reserved):
+		return false
+	reserved[overlap]["orientation"] = -1
+	reserved[point + Vector2i(8, 2)] = {"height": 21, "orientation": -1}
+	if Access.compatible_profiles(route, reserved):
+		return false
+	reserved[point + Vector2i(8, 2)]["height"] = 20
+	return Access.compatible_profiles(route, reserved)
 
 
 func _town_access_grade() -> bool:
