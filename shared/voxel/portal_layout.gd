@@ -164,9 +164,9 @@ static func _oriented_sites(prefab: Dictionary, pivot: Vector2i, dimensions: Vec
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var size := Prefab.coordinate(prefab["size"])
 	var local := Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
-	var facing := Vector3i(signi(local.x), 0, 0) if absi(local.x) > absi(local.z) else Vector3i(0, 0, signi(local.z))
-	if facing == Vector3i.ZERO:
-		facing = Vector3i.FORWARD
+	var facing := _arrival_facing(local)
+	if not _arrival_exit_clear(prefab, anchor + local, facing):
+		return []
 	var bounds := Rect2i(0, 0, dimensions.x, dimensions.z)
 	var sites: Array[Dictionary] = []
 	for turns in range(4):
@@ -200,6 +200,29 @@ static func _oriented_sites(prefab: Dictionary, pivot: Vector2i, dimensions: Vec
 		var db: int = b["access"].distance_squared_to(toward)
 		return da < db or (da == db and a["turns"] < b["turns"]))
 	return sites
+
+
+static func _arrival_facing(local: Vector3i) -> Vector3i:
+	var facing := Vector3i(signi(local.x), 0, 0) if absi(local.x) > absi(local.z) else Vector3i(0, 0, signi(local.z))
+	return Vector3i.FORWARD if facing == Vector3i.ZERO else facing
+
+
+# Missing floor cells retain the verified natural footprint. Explicit air
+# below the arrival path or any authored obstacle at standing height does not.
+static func _arrival_exit_clear(prefab: Dictionary, arrival: Vector3i, direction: Vector3i) -> bool:
+	var size := Prefab.coordinate(prefab["size"])
+	var cells: Dictionary = {}
+	for cell in prefab["cells"]:
+		cells[Prefab.coordinate(cell["position"])] = cell["voxel"]
+	var point := arrival
+	while point.x >= 0 and point.x < size.x and point.z >= 0 and point.z < size.z:
+		if cells.get(point - Vector3i.UP, "") == Prefab.AIR:
+			return false
+		for y in range(CLEARANCE):
+			if cells.get(point + Vector3i.UP * y, Prefab.AIR) != Prefab.AIR:
+				return false
+		point += direction
+	return true
 
 
 # The voxel's authored trigger tag, not its asset name, defines its behavior.
