@@ -39,8 +39,9 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 			finish = access
 	for site in terrain.exterior.sites:
 		_reserved.append(site["footprint"])
-		for z in range(-1, 2):
-			for x in range(-1, 2):
+		var radius := 2 if str(site["id"]).begins_with("air-") else 1
+		for z in range(-radius, radius + 1):
+			for x in range(-radius, radius + 1):
 				_landings[site["access"] + Vector2i(x, z)] = site["origin"].y
 	for parcel in city.parcels.values():
 		_reserved.append(Rect2i(parcel.position[0], parcel.position[1], parcel.size[0], parcel.size[1]))
