@@ -55,10 +55,11 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	# Keep saved exterior profiles authoritative. For new links, the
 	# actual constructed town access determines the landing grade.
 	var dirt := int(terrain.codes["voxels/dirt-block.json"])
-	for point: Vector2i in city.exterior_access_profiles():
+	var access_profiles: Dictionary = city.exterior_access_profiles()
+	for point: Vector2i in access_profiles:
 		if columns.has(point):
 			continue
-		var profile: Dictionary = city.exterior_access_profiles()[point]
+		var profile: Dictionary = access_profiles[point]
 		if int(profile["code"]) == dirt:
 			_landings[point] = int(profile["height"])
 		else:
@@ -67,9 +68,9 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	for gate in gates:
 		if _endpoint_supported(gate, 5):
 			supported_gates.append(gate)
+	if supported_gates.is_empty() and not hall.is_empty():
+		issues.append("town: no_supported_road_endpoint (candidates: %s)" % [str(gates)])
 	gates = supported_gates
-	if gates.is_empty() and not hall.is_empty():
-		issues.append("town: no_supported_road_endpoint")
 	if start == spawn and not gates.is_empty():
 		start = gates[0]
 	if _trees.is_empty():
@@ -232,18 +233,12 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 			issues.append("%s at %s: unsupported_road_endpoint" % [id, point])
 		return
 	targets.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return point.distance_squared_to(a) < point.distance_squared_to(b))
-	var error := ""
+	var error := "unsupported_road_endpoint"
 	var attempts := 0
 	var last := Vector2i(-100, -100)
 	for target: Vector2i in targets:
 		if target.distance_squared_to(last) < 64:
 			continue
-		last = target
-		var corridor: Array = []
-		if point.distance_to(target) > 96:
-			if _layout.stride == 0:
-				_layout.configure(_terrain.dimensions, _terrain.column_sampler(false))
-			corridor = _layout.corridor(point, target).get("centers", [])
 		# Permit a landing to overlap an authored apron. Its prefab keeps
 		# priority over the road and is never cut or replaced by the route.
 		var blocked := func(p: Vector2i) -> bool:
@@ -253,6 +248,16 @@ func _attach(point: Vector2i, width: int, id: String) -> void:
 		var planner := Route.new()
 		planner.existing = columns
 		planner.landings = _landings
+		# A narrow branch or a ramp can be a valid existing link but not a
+		# full-width junction. Do not spend a route search on such a target.
+		if planner.plan(_terrain.dimensions, sample, target, target, width, blocked).has("error"):
+			continue
+		last = target
+		var corridor: Array = []
+		if point.distance_to(target) > 96:
+			if _layout.stride == 0:
+				_layout.configure(_terrain.dimensions, _terrain.column_sampler(false))
+			corridor = _layout.corridor(point, target).get("centers", [])
 		var result := planner.plan(_terrain.dimensions, sample, point, target, width, blocked, corridor)
 		if result.get("error", "") == "conflicting_road_surface":
 			result = planner.plan(_terrain.dimensions, sample, target, point, width, blocked, corridor)
