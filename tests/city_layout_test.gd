@@ -164,6 +164,9 @@ func _initialize() -> void:
 	if not _widen_registered_center():
 		_fail("a registered narrow center must not count as a five-wide connection")
 		return
+	if not _town_access_grade():
+		_fail("town connection must match the actual constructed landing")
+		return
 	print("CITY_LAYOUT_TEST_PASSED")
 	quit(0)
 
@@ -293,6 +296,36 @@ func _widen_registered_center() -> bool:
 	# A second request is idempotent and must not add another link.
 	roads._attach(a, 5, "town")
 	return roads.issues.is_empty() and roads.routes.size() == 2
+
+
+func _town_access_grade() -> bool:
+	var endpoint := Vector2i(12, 12)
+	var gate := {"target": 20, "length": 6}
+	var landing: Dictionary = {}
+	var local: Dictionary = {}
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var point := endpoint + Vector2i(x, z)
+			landing[point] = {"height": 20}
+			if x <= 0:
+				local[point] = {"height": 20, "code": 1}
+	if not Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	var corner := endpoint + Vector2i(-2, 2)
+	local[corner]["height"] = 21
+	if Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	local[corner]["height"] = 20
+	local[corner]["code"] = 2
+	if Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	local[corner]["code"] = 1
+	landing[corner]["height"] = 21
+	if Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1):
+		return false
+	landing[corner]["height"] = 20
+	local.erase(corner)
+	return not Roads._matches_town_access(gate, endpoint, Vector2i.RIGHT, landing, local, 1)
 
 
 func _fail(message: String) -> void:
