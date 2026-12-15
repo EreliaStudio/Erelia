@@ -109,7 +109,7 @@ static func _place_sites(root: String, config: Dictionary, options: Dictionary, 
 		var content := Definition.for_world(root, config)
 		if content.has("error"):
 			return str(content["error"])
-		anchor = Overlay.initial_portal_anchor(terrain, content)
+		anchor = Overlay.new().initial_portal_anchor(terrain, content)
 		if anchor.has("error"):
 			return str(anchor["error"])
 	return terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", city, options.get("portals", true), anchor)
