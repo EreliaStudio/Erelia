@@ -10,13 +10,22 @@ const ROOT := "res://content"
 
 
 static func run(prefab: Dictionary) -> String:
-	for check: Callable in [_narrow_pass, _alternate_orientation.bind(prefab),
-			_seeded_disconnected_land.bind(prefab), _cramped_pair.bind(prefab),
-			_airport_chain, _growth]:
-		var error: String = check.call()
-		if not error.is_empty():
-			return error
-	return ""
+	var error := _narrow_pass()
+	if not error.is_empty():
+		return error
+	error = _alternate_orientation(prefab)
+	if not error.is_empty():
+		return error
+	error = _seeded_disconnected_land(prefab)
+	if not error.is_empty():
+		return error
+	error = _cramped_pair(prefab)
+	if not error.is_empty():
+		return error
+	error = _airport_chain()
+	if not error.is_empty():
+		return error
+	return _growth()
 
 
 static func _narrow_pass() -> String:
