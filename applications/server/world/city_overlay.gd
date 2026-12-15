@@ -23,6 +23,7 @@ var exterior_roads: Dictionary = {}
 var road_history: Dictionary = {}
 var road_snapshot: Dictionary = {}
 var _pending_enclosure: Dictionary = {}
+var _portal_areas: Array[Rect2i] = []
 var _access_columns: Dictionary = {}
 var _sample: Callable
 var _parcel_levels: Dictionary = {}
@@ -54,6 +55,9 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_dimensions = terrain.dimensions
 	_codes = terrain.codes
 	_bounds = Rect2i(0, 0, _dimensions.x, _dimensions.z)
+	_portal_areas.clear()
+	for portal in terrain.portals:
+		_portal_areas.append(portal.get("access_area", portal["footprint"]))
 	var proof: Dictionary = terrain.portal_approach_columns
 	var compatible := func(route: Dictionary) -> bool: return Access.compatible_profiles(route, proof)
 	var initial: Vector3 = terrain.spawn()
@@ -330,6 +334,9 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			var column := Vector2i(point.x, point.z)
 			if not _bounds.has_point(column):
 				continue
+			# Portal geometry and its full landing take precedence over every wall module.
+			if _in_portal_area(column):
+				continue
 			if kind != "gate" and protected.has(column):
 				continue
 			if roads.has(column):
@@ -341,6 +348,13 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 			if code != 0 and point.y == height and not protected.has(column) and not roads.has(column):
 				_wall_support(column, height, stone)
 			_cell(point, code)
+
+
+func _in_portal_area(column: Vector2i) -> bool:
+	for area in _portal_areas:
+		if area.has_point(column):
+			return true
+	return false
 
 
 func _wall_support(column: Vector2i, height: int, stone: int) -> void:
