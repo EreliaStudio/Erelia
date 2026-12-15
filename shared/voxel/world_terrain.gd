@@ -6,6 +6,7 @@ const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Passages = preload("res://shared/voxel/terrace_passages.gd")
 const Portal = preload("res://shared/voxel/portal_layout.gd")
+const PortalApproach = preload("res://shared/voxel/portal_approach.gd")
 const Islands = preload("res://shared/voxel/island_layout.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
 const JsonFile = preload("res://shared/content_json.gd")
@@ -21,6 +22,8 @@ var transitions: Dictionary = {}
 const Sites = preload("res://shared/voxel/world_sites.gd")
 var exterior := Sites.new()
 var portals: Array[Dictionary] = []
+var portal_approach_columns: Dictionary = {}
+var portal_approach_routes: Array = []
 var _portal_patches: Dictionary = {}
 var _portal_prefabs: Dictionary = {}
 
@@ -31,8 +34,11 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 		return validation
 	prepared.clear()
 	transitions.clear()
+	layout = Islands.new()
 	exterior = Sites.new()
 	portals.clear()
+	portal_approach_columns.clear()
+	portal_approach_routes.clear()
 	_portal_patches.clear()
 	_portal_prefabs.clear()
 	dimensions = Chunk.point(config["size"])
@@ -92,9 +98,11 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 
 
 # Compose once before publishing the terrain to any chunk workers.
-func configure_portals(root: String, previous: String, following: String, reserved: Array[Rect2i], separation: float) -> String:
+func configure_portals(root: String, previous: String, following: String, reserved: Array[Rect2i], separation: float, road_anchor: Dictionary = {}) -> String:
 	if previous.is_empty() and following.is_empty():
 		portals = []
+		portal_approach_columns = {}
+		portal_approach_routes = []
 		_portal_patches = {}
 		return ""
 	var loaded := Prefab.load_file(root, Portal.DEFAULT_PREFAB)
@@ -120,15 +128,36 @@ func configure_portals(root: String, previous: String, following: String, reserv
 	var choose := func(x: int, z: int) -> Dictionary:
 		var sample: Dictionary = base.call(x, z)
 		return selected.get(sample.get("dominant", ""), prefab)
-	var result := Portal.plan(dimensions, seed, column_sampler(), previous, following, prefab, reserved, separation, base, choose, trigger_refs)
+	var sample := column_sampler()
+	var anchor := road_anchor
+	if anchor.is_empty():
+		var initial := spawn()
+		anchor = {"point": Vector2i(floori(initial.x), floori(initial.z))}
+	var airports: Array[Dictionary] = []
+	var exclusions := reserved.duplicate()
+	for site in exterior.sites:
+		if not site["id"].begins_with("air-"):
+			continue
+		airports.append(site)
+		exclusions.append(site["footprint"])
+		var access: Vector2i = site["access"]
+		exclusions.append(Rect2i(access - Vector2i.ONE * 2, Vector2i.ONE * 5))
+	var obstacles := reserved.duplicate()
+	if not obstacles.is_empty():
+		obstacles.pop_front()
+	var approach := PortalApproach.new()
+	approach.configure(dimensions, sample, base, anchor, layout.centers, airports, obstacles)
+	var result := Portal.plan(dimensions, seed, sample, previous, following, prefab, exclusions, separation, base, choose, trigger_refs, approach)
 	if result.has("error"):
 		return str(result["error"])
 	portals = result["portals"]
+	portal_approach_columns = result["approach_columns"]
+	portal_approach_routes = result["approach_routes"]
 	_portal_patches = Portal.patches(portals, prefab, codes)
 	return ""
 
 
-func assemble(root: String, config: Dictionary, previous: String, following: String, city: bool, show_portals: bool = true) -> String:
+func assemble(root: String, config: Dictionary, previous: String, following: String, city: bool, show_portals: bool = true, road_anchor: Dictionary = {}) -> String:
 	var initial := spawn()
 	var center := Vector2i(floori(initial.x), floori(initial.z))
 	var radius := 48 if city else 12
@@ -136,12 +165,15 @@ func assemble(root: String, config: Dictionary, previous: String, following: Str
 	var diameter := float(mini(dimensions.x, dimensions.z))
 	if floating:
 		diameter = 2.0 * minf(layout.radii[0].x, layout.radii[0].y)
-	var error := configure_portals(root, previous, following, reserved, diameter * 0.4)
+	var error := exterior.prepare(root, self, config, reserved)
+	if not error.is_empty():
+		return error
+	error = configure_portals(root, previous, following, reserved, diameter * 0.4, road_anchor)
 	if not error.is_empty():
 		return error
 	if not show_portals:
 		_portal_patches.clear()
-	return exterior.configure(root, self, config, reserved)
+	return exterior.finish(self, config)
 
 
 func _reserved(x: int, z: int) -> bool:
@@ -150,6 +182,10 @@ func _reserved(x: int, z: int) -> bool:
 	var point := Vector2i(x, z)
 	for site in exterior.sites:
 		if site["footprint"].has_point(point):
+			return true
+		var radius := 2 if str(site["id"]).begins_with("air-") else 1
+		var access: Vector2i = site["access"]
+		if Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1)).has_point(point):
 			return true
 	for portal in portals:
 		var footprint: Rect2i = portal.get("access_area", portal["footprint"])

@@ -5,6 +5,7 @@ const Walls = preload("res://applications/server/world/city_walls.gd")
 
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Access = preload("res://applications/server/world/city_access.gd")
+const Streets = preload("res://applications/server/world/city_streets.gd")
 const Roads = preload("res://shared/voxel/road_network.gd")
 const Route = preload("res://shared/voxel/road_route.gd")
 
@@ -164,6 +165,18 @@ func _initialize() -> void:
 	if not _widen_registered_center():
 		_fail("a registered narrow center must not count as a five-wide connection")
 		return
+	if not _primary_root_connection():
+		_fail("primary road must reach the original portal")
+		return
+	if not _proven_approach_activation():
+		_fail("portal proof must be revalidated and only published on activation")
+		return
+	if not _reserved_approach_profiles():
+		_fail("secondary road must preserve reserved future profiles")
+		return
+	if not _reserved_town_gate() or not _reserved_streets():
+		_fail("town gates and streets must preserve reserved exterior grades")
+		return
 	if not _town_access_grade():
 		_fail("town connection must match the actual constructed landing")
 		return
@@ -269,6 +282,24 @@ func _supported_junction_search() -> bool:
 	return true
 
 
+# A primary link must reach the original portal rather than only a
+# closer, three-wide branch attached to that portal.
+func _primary_root_connection() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var root := Vector2i(12, 40)
+	var spur := Vector2i(36, 40)
+	var destination := Vector2i(40, 45)
+	roads._departures[root] = Vector2i.RIGHT
+	roads._attach(root, 5, "origin")
+	roads._attach(spur, 3, "camp-0")
+	roads._attach(destination, 5, "forward")
+	if not roads.issues.is_empty() or roads.routes.size() != 2:
+		return false
+	var primary: Array = roads.routes.back()["centers"]
+	return primary.has(root) and primary.has(destination) and roads.routes.back()["width"] == 5
+
+
 func _widen_registered_center() -> bool:
 	var roads := Roads.new()
 	roads._terrain = JunctionTerrain.new()
@@ -296,6 +327,102 @@ func _widen_registered_center() -> bool:
 	# A second request is idempotent and must not add another link.
 	roads._attach(a, 5, "town")
 	return roads.issues.is_empty() and roads.routes.size() == 2
+
+
+func _proven_approach_activation() -> bool:
+	var a := Vector2i(12, 40)
+	var b := Vector2i(36, 40)
+	var centers: Array[Vector2i] = []
+	for z in range(40, 46):
+		centers.append(Vector2i(a.x, z))
+	for x in range(a.x + 1, b.x + 1):
+		centers.append(Vector2i(x, 45))
+	for z in range(44, 39, -1):
+		centers.append(Vector2i(b.x, z))
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var middle := centers.size() / 2
+	roads._proof_routes = [{"centers": centers.slice(0, middle + 1), "width": 5}, {"centers": centers.slice(middle), "width": 5}]
+	roads._trees[0] = [b]
+	var site := {"id": "air-1-b", "access": a}
+	if roads._site_width(site) != 5 or roads._site_width({"id": "camp-0", "access": a}) != 3:
+		return false
+	if not roads.columns.is_empty() or not roads.routes.is_empty():
+		return false
+	roads._attach(a, 5, "forward")
+	if not roads.issues.is_empty() or roads.routes.size() != 1 or roads.routes[0]["centers"] != centers:
+		return false
+	var fallback := Roads.new()
+	fallback._terrain = JunctionTerrain.new()
+	fallback._proof_routes = roads._proof_routes
+	fallback._trees[0] = [b]
+	var obstacle := Vector2i(24, 45)
+	fallback._reserved.append(Rect2i(obstacle, Vector2i.ONE))
+	fallback._attach(a, 5, "forward")
+	return fallback.issues.is_empty() and fallback.routes.size() == 1 and fallback.routes[0]["centers"] != centers and not fallback.columns.has(obstacle)
+
+
+func _reserved_approach_profiles() -> bool:
+	var roads := Roads.new()
+	roads._terrain = JunctionTerrain.new()
+	var a := Vector2i(12, 40)
+	var b := Vector2i(36, 40)
+	var reserved_point := Vector2i(24, 40)
+	# A future raised pad forces compatible grading at this point;
+	# it must not appear in the visible network merely by being reserved.
+	roads._proof_columns[reserved_point] = {"height": 13, "orientation": -1, "base": 11, "natural": 12}
+	var prior := roads._proof_columns.duplicate(true)
+	roads._trees[0] = [b]
+	if not roads.columns.is_empty() or roads._planning_profiles() != prior:
+		return false
+	roads._attach(a, 3, "camp-0")
+	if not roads.issues.is_empty() or roads.routes.size() != 1 or roads._proof_columns != prior:
+		return false
+	if roads.columns.has(reserved_point) and roads.columns[reserved_point] != prior[reserved_point]:
+		return false
+	return true
+
+
+func _reserved_town_gate() -> bool:
+	var point := Vector2i(12, 12)
+	var route := {"point": point, "direction": Vector2i.RIGHT, "length": 6, "target": 20,
+		"columns": {point + Vector2i.RIGHT: {"height": 20, "shape": "flat", "orientation": 0}}}
+	var overlap := point + Vector2i.RIGHT
+	var reserved := {overlap: {"height": 20, "orientation": -1}}
+	if not Access.compatible_profiles(route, reserved):
+		return false
+	reserved[overlap]["orientation"] = 0
+	if Access.compatible_profiles(route, reserved):
+		return false
+	reserved[overlap]["orientation"] = -1
+	reserved[point + Vector2i(8, 2)] = {"height": 21, "orientation": -1}
+	if Access.compatible_profiles(route, reserved):
+		return false
+	reserved[point + Vector2i(8, 2)]["height"] = 20
+	return Access.compatible_profiles(route, reserved)
+
+
+func _reserved_streets() -> bool:
+	var a := Rect2i(4, 8, 8, 8)
+	var b := Rect2i(24, 8, 8, 8)
+	var lots: Array[Rect2i] = [a, b]
+	var levels := {a: 20, b: 20}
+	var bounds := Rect2i(0, 0, 40, 32)
+	var sample := func(_x: int, _z: int) -> Dictionary: return {"height": 20, "bottom": 2}
+	var reserved: Dictionary = {}
+	for z in range(8, 16):
+		reserved[Vector2i(18, z)] = {"height": 20, "orientation": -1}
+	if Streets.plan(lots, levels, bounds, sample, reserved)["unconnected"] != 0:
+		return false
+	for point in reserved:
+		reserved[point]["orientation"] = 0
+	var blocked := Streets.plan(lots, levels, bounds, sample, reserved)
+	if blocked["unconnected"] != 1:
+		return false
+	for point in reserved:
+		if blocked["columns"].has(point):
+			return false
+	return true
 
 
 func _town_access_grade() -> bool:

@@ -27,6 +27,9 @@ func _initialize() -> void:
 	if not _modular_perimeter():
 		_fail("wall modules cover the rectangular perimeter")
 		return
+	if not _protected_perimeter():
+		_fail("wall modules must not intersect reserved structures")
+		return
 	if not _distributed_access():
 		_fail("multiple distributed gates and non-overlapping routes")
 		return
@@ -159,6 +162,9 @@ class TerracedTerrain extends RefCounted:
 	var dimensions := Vector3i(256, 128, 256)
 	var seed := "terrace-test"
 	var codes: Dictionary
+	var portal_approach_columns: Dictionary = {}
+	var portals: Array[Dictionary] = []
+	var exterior := Terrain.Sites.new()
 
 	func spawn() -> Vector3:
 		return Vector3(128.5, 40, 128.5)
@@ -272,6 +278,43 @@ func _modular_perimeter() -> bool:
 			if not footprint.has(p + direction) and not covered.has(p):
 				return false
 	return kinds.get("corner", 0) == 4 and kinds.get("straight", 0) > 0 and kinds.get("joint", 0) > 0
+
+
+func _protected_perimeter() -> bool:
+	var footprint: Dictionary = {}
+	for z in range(10, 40):
+		for x in range(10, 48):
+			footprint[Vector2i(x, z)] = true
+	var bounds := Rect2i(0, 0, 64, 64)
+	var baseline := Walls.plan(footprint, [], bounds)
+	# The reservation intersects the full thickness of a wall, not just its centerline.
+	var obstacle := {Vector2i(20, 9): true, Vector2i(10, 10): true}
+	var hit := false
+	for module in baseline:
+		for column in Walls.module_columns(module.kind, module.pivot, int(module.turns)):
+			if obstacle.has(column):
+				hit = true
+	var safe := Walls.plan(footprint, [], bounds, Callable(), 1, obstacle)
+	if not hit or safe.is_empty():
+		return false
+	for module in safe:
+		for column in Walls.module_columns(module.kind, module.pivot, int(module.turns)):
+			if obstacle.has(column):
+				return false
+	if safe != Walls.plan(footprint, [], bounds, Callable(), 1, obstacle):
+		return false
+	if Walls.clear_of_structures(footprint, obstacle):
+		return false
+	var routes: Array[Dictionary] = [{"point": Vector2i(30, 10), "direction": Vector2i.UP, "elevation": 1}]
+	var gate_obstacle := {Vector2i(33, 9): true}
+	var open_gate := Walls.plan(footprint, routes, bounds, Callable(), 1, gate_obstacle)
+	for module in open_gate:
+		if module.kind == "gate":
+			return false
+		for column in Walls.module_columns(module.kind, module.pivot, int(module.turns)):
+			if gate_obstacle.has(column) or column == Vector2i(30, 10):
+				return false
+	return not open_gate.is_empty()
 
 
 func _distributed_access() -> bool:

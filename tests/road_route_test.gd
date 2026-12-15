@@ -33,6 +33,9 @@ func _run() -> void:
 		_fail("existing graded road profile must be retained")
 		return
 	planner.existing = {}
+	if not _directed_approaches(size, flat, a, b):
+		_fail("portal road must meet its front in search and replay")
+		return
 	var reserved := func(point: Vector2i) -> bool: return Rect2i(20, 10, 5, 12).has_point(point)
 	road = planner.plan(size, flat, a, b, 3, reserved)
 	if road.has("error"):
@@ -66,6 +69,9 @@ func _run() -> void:
 		_fail("three rows of three-wide slopes")
 		return
 	var route := {"centers": ramp["centers"], "width": 3}
+	if not _replay_checks(size, terrace, ramp):
+		_fail("revalidate recorded road centers without altering existing profiles")
+		return
 	if not RoadChecks.route_geometry(route, ramp["columns"]):
 		_fail("valid ramp geometry rejected")
 		return
@@ -128,6 +134,53 @@ func _shared_exit_access(size: Vector3i, sample: Callable, a: Vector2i, b: Vecto
 		if visible[point] != result["columns"][point]:
 			return false
 	return not visible.is_empty()
+
+
+func _directed_approaches(size: Vector3i, sample: Callable, a: Vector2i, b: Vector2i) -> bool:
+	var planner := Route.new()
+	var direct := planner.plan(size, sample, a, b, 5)
+	if direct.has("error"):
+		return false
+	planner.departures = {a: Vector2i.DOWN, b: Vector2i.DOWN}
+	if not planner.replay(size, sample, direct["centers"], 5).has("error"):
+		return false
+	var result := planner.plan(size, sample, a, b, 5)
+	if result.has("error"):
+		return false
+	var centers: Array = result["centers"]
+	if centers[1] - a != Vector2i.DOWN or centers[-2] - b != Vector2i.DOWN:
+		return false
+	centers.reverse()
+	return not planner.replay(size, sample, centers, 5).has("error")
+
+
+func _replay_checks(size: Vector3i, sample: Callable, ramp: Dictionary) -> bool:
+	var planner := Route.new()
+	var centers: Array = ramp["centers"]
+	var replayed := planner.replay(size, sample, centers, 3)
+	if replayed != ramp:
+		return false
+	var reversed := centers.duplicate()
+	reversed.reverse()
+	var reverse := planner.replay(size, sample, reversed, 3)
+	if reverse.has("error") or reverse["columns"] != ramp["columns"] or reverse["centers"] != reversed:
+		return false
+	var blocked_point: Vector2i = centers[centers.size() / 2]
+	var blocked := func(p: Vector2i) -> bool: return p == blocked_point
+	if not planner.replay(size, sample, centers, 3, blocked).has("error"):
+		return false
+	var corner: Vector2i = centers.front() + Vector2i(1, 1)
+	planner.existing = ramp["columns"].duplicate(true)
+	planner.existing[corner]["height"] += 1
+	var before := planner.existing.duplicate(true)
+	if not planner.replay(size, sample, centers, 3).has("error") or planner.existing != before:
+		return false
+	planner.existing = {}
+	var first: Vector2i = centers.front()
+	for invalid in [[], [first, first], [first, first + Vector2i.ONE], [first, first + Vector2i.RIGHT * 20]]:
+		if not planner.replay(size, sample, invalid, 3).has("error"):
+			return false
+	return true
 
 
 func _fail(reason: String) -> void:

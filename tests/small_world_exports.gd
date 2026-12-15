@@ -3,6 +3,7 @@ extends SceneTree
 const Studio = preload("res://applications/content_studio/studio.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const RoadChecks = preload("res://tests/road_network_checks.gd")
 const OUTPUT := "res://build/small-world-exports/"
 
 
@@ -62,9 +63,20 @@ func _run() -> void:
 		if terrain.dimensions != Vector3i(size.x * 16, 256, size.y * 16):
 			_fail("generated dimensions differ from requested dimensions")
 			return
-		if scenario["overlay"].patches.is_empty() == bool(item["city"]):
-			_fail("city option mismatch")
+		# Cityless worlds may still have camp roads and prefab reservations.
+		# Check the actual city geometry, not the shared chunk patch container.
+		var overlay = scenario["overlay"]
+		if overlay.parcels.is_empty() == bool(item["city"]):
+			_fail(str(item["id"]) + ": city option mismatch")
 			return
+		if not bool(item["city"]) and (not overlay.wall_modules.is_empty() or not overlay.exits.is_empty() or not overlay.street_links.is_empty() or not overlay.markers.is_empty() or not Example.columns(overlay).is_empty()):
+			_fail(str(item["id"]) + ": city geometry present with city disabled")
+			return
+		if item["id"] == "16x32-highlands":
+			var approach_error := _check_highland_approaches(terrain)
+			if not approach_error.is_empty():
+				_fail(str(item["id"]) + ": " + approach_error)
+				return
 		if metadata_only:
 			var sampler := terrain.column_sampler(false)
 			var heights: Array[int] = []
@@ -128,6 +140,33 @@ func _run() -> void:
 		return
 	print("SMALL_WORLD_EXPORTS_PASSED")
 	quit(0)
+
+
+func _check_highland_approaches(terrain: Terrain) -> String:
+	# The default first-world preview requires a forward portal and its
+	# complete five-wide ground approach, not just successful composition.
+	if terrain.portals.size() != 1 or terrain.portals[0]["id"] != "forward":
+		return "missing forward progression portal"
+	var portal: Dictionary = terrain.portals[0]
+	var access: Vector2i = portal["access"]
+	var direction: Vector2i = portal["direction"]
+	var height: int = portal["origin"].y
+	var columns := terrain.portal_approach_columns
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var profile: Dictionary = columns.get(access + Vector2i(x, z), {})
+			if profile.get("height", -1) != height or profile.get("orientation", -2) != -1:
+				return "incomplete highland portal landing"
+	var connected := false
+	for route: Dictionary in terrain.portal_approach_routes:
+		if route["width"] != 5 or not RoadChecks.route_geometry(route, columns):
+			return "invalid highland portal approach geometry"
+		var centers: Array = route["centers"]
+		if centers.front() == access and centers[1] - access == direction:
+			connected = true
+		elif centers.back() == access and centers[centers.size() - 2] - access == direction:
+			connected = true
+	return "" if connected else "missing road connection at the portal entrance"
 
 
 func _fail(reason: String) -> void:

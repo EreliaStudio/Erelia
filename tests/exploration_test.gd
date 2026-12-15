@@ -5,6 +5,8 @@ const Probe = preload("res://tests/world_probe.gd")
 const Accounts = preload("res://tests/account_fixtures.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
+# Procedural world and reciprocal portal preparation is not a network RTT.
+const PREPARATION_TIMEOUT_MS := 120000
 
 var _chunks: Dictionary = {}
 var _remote: Dictionary = {}
@@ -60,8 +62,16 @@ func _run() -> void:
 	var bad := peer.request("exploration.enter", {"revision": "0".repeat(64)})
 	if not await _wait(func() -> bool: return peer.answered(bad, "content_mismatch"), "reject incompatible assets"):
 		return
+	var preparation_started := Time.get_ticks_msec()
 	var start := peer.request("exploration.enter", {"revision": _catalog["revision"]})
-	if not await _wait(func() -> bool: return peer.answered(start, ""), "start exploration"):
+	var ping := peer.request("command.execute", {"text": "/ping"})
+	if not await _wait(func() -> bool: return peer.answered(ping, ""), "ping during exploration preparation"):
+		return
+	if not await _wait(func() -> bool: return peer.replies.has(start), "start exploration", PREPARATION_TIMEOUT_MS):
+		return
+	print("EXPLORATION_PREPARATION_A_MS ", Time.get_ticks_msec() - preparation_started)
+	if not peer.answered(start, ""):
+		_fail("start exploration: %s" % str(peer.replies[start]))
 		return
 	if not await _wait(func() -> bool: return _remote.get("ready", false) and view._exploration._ready_to_move and _chunks.size() >= 20 and view._exploration._chunks.size() >= 20 and view._exploration._avatars.has(peer.identity), "terrain and two visible players", 30000):
 		return
@@ -93,8 +103,16 @@ func _run() -> void:
 		return
 	if not await _wait(func() -> bool: return not isolated.identity.is_empty(), "isolated welcome"):
 		return
+	preparation_started = Time.get_ticks_msec()
 	var other_start := isolated.request("exploration.enter", {"revision": _catalog["revision"]})
-	if not await _wait(func() -> bool: return isolated.answered(other_start, ""), "isolated exploration"):
+	var isolated_ping := isolated.request("command.execute", {"text": "/ping"})
+	if not await _wait(func() -> bool: return isolated.answered(isolated_ping, ""), "isolated ping during preparation"):
+		return
+	if not await _wait(func() -> bool: return isolated.replies.has(other_start), "isolated exploration", PREPARATION_TIMEOUT_MS):
+		return
+	print("EXPLORATION_PREPARATION_B_MS ", Time.get_ticks_msec() - preparation_started)
+	if not isolated.answered(other_start, ""):
+		_fail("isolated exploration: %s" % str(isolated.replies[other_start]))
 		return
 	if not await _wait(func() -> bool: return view._exploration._avatars.has(peer.identity), "visible peer"):
 		return

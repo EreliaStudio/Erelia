@@ -2,20 +2,23 @@ extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
+const Approach = preload("res://shared/voxel/portal_approach.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const DEFAULT_PREFAB := "prefabs/world-portal.json"
 const PORTAL_VOXEL := "voxels/portal.json"
 const SAMPLE_COUNT := 512
 const FALLBACK_COUNT := 8192
+const ALTERNATIVE_COUNT := 64
+const ALTERNATIVE_ROUTES := 12
 const CLEARANCE := 2
 
 
 # The caller supplies immutable terrain sampling and reserved city/spawn areas.
 # Layout is independent of unlocked state, chunk order, and city progression.
-static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable(), trigger_refs: Array[String] = [PORTAL_VOXEL]) -> Dictionary:
+static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous: String, following: String, prefab: Dictionary, reserved: Array[Rect2i], separation: float, base_sample: Callable = Callable(), choose_prefab: Callable = Callable(), trigger_refs: Array[String] = [PORTAL_VOXEL], approach: Approach = null) -> Dictionary:
 	var portals: Array[Dictionary] = []
 	if previous.is_empty() and following.is_empty():
-		return {"portals": portals}
+		return {"portals": portals, "approach_columns": {}, "approach_routes": []}
 	if not previous.is_empty() and previous == following:
 		return {"error": "Duplicate portal destinations."}
 	if not sample.is_valid() or not is_finite(separation) or separation < 0.0:
@@ -29,18 +32,39 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		return {"error": "World is too small for the portal prefab."}
 	var random := RandomNumberGenerator.new()
 	random.seed = (seed + ":portals").hash()
-	var candidates: Array[Dictionary] = []
+	var pair_required := not previous.is_empty() and not following.is_empty()
+	var alternatives: Array[Dictionary] = []
 	var first: Dictionary = {}
+	var first_proof: Dictionary = {}
 	var second: Dictionary = {}
+	var second_proof: Dictionary = {}
 	var greatest_distance := -1.0
 	var toward := Vector2i(dimensions.x / 2, dimensions.z / 2)
 	if not reserved.is_empty():
 		toward = reserved[0].get_center()
+	if approach == null:
+		approach = Approach.new()
+		# The first exclusion is the initial spawn/town area, not a road
+		# obstacle. The remaining exclusions must not be crossed.
+		var obstacles: Array[Rect2i] = reserved.duplicate()
+		if not obstacles.is_empty():
+			obstacles.pop_front()
+		approach.configure(dimensions, sample, base_sample, {"point": toward}, [], [], obstacles)
 	for attempt in range(FALLBACK_COUNT):
-		# Keep the bounded search and accept a closer disjoint pair if needed.
-		if attempt == SAMPLE_COUNT and not second.is_empty():
+		if approach.exhausted() or (attempt == SAMPLE_COUNT and not second.is_empty()):
+			break
+		if pair_required and not first.is_empty() and second.is_empty() and approach.remaining() <= ALTERNATIVE_ROUTES:
 			break
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
+		# Begin with a seeded search around the intended road anchor. A
+		# difficult distant candidate must not consume the entire budget.
+		if first.is_empty() and attempt < SAMPLE_COUNT / 2:
+			var angle := random.randf_range(-PI, PI)
+			var maximum_radius := maxf(24.0, float(mini(dimensions.x, dimensions.z)) * 0.32)
+			var local_limit := minf(maximum_radius, 96.0 + float(attempt) * 2.0)
+			var radius := random.randf_range(12.0, local_limit)
+			var candidate := approach.target_for(toward) + Vector2i(Vector2.from_angle(angle) * radius)
+			origin = (candidate - Vector2i(anchor.x, anchor.z)).clamp(Vector2i.ZERO, Vector2i(dimensions.x - size.x, dimensions.z - size.z))
 		var selected := prefab
 		var site_anchor := anchor
 		if choose_prefab.is_valid():
@@ -49,37 +73,86 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 			site_anchor = Prefab.coordinate(selected["anchor"])
 			origin = column - Vector2i(site_anchor.x, site_anchor.z)
 		var pivot := origin + Vector2i(site_anchor.x, site_anchor.z)
-		var site := _oriented_site(selected, pivot, dimensions, sample, base_sample, reserved, toward)
-		if site.is_empty():
-			continue
-		var footprint: Rect2i = site["access_area"]
-		if first.is_empty():
-			first = site
-			if previous.is_empty() or following.is_empty():
+		var oriented := _oriented_sites(selected, pivot, dimensions, sample, base_sample, reserved, approach.target_for(pivot), trigger_refs)
+		if pair_required and alternatives.size() < ALTERNATIVE_COUNT:
+			for site in oriented:
+				if alternatives.size() >= ALTERNATIVE_COUNT:
+					break
+				alternatives.append(site)
+		for site in oriented:
+			if approach.exhausted():
 				break
-		for candidate in candidates:
-			var candidate_footprint: Rect2i = candidate["access_area"]
-			if footprint.grow(1).intersects(candidate_footprint):
+			if first.is_empty():
+				var proof := approach.prove_connection(site)
+				if proof.is_empty():
+					continue
+				first = site
+				first_proof = proof
+				break
+			if pair_required and second.is_empty() and approach.remaining() <= ALTERNATIVE_ROUTES:
+				break
+			var footprint: Rect2i = site["access_area"]
+			var first_footprint: Rect2i = first["access_area"]
+			if footprint.grow(1).intersects(first_footprint):
 				continue
-			var distance := Vector2(footprint.get_center()).distance_to(Vector2(candidate_footprint.get_center()))
-			if distance > greatest_distance:
-				first = candidate
-				second = site
-				greatest_distance = distance
-			if greatest_distance >= separation:
-				break
-		candidates.append(site)
+			var distance := Vector2(footprint.get_center()).distance_to(Vector2(first_footprint.get_center()))
+			if distance <= greatest_distance:
+				continue
+			var proof := approach.prove_connection(site, first, first_proof)
+			if proof.is_empty():
+				continue
+			second = site
+			second_proof = proof
+			greatest_distance = distance
+			break
+		if not first.is_empty() and (previous.is_empty() or following.is_empty()):
+			break
 		if not second.is_empty() and greatest_distance >= separation:
 			break
 	if first.is_empty():
-		return {"error": "No supported portal footprint found within the placement search budget."}
-	if not previous.is_empty() and not following.is_empty() and second.is_empty():
-		return {"error": "No second disjoint supported portal footprint found within the placement search budget."}
+		return {"error": "No supported portal with a feasible road approach found within the placement search budget."}
+	if pair_required and second.is_empty():
+		var pair := _alternative_pair(alternatives, approach)
+		if pair.is_empty():
+			return {"error": "No second disjoint portal with a feasible road approach found within the placement search budget."}
+		first = pair["first"]
+		second = pair["second"]
+		second_proof = pair["proof"]
 	if not previous.is_empty():
 		portals.append(_portal("backward", previous, first, trigger_refs))
 	if not following.is_empty():
 		portals.append(_portal("forward", following, first if previous.is_empty() else second, trigger_refs))
-	return {"portals": portals}
+	var proof := second_proof if not second_proof.is_empty() else first_proof
+	return {"portals": portals, "approach_columns": proof["columns"], "approach_routes": proof["routes"]}
+
+
+# The first viable site can occupy a bottleneck in a cramped world. Try
+# other geometrically disjoint pairs, farthest first, within the same budget.
+static func _alternative_pair(candidates: Array[Dictionary], approach: Approach) -> Dictionary:
+	var pairs: Array[Array] = []
+	for i in range(candidates.size()):
+		var a: Rect2i = candidates[i]["access_area"]
+		for j in range(i + 1, candidates.size()):
+			var b: Rect2i = candidates[j]["access_area"]
+			if not a.grow(1).intersects(b):
+				pairs.append([i, j, Vector2(a.get_center()).distance_squared_to(Vector2(b.get_center()))])
+	pairs.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[2] > b[2] or (a[2] == b[2] and (a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))))
+	var proofs: Dictionary = {}
+	for pair in pairs:
+		if approach.exhausted():
+			break
+		var first := candidates[pair[0]]
+		if not proofs.has(pair[0]):
+			proofs[pair[0]] = approach.prove_connection(first)
+		var proof: Dictionary = proofs[pair[0]]
+		if proof.is_empty():
+			continue
+		var second := candidates[pair[1]]
+		var combined := approach.prove_connection(second, first, proof)
+		if not combined.is_empty():
+			return {"first": first, "second": second, "proof": combined}
+	return {}
 
 
 # Rotate the whole authored envelope around its anchor, including markers.
@@ -97,16 +170,15 @@ static func _footprint(prefab: Dictionary, pivot: Vector2i, turns: int) -> Rect2
 
 # The arrival marker determines the outward side. Reserve a supported
 # five-wide landing beyond the prefab so routes cannot enter its back.
-static func _oriented_site(prefab: Dictionary, pivot: Vector2i, dimensions: Vector3i, sample: Callable, base_sample: Callable, reserved: Array[Rect2i], toward: Vector2i) -> Dictionary:
+static func _oriented_sites(prefab: Dictionary, pivot: Vector2i, dimensions: Vector3i, sample: Callable, base_sample: Callable, reserved: Array[Rect2i], toward: Vector2i, trigger_refs: Array[String] = [PORTAL_VOXEL]) -> Array[Dictionary]:
 	var anchor := Prefab.coordinate(prefab["anchor"])
 	var size := Prefab.coordinate(prefab["size"])
 	var local := Prefab.coordinate(prefab["markers"]["arrival"]) - anchor
-	var facing := Vector3i(signi(local.x), 0, 0) if absi(local.x) > absi(local.z) else Vector3i(0, 0, signi(local.z))
-	if facing == Vector3i.ZERO:
-		facing = Vector3i.FORWARD
+	var facing := _arrival_facing(local)
+	if not _arrival_exit_clear(prefab, anchor + local, facing, trigger_refs):
+		return []
 	var bounds := Rect2i(0, 0, dimensions.x, dimensions.z)
-	var best: Dictionary = {}
-	var best_distance := INF
+	var sites: Array[Dictionary] = []
 	for turns in range(4):
 		var footprint := _footprint(prefab, pivot, turns)
 		if not bounds.encloses(footprint) or _intersects(footprint, reserved):
@@ -131,12 +203,37 @@ static func _oriented_site(prefab: Dictionary, pivot: Vector2i, dimensions: Vect
 		# arrival to the road landing without unsupported fill.
 		if _stable_height(pad, sample, dimensions.y, 4) != height:
 			continue
-		var distance := float(access.distance_squared_to(toward))
-		if distance < best_distance:
-			best_distance = distance
-			best = {"footprint": footprint, "access_area": area, "access": access,
-				"origin": Vector3i(pivot.x, height, pivot.y), "prefab": prefab, "turns": turns}
-	return best
+		sites.append({"footprint": footprint, "access_area": area, "access": access,
+			"origin": Vector3i(pivot.x, height, pivot.y), "prefab": prefab, "turns": turns, "direction": direction})
+	sites.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da: int = a["access"].distance_squared_to(toward)
+		var db: int = b["access"].distance_squared_to(toward)
+		return da < db or (da == db and a["turns"] < b["turns"]))
+	return sites
+
+
+static func _arrival_facing(local: Vector3i) -> Vector3i:
+	var facing := Vector3i(signi(local.x), 0, 0) if absi(local.x) > absi(local.z) else Vector3i(0, 0, signi(local.z))
+	return Vector3i.FORWARD if facing == Vector3i.ZERO else facing
+
+
+# Missing floor cells retain the verified natural footprint. Explicit air
+# below the arrival path or any authored obstacle at standing height does not.
+static func _arrival_exit_clear(prefab: Dictionary, arrival: Vector3i, direction: Vector3i, trigger_refs: Array[String]) -> bool:
+	var size := Prefab.coordinate(prefab["size"])
+	var cells: Dictionary = {}
+	for cell in prefab["cells"]:
+		cells[Prefab.coordinate(cell["position"])] = cell["voxel"]
+	var point := arrival
+	while point.x >= 0 and point.x < size.x and point.z >= 0 and point.z < size.z:
+		var floor_reference: String = cells.get(point - Vector3i.UP, "")
+		if floor_reference == Prefab.AIR or floor_reference in trigger_refs:
+			return false
+		for y in range(CLEARANCE):
+			if cells.get(point + Vector3i.UP * y, Prefab.AIR) != Prefab.AIR:
+				return false
+		point += direction
+	return true
 
 
 # The voxel's authored trigger tag, not its asset name, defines its behavior.
@@ -211,7 +308,7 @@ static func _portal(id: String, destination: String, site: Dictionary, trigger_r
 			trigger_cells.append(Prefab.coordinate(cell["position"]))
 	return {"id": id, "destination": destination, "origin": origin, "footprint": site["footprint"],
 		"trigger_cells": trigger_cells, "prefab": prefab, "turns": turns,
-		"access": site["access"], "access_area": site["access_area"],
+		"access": site["access"], "access_area": site["access_area"], "direction": site["direction"],
 		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5)}
 
 

@@ -103,7 +103,16 @@ static func _place_sites(root: String, config: Dictionary, options: Dictionary, 
 		for i in range(int(options["dungeons"])):
 			settings["minor_dungeons"].append("dungeons/ruins.json" if pool.is_empty() else pool[i % pool.size()])
 	var role := int(options.get("role", 1))
-	return terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", options.get("city", true), options.get("portals", true))
+	var city := bool(options.get("city", true))
+	var anchor: Dictionary = {}
+	if city:
+		var content := Definition.for_world(root, config)
+		if content.has("error"):
+			return str(content["error"])
+		anchor = Overlay.new().initial_portal_anchor(terrain, content)
+		if anchor.has("error"):
+			return str(anchor["error"])
+	return terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", city, options.get("portals", true), anchor)
 
 
 static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, state: Dictionary, catalog: Dictionary) -> Dictionary:
@@ -118,6 +127,8 @@ static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, s
 		else:
 			terrain.exterior.apply_airports(overlay, events)
 	overlay.finish_walls({})
+	if not ((options.has("portals") or options.has("roads")) and options.get("roads", true)):
+		roads.reserve_prefabs(terrain, overlay)
 	return {"terrain": terrain, "overlay": overlay, "state": state, "catalog": catalog, "seed": terrain.seed, "roads": roads}
 
 
@@ -145,7 +156,26 @@ static func city_region(terrain: Terrain, overlay: Overlay, profiles: Dictionary
 	return region.grow(12).intersection(Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z))
 
 
-static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles: Dictionary) -> Dictionary:
+# One representative per occupied coarse tile, indexed once for the archive.
+# Prefer the road column nearest the normal sample, with stable tie-breaking.
+static func archive_road_samples(roads: Dictionary, stride: int) -> Dictionary:
+	var result: Dictionary = {}
+	if stride <= 1:
+		return result
+	for point: Vector2i in roads:
+		var tile := (point / stride) * stride
+		if result.has(tile):
+			var previous: Vector2i = result[tile]
+			var center := tile + Vector2i.ONE * (stride / 2)
+			var distance := point.distance_squared_to(center)
+			var previous_distance := previous.distance_squared_to(center)
+			if distance > previous_distance or (distance == previous_distance and (point.y > previous.y or (point.y == previous.y and point.x >= previous.x))):
+				continue
+		result[tile] = point
+	return result
+
+
+static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles: Dictionary, road_samples: Dictionary = {}) -> Dictionary:
 	var sampler := terrain.column_sampler(stride == 1)
 	var grid := Vector2i(ceili(float(region.size.x) / stride), ceili(float(region.size.y) / stride))
 	var samples: Dictionary = {}
@@ -154,15 +184,21 @@ static func sample_grid(terrain: Terrain, region: Rect2i, stride: int, profiles:
 			var point := region.position + Vector2i(x, z) * stride
 			var gx := mini(region.end.x - 1, point.x + stride / 2)
 			var gz := mini(region.end.y - 1, point.y + stride / 2)
-			var column: Dictionary = sampler.call(gx, gz)
-			if stride == 1 and profiles.has(Vector2i(gx, gz)):
-				var profile: Dictionary = profiles[Vector2i(gx, gz)]
+			var selected := Vector2i(gx, gz)
+			var priority := stride > 1 and road_samples.has(point)
+			if priority:
+				selected = road_samples[point]
+			var column: Dictionary = sampler.call(selected.x, selected.y)
+			if (stride == 1 or priority) and profiles.has(selected):
+				var profile: Dictionary = profiles[selected]
 				column = column.duplicate()
 				column["height"] = profile["height"]
 				column["bottom"] = mini(int(column["bottom"]), int(profile.get("base", maxi(0, int(profile["height"]) - 4)))) if int(column["bottom"]) > 0 else int(profile.get("base", maxi(0, int(profile["height"]) - 4)))
 				column["code"] = profile["code"]
 				column.erase("transition")
 				column.erase("orientation")
+				if priority:
+					column["archive_road"] = true
 			if int(column["height"]) > 0:
 				samples[Vector2i(x, z)] = column
 	return samples
@@ -292,13 +328,13 @@ static func prefab_proxies(terrain: Terrain) -> Dictionary:
 # Sample the same seeded candidate grids as the chunk generator, at bounded
 # density. These are representative prefab proxies, not exact arbitration,
 # passage validation or a full-world voxel mesh.
-static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2i, stride: int, samples: Dictionary, proxies: Dictionary, exclude: Rect2i, profiles: Dictionary) -> Dictionary:
+static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2i, stride: int, samples: Dictionary, proxies: Dictionary, exclude: Rect2i, profiles: Dictionary, reserved: Dictionary = {}) -> Dictionary:
 	var result: Dictionary = {}
 	if proxies.is_empty() or samples.is_empty() or terrain.flat:
 		return result
 	var prepared := terrain.prepared
 	var contexts := Generator.contexts_for(prepared, terrain.seed)
-	var reserve := terrain.layout.spawn_reserved if terrain.floating else Callable()
+	var reserve: Callable = terrain._reserved
 	var sampler := terrain.column_sampler(false)
 	for id in prepared["graph"]["order"]:
 		var context: Dictionary = contexts[id]
@@ -331,14 +367,14 @@ static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2
 					if not region.has_point(point) or exclude.has_point(point):
 						continue
 					var grid := (point - sample_region.position) / stride
-					if not samples.has(grid):
+					if not samples.has(grid) or samples[grid].get("archive_road", false):
 						continue
 					var occupied := false
-					if not profiles.is_empty():
+					if not profiles.is_empty() or not reserved.is_empty():
 						var radius := int(prepared["radius"])
 						for z in range(point.y - radius, point.y + radius + 1):
 							for x in range(point.x - radius, point.x + radius + 1):
-								if profiles.has(Vector2i(x, z)):
+								if profiles.has(Vector2i(x, z)) or reserved.has(Vector2i(x, z)):
 									occupied = true
 									break
 							if occupied:
@@ -375,8 +411,11 @@ static func city_meshes(root: String, overlay: Overlay, references: Array, origi
 	var groups: Dictionary = {}
 	var edits: Dictionary = {}
 	if terrain != null:
-		edits = terrain.exterior.patches.duplicate(true)
-		edits.merge(terrain._portal_patches, true)
+		edits = terrain.exterior.surface_patches.duplicate(true)
+		for coordinate in terrain._portal_patches:
+			if not edits.has(coordinate):
+				edits[coordinate] = {}
+			edits[coordinate].merge(terrain._portal_patches[coordinate], true)
 	for coordinate: Vector3i in overlay.patches:
 		var patch: Dictionary = overlay.patches[coordinate]
 		if not edits.has(coordinate):

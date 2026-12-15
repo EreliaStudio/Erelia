@@ -162,7 +162,22 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	var session := _session_for(account_id)
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
-	var error := _exploration.enter(session, _worlds.world(_worlds.player(account_id).world_id), params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
+	if not _exploration.matches_content(params["revision"]):
+		return Protocol.failure(id, "content_mismatch", "Content revision mismatch.")
+	var member := _worlds.player(account_id)
+	if member == null:
+		return Protocol.failure(id, "disconnected", "Player unavailable.")
+	var world_id: String = member.world_id
+	var world := _worlds.world(world_id)
+	var preparation := await _exploration.prepare(world, _worlds, get_tree())
+	if _session_for(account_id) != session or _worlds.player(account_id) == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	if _worlds.player(account_id).world_id != world_id:
+		return Protocol.failure(id, "world_changed", "World changed during preparation.")
+	if not preparation.is_empty():
+		push_warning(preparation)
+		return Protocol.failure(id, "invalid_terrain", preparation)
+	var error := _exploration.enter(session, world, params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
@@ -226,8 +241,12 @@ func _poll_session(session: Session) -> void:
 			if not session.opened and Time.get_ticks_msec() - session.created_at > HANDSHAKE_TIMEOUT_MS:
 				socket.close(1008, "Authentication timeout")
 				return
-			for index in range(mini(socket.get_available_packet_count(), 20)):
-				if session.request_pending:
+			var budget := 20
+			while session.opened and not session.request_pending and not session.deferred_requests.is_empty() and budget > 0:
+				_dispatch(session, session.deferred_requests.pop_front())
+				budget -= 1
+			for index in range(mini(socket.get_available_packet_count(), budget)):
+				if session.request_pending and not session.preparing_exploration:
 					break
 				var packet := socket.get_packet()
 				if not session.allow_request():
@@ -238,7 +257,17 @@ func _poll_session(session: Session) -> void:
 					continue
 				var message := Protocol.decode(packet) if socket.was_string_packet() else {}
 				if session.opened:
-					_dispatch(session, message)
+					if session.request_pending:
+						# Ping is read-only and must remain responsive during world preparation.
+						if Protocol.valid_request(message) and message.get("method") == "command.execute" and message.get("params") == {"text": "/ping"}:
+							_dispatch_ping(session, message)
+						elif session.deferred_requests.size() >= 64:
+							socket.close(1008, "Too many pending requests")
+							break
+						else:
+							session.deferred_requests.append(message)
+					else:
+						_dispatch(session, message)
 				else:
 					_handle_join(session, message)
 		WebSocketPeer.STATE_CONNECTING:
@@ -248,9 +277,17 @@ func _poll_session(session: Session) -> void:
 			_remove(session)
 
 
+func _dispatch_ping(session: Session, message: Dictionary) -> void:
+	var response := await _router.dispatch(session.account_id, message)
+	if _sessions.has(session):
+		_send(session, response)
+
+
 func _dispatch(session: Session, message: Dictionary) -> void:
 	session.request_pending = true
+	session.preparing_exploration = message.get("method") == "exploration.enter"
 	var response := await _router.dispatch(session.account_id, message)
+	session.preparing_exploration = false
 	session.request_pending = false
 	if _sessions.has(session):
 		_send(session, response)
@@ -344,7 +381,17 @@ func _travel_portal(session: Session, link: Dictionary) -> void:
 		return
 	var previous := member.world_id
 	var destination: String = link["world_id"]
+	if not _worlds.is_unlocked(destination):
+		_send(session, Protocol.make_notification("portal.failed", {"world_id": previous, "code": "world_locked"}))
+		return
 	_portal_transfers += 1
+	var preparation := await _exploration.prepare(_worlds.world(destination), _worlds, get_tree())
+	if not preparation.is_empty() or _session_for(session.account_id) != session or _worlds.player(session.account_id) == null or _worlds.player(session.account_id).world_id != previous:
+		_portal_transfers -= 1
+		if not preparation.is_empty():
+			push_warning(preparation)
+			_send(session, Protocol.make_notification("portal.failed", {"world_id": previous, "code": "invalid_terrain"}))
+		return
 	var failure := await _worlds.travel(session.account_id, destination, link["position"])
 	_portal_transfers -= 1
 	if not failure.is_empty():

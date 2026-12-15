@@ -463,9 +463,36 @@ jobs:
           name: EreliaContentStudio-Windows-x64
           path: build/content-studio/
           if-no-files-found: error
+  progression_layout:
+    name: Progression layout - ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: assembly
+            script: tests/world_assembly_test.gd
+            marker: WORLD_ASSEMBLY_TEST_PASSED
+          - case: coastal
+            script: tests/coastal_world_test.gd
+            marker: COASTAL_WORLD_TEST_PASSED
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Validate actual generated road and portal geometry
+        shell: bash
+        env:
+          TEST_SCRIPT: ${{ matrix.script }}
+          TEST_MARKER: ${{ matrix.marker }}
+        run: |
+          set -euo pipefail
+          "$GODOT" --headless --script "$TEST_SCRIPT" 2>&1 | tee progression-layout.log
+          grep -q "$TEST_MARKER" progression-layout.log
+          if grep -E "SCRIPT ERROR|Parse Error" progression-layout.log; then exit 1; fi
   validate:
     # Preserve the original required check and fail if any independent job did not pass.
-    needs: [hosting, gameplay, portals, visuals, world_exports, package]
+    needs: [hosting, gameplay, portals, visuals, world_exports, package, progression_layout]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

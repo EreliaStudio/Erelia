@@ -14,6 +14,21 @@ const SEED := "wild-coast"
 var _chunks: Dictionary = {}
 
 
+# Studio uses preview-only destination IDs. The physical portal layout,
+# including biome prefab, trigger cells, arrival and orientation, must match.
+func _same_portal_geometry(actual: Array, preview: Array) -> bool:
+	if actual.size() != preview.size():
+		return false
+	for i in range(actual.size()):
+		var a: Dictionary = actual[i].duplicate()
+		var b: Dictionary = preview[i].duplicate()
+		a.erase("destination")
+		b.erase("destination")
+		if a != b:
+			return false
+	return true
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -43,16 +58,22 @@ func _run() -> void:
 	if terrain.dimensions != Vector3i(4800, 256, 4800) or not actual.store.chunks.is_empty():
 		_fail("expected metadata only for 300 by 300 chunks")
 		return
-	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links:
+	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links or not _same_portal_geometry(terrain.portals, preview.terrain.portals) or terrain.portal_approach_columns != preview.terrain.portal_approach_columns or terrain.portal_approach_routes != preview.terrain.portal_approach_routes:
 		_fail("server and Studio disagree")
 		return
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
 		_fail("incomplete site layout")
 		return
+	if actual.store.city == null or not _visible_sites(terrain, actual.store.city.exterior_roads, []):
+		_fail("new server must publish camp roads without completion")
+		return
+	if not _portal_access(preview):
+		_fail("progression portal blocked in final town and road chunks")
+		return
 	if not _road_network(preview):
 		_fail("incomplete or disconnected coastal road network")
 		return
-	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": false})
+	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": true})
 	if earlier.has("error"):
 		_fail(earlier.error)
 		return
@@ -60,23 +81,30 @@ func _run() -> void:
 	if content.has("error"):
 		_fail(str(content["error"]))
 		return
-	# Match server generation: compose a fresh overlay with deferred walls
-	# before building the exterior network, not an already finalized one.
-	var locked_overlay := CityOverlay.new()
-	locked_overlay.compose(earlier.terrain, content, earlier.state, true, true)
-	var camp := Example.Roads.new()
-	camp.build(earlier.terrain, locked_overlay, {"camp-0": true}, false)
-	if camp.columns.is_empty() or not camp.issues.is_empty() or not camp.columns.has(sites.sites[0].access):
-		_fail("missing first camp road")
+	# Preserve the initial camp roads during every town growth step, as
+	# the live server does; do not build a mature city over a roadless map.
+	var locked_overlay: CityOverlay = earlier.overlay
+	var camp = earlier.roads
+	if not _progression_roads(earlier.terrain, camp, []):
+		_fail("initial camps must be connected without completed events")
 		return
-	for route in camp.routes:
-		if route.id == "forward":
-			_fail("exit road published while locked")
+	var partial_state: Dictionary = earlier.state.duplicate(true)
+	partial_state["road_history"] = locked_overlay.growth_history()
+	var partial_overlay := CityOverlay.new()
+	partial_overlay.compose(earlier.terrain, content, partial_state, true, true)
+	var partial := Example.Roads.new()
+	partial.build(earlier.terrain, partial_overlay, {"camp-0": true, "dungeon-0": true}, false)
+	if not _progression_roads(earlier.terrain, partial, ["dungeon-0"]):
+		_fail("only the completed dungeon may gain an access road")
+		return
+	for point in camp.columns:
+		if partial.columns.get(point) != camp.columns[point]:
+			_fail("completing a site replaced an initial camp road")
 			return
 	# Replay the same city and saved road history, not a separately
 	# grown town whose parcel positions may depend on earlier roads.
 	var state: Dictionary = earlier.state.duplicate(true)
-	state["road_history"] = locked_overlay.growth_history()
+	state["road_history"] = partial_overlay.growth_history()
 	var unlocked_overlay := CityOverlay.new()
 	unlocked_overlay.compose(earlier.terrain, content, state, true, true)
 	var unlocked_roads := Example.Roads.new()
@@ -87,8 +115,8 @@ func _run() -> void:
 	if not _road_network({"terrain": earlier.terrain, "roads": unlocked_roads}):
 		_fail("incomplete network after replaying the saved history")
 		return
-	for point in camp.columns:
-		if unlocked_roads.columns.get(point) != camp.columns[point]:
+	for point in partial.columns:
+		if unlocked_roads.columns.get(point) != partial.columns[point]:
 			_fail("opening the portal replaced an earlier road")
 			return
 	var restored := Example.Roads.new()
@@ -118,6 +146,13 @@ func _run() -> void:
 		_fail("room counts")
 		return
 	for link in sites.links:
+		var trigger: Vector3i = link.cells[0]
+		var chunk := Chunk.coordinate(Vector3(trigger))
+		var index := Chunk.index(trigger - chunk * Chunk.SIDE)
+		var surface: Dictionary = sites.surface_patches.get(chunk, {})
+		if link.id.ends_with("-out") == surface.has(index):
+			_fail("archive must keep exterior gates and omit interior gates: " + link.id)
+			return
 		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != terrain.codes["voxels/portal.json"] + (3 if link.id.ends_with("-out") else 0):
 			_fail("unsafe gate " + link.id)
 			return
@@ -129,6 +164,81 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("COASTAL_WORLD_TEST_PASSED")
 	quit()
+
+
+func _progression_roads(terrain: RefCounted, roads: RefCounted, completed: Array) -> bool:
+	if roads.columns.is_empty() or not roads.issues.is_empty() or not roads.air_required.is_empty():
+		print("PROGRESSION missing network or routing issues: ", roads.issues, " air=", roads.air_required)
+		return false
+	for route: Dictionary in roads.routes:
+		var id: String = route["id"]
+		if id == "forward" or ((id.begins_with("dungeon-") or id == "grand") and id not in completed):
+			print("PROGRESSION premature route: ", id)
+			return false
+		var centers: Array = route["centers"]
+		# Clipping the locked trunk may leave a single legitimate flat
+		# junction pad. Check every lane rather than treating it as a flight.
+		if id == "junction" and centers.size() == 1:
+			var center: Vector2i = centers[0]
+			var height: int = roads.columns.get(center, {}).get("height", -1)
+			if height < 0 or not _road_pad(roads.columns, center, height, int(route["width"]) / 2):
+				print("PROGRESSION invalid junction pad: ", center)
+				return false
+		elif not RoadChecks.route_geometry(route, roads.columns):
+			print("PROGRESSION invalid geometry: ", id, " centers=", centers.size())
+			return false
+	# Every visible route must be part of one connected coastal network.
+	if roads.routes.is_empty():
+		return false
+	var pending: Array = roads.routes.duplicate()
+	var reached: Dictionary = {pending[0]["centers"][0]: true}
+	while not pending.is_empty():
+		var remaining: Array = []
+		for route: Dictionary in pending:
+			var connected := false
+			for center: Vector2i in route["centers"]:
+				if reached.has(center):
+					connected = true
+					break
+			if connected:
+				for center: Vector2i in route["centers"]:
+					reached[center] = true
+			else:
+				remaining.append(route)
+		if remaining.size() == pending.size():
+			print("PROGRESSION disconnected road network")
+			return false
+		pending = remaining
+	for site: Dictionary in terrain.exterior.sites:
+		if (str(site["id"]).begins_with("camp-") or site["id"] in completed) and not reached.has(site["access"]):
+			print("PROGRESSION unreachable access: ", site["id"])
+			return false
+	return _visible_sites(terrain, roads.columns, completed)
+
+
+func _visible_sites(terrain: RefCounted, columns: Dictionary, completed: Array) -> bool:
+	for site: Dictionary in terrain.exterior.sites:
+		var expected: bool = str(site["id"]).begins_with("camp-") or site["id"] in completed
+		var access: Vector2i = site["access"]
+		if columns.has(access) != expected:
+			print("PROGRESSION incorrect access visibility: ", site["id"], " expected=", expected, " at=", access)
+			return false
+		if expected and not _road_pad(columns, access, site["origin"].y, 1):
+			print("PROGRESSION incomplete access pad: ", site["id"], " at=", access)
+			return false
+	if columns.has(terrain.portals[0]["access"]):
+		print("PROGRESSION locked exit landing visible")
+		return false
+	return true
+
+
+func _road_pad(columns: Dictionary, access: Vector2i, height: int, radius: int) -> bool:
+	for z in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			var p := access + Vector2i(x, z)
+			if not columns.has(p) or int(columns[p]["height"]) != height or int(columns[p]["orientation"]) != -1:
+				return false
+	return true
 
 
 # Count required destinations, not incidental town reconnections created
@@ -200,6 +310,37 @@ func _road_network(preview: Dictionary) -> bool:
 	for profile in roads.columns.values():
 		if int(profile["natural"]) <= 0 or absi(int(profile["height"]) - int(profile["natural"])) > 3:
 			return false
+	return true
+
+
+func _portal_access(preview: Dictionary) -> bool:
+	var terrain = preview.terrain
+	var overlay = preview.overlay
+	var cached: Dictionary = {}
+	var cell := func(p: Vector3i) -> int:
+		var coordinate := Chunk.coordinate(Vector3(p))
+		if not cached.has(coordinate):
+			var patch: Dictionary = overlay.patches.get(coordinate, {})
+			cached[coordinate] = CityOverlay.apply(terrain.generate(coordinate, Callable(), patch.get("reserved", {})), coordinate, patch)
+		return Chunk.cell(cached[coordinate], p - coordinate * Chunk.SIDE)
+	for portal in terrain.portals:
+		var arrival := Vector3i(Vector3(portal["arrival"]).floor())
+		var access: Vector2i = portal["access"]
+		var direction: Vector2i = portal["direction"]
+		var offset := access - Vector2i(arrival.x, arrival.z)
+		var distance: int = offset.x * direction.x + offset.y * direction.y
+		if distance < 0:
+			return false
+		for step in range(distance + 1):
+			var point := arrival + Vector3i(direction.x, 0, direction.y) * step
+			if int(cell.call(point + Vector3i.DOWN)) == 0 or int(cell.call(point)) != 0 or int(cell.call(point + Vector3i.UP)) != 0:
+				print("Blocked final portal approach at ", point)
+				return false
+		for trigger: Vector3i in portal["trigger_cells"]:
+			var code := int(cell.call(trigger))
+			var base: int = terrain.codes["voxels/portal.json"]
+			if code < base or code >= base + 8:
+				return false
 	return true
 
 

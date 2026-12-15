@@ -55,8 +55,8 @@ static func _rotate(point: Vector2i, turns: int) -> Vector2i:
 	return Vector2i(p.x, p.z)
 
 
-# Build the unit centerline, including concave joins, then tile with prefabs.
-static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2i, sample: Callable = Callable(), fallback: int = 1) -> Array[Dictionary]:
+# Build the unit centerline, including concave joins.
+static func perimeter(footprint: Dictionary) -> Dictionary:
 	var remaining: Dictionary = {}
 	var outside: Dictionary = {}
 	for p: Vector2i in footprint:
@@ -70,9 +70,25 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 			var b: Vector2i = DIRECTIONS[(i + 1) % 4]
 			if footprint.has(p + a) and footprint.has(p + b) and footprint.has(p + a + b):
 				remaining[p] = true
+	return remaining
+
+
+# Prefer an enclosure with enough room for the widest wall module.
+static func clear_of_structures(footprint: Dictionary, structures: Dictionary) -> bool:
+	for p: Vector2i in perimeter(footprint):
+		for z in range(-2, 3):
+			for x in range(-2, 3):
+				if structures.has(p + Vector2i(x, z)):
+					return false
+	return true
+
+
+static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2i, sample: Callable = Callable(), fallback: int = 1, structures: Dictionary = {}, road_columns: Dictionary = {}) -> Array[Dictionary]:
+	var remaining := perimeter(footprint)
 	var heights := levels(remaining, sample, fallback)
 	var result: Array[Dictionary] = []
-	var protected: Dictionary = {}
+	var protected: Dictionary = structures.duplicate()
+	protected.merge(road_columns)
 	for route in routes:
 		var p: Vector2i = route["point"]
 		var d: Vector2i = route["direction"]
@@ -83,8 +99,10 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 		for depth in range(-2, 3):
 			for offset in range(-2, 3):
 				protected[p + d * depth + side * offset] = true
-		_reserve(result, remaining, "gate", p, turns)
-		result.back()["height"] = int(route.get("elevation", heights[p]))
+		# A gate may cross a road, but never an existing structure.
+		if _fits(remaining, structures, bounds, "gate", p, turns):
+			_reserve(result, remaining, "gate", p, turns)
+			result.back()["height"] = int(route.get("elevation", heights[p]))
 	for point in protected:
 		remaining.erase(point)
 	var points := remaining.keys()
@@ -114,7 +132,8 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 		var turns := 0 if heights.has(p + Vector2i.RIGHT) or heights.has(p + Vector2i.LEFT) else 1
 		if not _fits(remaining, protected, bounds, "joint", p, turns):
 			turns = 1 - turns
-		_reserve(result, remaining, "joint", p, turns)
+		if _fits(remaining, protected, bounds, "joint", p, turns):
+			_reserve(result, remaining, "joint", p, turns)
 	for module in result:
 		if not module.has("height"):
 			module["height"] = heights[module.pivot]
@@ -126,13 +145,19 @@ static func _fits(remaining: Dictionary, protected: Dictionary, bounds: Rect2i, 
 		var column := pivot + _rotate(p, turns)
 		if not remaining.has(column):
 			return false
+	for p in module_columns(kind, pivot, turns):
+		if protected.has(p) or not bounds.has_point(p):
+			return false
+	return true
+
+
+static func module_columns(kind: String, pivot: Vector2i, turns: int) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
 	var size: Vector2i = SIZES[kind]
 	for z in range(-int(size.y / 2), int(size.y / 2) + 1):
 		for x in range(-int(size.x / 2), int(size.x / 2) + 1):
-			var p := pivot + _rotate(Vector2i(x, z), turns)
-			if protected.has(p) or not bounds.has_point(p):
-				return false
-	return true
+			result.append(pivot + _rotate(Vector2i(x, z), turns))
+	return result
 
 
 static func _reserve(result: Array[Dictionary], remaining: Dictionary, kind: String, pivot: Vector2i, turns: int) -> void:

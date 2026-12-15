@@ -423,6 +423,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 				profiles[point] = profile
 	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	var stride := maxi(1, ceili(float(maxi(bounds.size.x, bounds.size.y)) / SAMPLE_LIMIT))
+	var road_samples := Example.archive_road_samples(scenario.roads.columns, stride) if scenario.has("roads") else {}
 	# Replace coarse tiles around the city with an aligned, full-resolution region.
 	var fine := Rect2i()
 	if region.has_area():
@@ -435,6 +436,17 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 	var coarse_node := Node3D.new()
 	_models.add_child(coarse_node)
 	var proxies := Example.prefab_proxies(terrain)
+	var reserved := overlay.prefab_exclusion_columns()
+	for site in terrain.exterior.sites:
+		var area: Rect2i = site["footprint"]
+		for z in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				reserved[Vector2i(x, z)] = true
+	for portal in terrain.portals:
+		var area: Rect2i = portal.get("access_area", portal["footprint"])
+		for z in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				reserved[Vector2i(x, z)] = true
 	var decoration_count := 0
 	var block_size := ARCHIVE_BLOCK * stride
 	for z in range(0, bounds.size.y, block_size):
@@ -443,7 +455,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 			if fine.encloses(block):
 				continue
 			var halo := block.grow(stride).intersection(bounds)
-			var samples := Example.sample_grid(terrain, halo, stride, profiles)
+			var samples := Example.sample_grid(terrain, halo, stride, profiles, road_samples)
 			if samples.is_empty():
 				continue
 			var mesh := Example.terrain_mesh(terrain, halo, stride, samples, origin, fine, block)
@@ -451,7 +463,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 				var node := MeshInstance3D.new()
 				node.mesh = mesh
 				coarse_node.add_child(node)
-			var sites := Example.archive_sites(terrain, block, halo, stride, samples, proxies, fine, profiles)
+			var sites := Example.archive_sites(terrain, block, halo, stride, samples, proxies, fine, profiles, reserved)
 			decoration_count += _add_proxies(coarse_node, sites, proxies, origin)
 		await get_tree().process_frame
 	var fine_samples := Example.sample_grid(terrain, fine, 1, profiles)
@@ -462,7 +474,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 		return
 	_mesh(detail)
 	if fine.has_area():
-		var sites := Example.archive_sites(terrain, fine, fine, 1, fine_samples, proxies, Rect2i(), profiles)
+		var sites := Example.archive_sites(terrain, fine, fine, 1, fine_samples, proxies, Rect2i(), profiles, reserved)
 		decoration_count += _add_proxies(_models, sites, proxies, origin)
 	for group in city["groups"].values():
 		var mesh := MultiMesh.new()

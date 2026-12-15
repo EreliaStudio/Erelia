@@ -3,6 +3,7 @@ extends RefCounted
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
 const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
@@ -20,6 +21,9 @@ var _geometry := Geometry.new()
 var _radius := Observer.RADIUS
 var _checkpoint_clock := 0.0
 var _stores: Dictionary = {}
+var _layout_tasks: Dictionary = {}
+var _layout_errors: Dictionary = {}
+var _closing := false
 var _observers: Dictionary = {}
 var _clock := 0.0
 var _snapshot_clock := 0.0
@@ -45,38 +49,133 @@ func configure(root: String) -> String:
 	return _geometry.configure(root, _catalog["references"])
 
 
-func _store(world: RefCounted) -> Dictionary:
-	var id: String = world.definition.id
+# Capture the state on the main thread. The worker only reads its private
+# snapshot and constructs terrain and overlay metadata, never physics RIDs.
+func _layout_input(world: RefCounted) -> Dictionary:
+	return {
+		"id": world.definition.id,
+		"config": world.definition.generation.duplicate(true),
+		"seed": world.definition.seed,
+		"city": bool(world.definition.features.get("city", false)),
+		"previous": world.previous_id,
+		"following": world.following_id,
+		"state": world.city_state.duplicate(true),
+		"events": world.completed.duplicate(),
+		"open": world.exit_open,
+	}
+
+
+func _build_layout(snapshot: Dictionary) -> Dictionary:
+	var terrain := Terrain.new()
+	var error := terrain.configure(_root, snapshot["config"], snapshot["seed"], _catalog)
+	if not error.is_empty():
+		return {"error": error}
+	var content: Dictionary = {}
+	var overlay: CityOverlay
+	var portal_anchor: Dictionary = {}
+	if snapshot["city"]:
+		content = CityDefinition.for_world(_root, snapshot["config"])
+		if content.has("error"):
+			return content
+		if not CityState.compatible(snapshot["state"], content["data"]):
+			return {"error": "Saved city does not match the configured catalog."}
+		if not snapshot["previous"].is_empty() or not snapshot["following"].is_empty():
+			portal_anchor = CityOverlay.new().initial_portal_anchor(terrain, content)
+			if portal_anchor.has("error"):
+				return portal_anchor
+	error = terrain.assemble(_root, snapshot["config"], snapshot["previous"], snapshot["following"], snapshot["city"], true, portal_anchor)
+	for issue in terrain.exterior.issues:
+		push_warning(issue)
+	if not error.is_empty():
+		return {"error": error}
+	if snapshot["city"]:
+		overlay = CityOverlay.new()
+		overlay.compose(terrain, content, snapshot["state"], true, true)
+	# Camp roads exist before the first construction or completion event.
+	var has_camps := false
+	for site: Dictionary in terrain.exterior.sites:
+		if str(site["id"]).begins_with("camp-"):
+			has_camps = true
+			break
+	if has_camps or snapshot["open"] or not snapshot["events"].is_empty() or (overlay != null and not overlay.parcels.is_empty()):
+		if overlay == null:
+			overlay = CityOverlay.new()
+			overlay.spawn = terrain.spawn()
+		Store.Roads.new().build(terrain, overlay, snapshot["events"], snapshot["open"])
+	return {"terrain": terrain, "overlay": overlay, "content": content}
+
+
+func _publish_layout(snapshot: Dictionary, result: Dictionary) -> Dictionary:
+	if result.has("error"):
+		return result
+	var id: String = snapshot["id"]
 	if not _stores.has(id):
 		var store := Store.new()
 		store.geometry = _geometry
-		var error := store.terrain.configure(_root, world.definition.generation, world.definition.seed, _catalog)
-		if not error.is_empty():
-			return {"error": error}
-		if world.definition.features.get("city", false):
-			var content := CityDefinition.for_world(_root, world.definition.generation)
-			if content.has("error"):
-				return {"error": content["error"]}
-			if not CityState.compatible(world.city_state, content["data"]):
-				return {"error": "Saved city does not match the configured catalog."}
-			_city_content[id] = content
-			var overlay := CityOverlay.new()
-			overlay.compose(store.terrain, _city_content[id], world.city_state, true, true)
-			store.replace_city(overlay, world.city_state)
-		error = store.terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, store.city != null)
-		for issue in store.terrain.exterior.issues:
-			push_warning(issue)
-		if error.is_empty() and (world.exit_open or not world.completed.is_empty() or (store.city != null and not store.city.parcels.is_empty())):
-			if store.city == null:
-				store.city = CityOverlay.new()
-				store.city.spawn = store.terrain.spawn()
-			store.completed = world.completed.duplicate()
-			store.exit_open = world.exit_open
-			Store.Roads.new().build(store.terrain, store.city, store.completed, store.exit_open)
-		if not error.is_empty():
-			return {"error": error}
+		store.terrain = result["terrain"]
+		if result["overlay"] != null:
+			store.replace_city(result["overlay"], snapshot["state"])
+			store.completed = snapshot["events"].duplicate()
+			store.exit_open = snapshot["open"]
+		if snapshot["city"]:
+			_city_content[id] = result["content"]
 		_stores[id] = store
 	return {"store": _stores[id]}
+
+
+# Direct metadata callers use the same builder synchronously. The live
+# server prepares the current World and its reciprocal targets first.
+func _store(world: RefCounted) -> Dictionary:
+	var id: String = world.definition.id
+	if _stores.has(id):
+		return {"store": _stores[id]}
+	var snapshot := _layout_input(world)
+	return _publish_layout(snapshot, _build_layout(snapshot))
+
+
+func prepare(world: RefCounted, worlds: RefCounted, tree: SceneTree) -> String:
+	var error := await _prepare_store(world, tree)
+	if not error.is_empty():
+		return error
+	for destination: String in [world.previous_id, world.following_id]:
+		if destination.is_empty():
+			continue
+		error = await _prepare_store(worlds.world(destination), tree)
+		if not error.is_empty():
+			return error
+	return ""
+
+
+# Coalesce simultaneous requests for the same World. Polling a worker
+# yields to the network loop, including authentication and pings.
+func _prepare_store(world: RefCounted, tree: SceneTree) -> String:
+	var id: String = world.definition.id
+	while not _closing:
+		if _stores.has(id):
+			return ""
+		var snapshot := _layout_input(world)
+		if _layout_errors.has(id) and _layout_errors[id]["snapshot"] == snapshot:
+			return str(_layout_errors[id]["error"])
+		if not _layout_tasks.has(id):
+			var output: Array[Dictionary] = [{}]
+			var task := WorkerThreadPool.add_task(func() -> void:
+				output[0] = _build_layout(snapshot))
+			_layout_tasks[id] = {"task": task, "snapshot": snapshot, "output": output}
+		var pending: Dictionary = _layout_tasks[id]
+		if not WorkerThreadPool.is_task_completed(pending["task"]):
+			await tree.process_frame
+			continue
+		WorkerThreadPool.wait_for_task_completion(pending["task"])
+		_layout_tasks.erase(id)
+		if pending["snapshot"] != snapshot:
+			continue
+		var result: Dictionary = pending["output"][0]
+		if result.has("error"):
+			_layout_errors[id] = {"snapshot": snapshot, "error": result["error"]}
+			return str(result["error"])
+		_publish_layout(snapshot, result)
+		return ""
+	return "Server is shutting down."
 
 
 # Resolve the reciprocal destinations without recursively linking adjacent Worlds.
@@ -133,8 +232,12 @@ func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, 
 	observer.portal_pending = false
 
 
+func matches_content(revision: String) -> bool:
+	return not _catalog.has("error") and revision == _catalog.get("revision")
+
+
 func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null) -> String:
-	if _catalog.has("error") or revision != _catalog.get("revision"):
+	if not matches_content(revision):
 		return "content_mismatch"
 	if _observers.has(session):
 		return "already_exploring"
@@ -456,6 +559,11 @@ func leave(session: RefCounted, worlds: RefCounted) -> void:
 
 
 func shutdown(worlds: RefCounted) -> void:
+	_closing = true
+	for pending in _layout_tasks.values():
+		WorkerThreadPool.wait_for_task_completion(pending["task"])
+	_layout_tasks.clear()
+	_layout_errors.clear()
 	for session in _observers.keys():
 		leave(session, worlds)
 	for store in _stores.values():

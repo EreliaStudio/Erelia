@@ -108,7 +108,21 @@ func sample(graph: Dictionary, contexts: Dictionary, noise: Dictionary, x: int, 
 		var inland := smoothstep(0.025, 0.20, strength)
 		height = clampf(float(settings["altitude"]) + variation * float(settings["relief"]) * inland + (local - 12.0) * 0.6 * inland, 4.0, dimensions.y - 12.0)
 	var spawn_distance := Vector2(x + 0.5, z + 0.5).distance_to(centers[0])
-	height = lerpf(float(settings["altitude"]), height, smoothstep(4.0, 8.0, spawn_distance))
+	# Compact, high-relief islands need enough level ground outside the
+	# twelve-cell spawn exclusion for two distinct portal landings.
+	# Keep the rest of the island mountainous, including its shore.
+	var clearing_radius := 4.0
+	var transition_width := 4.0
+	if mini(dimensions.x, dimensions.z) <= 512 and float(settings["relief"]) >= 64.0:
+		clearing_radius = maxf(4.0, minf(32.0, minf(radii[0].x, radii[0].y) * 0.55))
+		transition_width = 12.0
+	height = lerpf(float(settings["altitude"]), height, smoothstep(clearing_radius, clearing_radius + transition_width, spawn_distance))
+	# Keep the artificial spawn clearing from introducing a cliff too
+	# steep for a five-wide road to leave. Preserve the natural terrain
+	# wherever its elevation already fits the transition envelope.
+	var spawn_altitude := float(settings["altitude"])
+	var maximum_delta := maxf(3.0, (spawn_distance - clearing_radius) * 0.375)
+	height = clampf(height, spawn_altitude - maximum_delta, spawn_altitude + maximum_delta)
 	var thickness := maxi(2, roundi(float(settings["depth"]) * pow(strength, 0.65) * (0.85 + 0.15 * underside.get_noise_2d(x, z))))
 	# Quantize the surface relative to the configured altitude. All natural
 	# plateaus differ by a multiple of three voxels; the underside stays irregular.

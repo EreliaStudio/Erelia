@@ -5,6 +5,7 @@ const Prefab = preload("res://shared/voxel/prefab.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Config = preload("res://shared/world_config.gd")
+const ApproachCases = preload("res://tests/portal_approach_cases.gd")
 
 
 func _initialize() -> void:
@@ -144,8 +145,14 @@ func _run() -> void:
 		var point := Vector3i(floori(arrival.x), floori(arrival.y), floori(arrival.z))
 		var floor_point := point - Vector3i.UP
 		var chunk := Chunk.coordinate(Vector3(floor_point))
-		if Chunk.cell(island.generate(chunk), floor_point - chunk * Chunk.SIDE) != int(catalog["codes"]["voxels/stone-block.json"]):
-			_fail("floating portal floor missing in actual terrain")
+		var expected_floor := 0
+		for cell in Prefab.placement(portal["prefab"], portal["origin"], portal["turns"]):
+			if Prefab.coordinate(cell["position"]) == floor_point and cell["voxel"] != Prefab.AIR:
+				expected_floor = int(catalog["codes"][cell["voxel"]]) + int(cell["orientation"])
+				break
+		var actual_floor := Chunk.cell(island.generate(chunk), floor_point - chunk * Chunk.SIDE)
+		if expected_floor == 0 or actual_floor != expected_floor:
+			_fail("floating portal floor mismatch at %s: expected %d, got %d" % [floor_point, expected_floor, actual_floor])
 			return
 		var arrival_chunk := Chunk.coordinate(Vector3(point))
 		if Chunk.cell(island.generate(arrival_chunk), point - arrival_chunk * Chunk.SIDE) != 0:
@@ -184,6 +191,10 @@ func _run() -> void:
 	var custom_triggers: Array[String] = ["voxels/custom-portal.json"]
 	if not Portal.validate_prefab(tagged, custom_triggers).is_empty():
 		_fail("custom tagged trigger voxel")
+		return
+	var approach_error := ApproachCases.run(prefab)
+	if not approach_error.is_empty():
+		_fail(approach_error)
 		return
 	print("PORTAL_LAYOUT_TEST_PASSED")
 	quit()
