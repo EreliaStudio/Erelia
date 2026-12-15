@@ -88,7 +88,8 @@ func _run() -> void:
 		_fail("room counts")
 		return
 	for link in sites.links:
-		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != terrain.codes["voxels/portal.json"]:
+		var orientation := 3 if link.id.ends_with("-out") else 0
+		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != int(terrain.codes["voxels/portal.json"]) + orientation:
 			_fail("unsafe gate " + link.id)
 			return
 	if not await _round_trips(stream, worlds, sites.sites):
@@ -115,9 +116,10 @@ func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 		var inside: Vector3i = site.first_room + Vector3i.LEFT * Dungeon.STEP
 		for source: Vector3i in [site.origin, inside]:
 			var destination: Vector3i = inside if source == site.origin else site.origin
-			var arrival := Vector3(destination) + Vector3(0.5, 0, -1.5)
+			var arrival := Vector3(destination) + (Vector3(2.5, 0, 0.5) if source == site.origin else Vector3(0.5, 0, -1.5))
 			observer.motion.position = Vector3(source) + Vector3(0.5, 0, 0.5)
-			await stream._portal_entry(session, observer, worlds, observer.position + Vector3.FORWARD, Callable(), send)
+			var approach := Vector3.FORWARD if source == site.origin else Vector3.RIGHT
+			await stream._portal_entry(session, observer, worlds, observer.position + approach, Callable(), send)
 			if observer.position != arrival or world.portal_table.at(arrival) != "" or worlds.is_unlocked("world-2"):
 				return false
 	return true
@@ -152,12 +154,11 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 				if not _walkable(terrain, center + Vector3i(direction.x, 0, direction.y) * i):
 					return false
 	var gate: Vector3i = site.first_room + Vector3i.LEFT * Dungeon.STEP
-	for x in range(4):
-		if not _walkable(terrain, gate + Vector3i(x, 0, -2)):
-			return false
-	if not _walkable(terrain, gate + Vector3i(3, 0, -1)):
+	# The return gate is perpendicular to the entrance corridor, with its
+	# arrival on the room side. No detour around a portal column is needed.
+	if not _walkable(terrain, gate + Vector3i.RIGHT * 2):
 		return false
-	for i in range(Dungeon.STEP - 2):
+	for i in range(Dungeon.STEP - 1):
 		if not _walkable(terrain, site.first_room + Vector3i.LEFT * i):
 			return false
 	return fork and links >= 2 * graph.size() and queue.size() == site.rooms and end_depth == depth[queue.back()]

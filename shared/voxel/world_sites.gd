@@ -187,15 +187,20 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var first := Vector3i(origin_xz.x, _size.y / 2, origin_xz.y)
 	var start := first + Vector3i.LEFT * Dungeon.STEP
 	var outside: Vector3i = site["origin"]
+	# The outside gate faces its northern approach. The return gate must
+	# face east, directly into the first room's connecting corridor.
+	var return_gate := _rotate_gate(gate, 3)
+	var outside_arrival := _gate_arrival(gate, outside)
+	var inside_arrival := _gate_arrival(return_gate, start)
 	for origin: Vector3i in [outside, start]:
-		_composer.placements.append({"origin": origin, "prefab": gate})
+		var selected: Dictionary = gate if origin == outside else return_gate
+		_composer.placements.append({"origin": origin, "prefab": selected})
 		var cells: Array[Vector3i] = []
-		for cell in Prefab.placement(gate, origin, 0):
+		for cell in Prefab.placement(selected, origin, 0):
 			if cell["voxel"] == Portal.PORTAL_VOXEL:
 				cells.append(Prefab.coordinate(cell["position"]))
-		var target: Vector3i = start if origin == outside else outside
 		links.append({"id": site["id"] + ("-in" if origin == outside else "-out"), "cells": cells,
-			"arrival": Vector3(target) + Vector3(0.5, 0, -1.5)})
+			"arrival": inside_arrival if origin == outside else outside_arrival})
 	var graph: Dictionary = layout["graph"]
 	var index := 0
 	site["interior"] = area
@@ -217,6 +222,23 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 				_composer.placements.append({"origin": center + Vector3i(side.x, 0, side.y) * 5, "prefab": Dungeon.corridor(side)})
 	_composer.placements.append({"origin": start + Vector3i.RIGHT * 5, "prefab": Dungeon.corridor(Vector2i.RIGHT)})
 	return ""
+
+
+# Dungeon gates have a square footprint and a centered horizontal anchor.
+# Rotate a private copy so stamping and trigger registration share geometry.
+static func _rotate_gate(gate: Dictionary, turns: int) -> Dictionary:
+	var result := gate.duplicate(true)
+	var anchor := Prefab.coordinate(gate["anchor"])
+	result["cells"] = Prefab.placement(gate, anchor, turns)
+	for id in gate["markers"]:
+		var offset := Prefab.coordinate(gate["markers"][id]) - anchor
+		result["markers"][id] = Prefab.components(anchor + Prefab.rotate(offset, turns))
+	return result
+
+
+static func _gate_arrival(gate: Dictionary, origin: Vector3i) -> Vector3:
+	var offset := Prefab.coordinate(gate["markers"]["arrival"]) - Prefab.coordinate(gate["anchor"])
+	return Vector3(origin + offset) + Vector3(0.5, 0, 0.5)
 
 
 func _void_site(size: Vector2i) -> Rect2i:
