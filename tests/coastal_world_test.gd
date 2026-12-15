@@ -70,7 +70,7 @@ func _run() -> void:
 	if not _road_network(preview):
 		_fail("incomplete or disconnected coastal road network")
 		return
-	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": false})
+	var earlier := Example.compose(ROOT, world.definition.generation, SEED, levels, {"role": 0, "roads": true})
 	if earlier.has("error"):
 		_fail(earlier.error)
 		return
@@ -78,12 +78,10 @@ func _run() -> void:
 	if content.has("error"):
 		_fail(str(content["error"]))
 		return
-	# Match server generation: compose a fresh overlay with deferred walls
-	# before building the exterior network, not an already finalized one.
-	var locked_overlay := CityOverlay.new()
-	locked_overlay.compose(earlier.terrain, content, earlier.state, true, true)
-	var camp := Example.Roads.new()
-	camp.build(earlier.terrain, locked_overlay, {}, false)
+	# Preserve the initial camp roads during every town growth step, as
+	# the live server does; do not build a mature city over a roadless map.
+	var locked_overlay: CityOverlay = earlier.overlay
+	var camp: Example.Roads = earlier.roads
 	if not _progression_roads(earlier.terrain, camp, []):
 		_fail("initial camps must be connected without completed events")
 		return
@@ -167,25 +165,47 @@ func _run() -> void:
 
 func _progression_roads(terrain: RefCounted, roads: RefCounted, completed: Array) -> bool:
 	if roads.columns.is_empty() or not roads.issues.is_empty() or not roads.air_required.is_empty():
+		print("PROGRESSION missing network or routing issues: ", roads.issues, " air=", roads.air_required)
 		return false
 	for route: Dictionary in roads.routes:
 		var id: String = route["id"]
 		if id == "forward" or ((id.begins_with("dungeon-") or id == "grand") and id not in completed):
+			print("PROGRESSION premature route: ", id)
 			return false
-		if not RoadChecks.route_geometry(route, roads.columns):
+		var centers: Array = route["centers"]
+		# Clipping the locked trunk may leave a single legitimate flat
+		# junction pad. Check every lane rather than treating it as a flight.
+		if id == "junction" and centers.size() == 1:
+			var center: Vector2i = centers[0]
+			var height: int = roads.columns.get(center, {}).get("height", -1)
+			if height < 0 or not _road_pad(roads.columns, center, height, int(route["width"]) / 2):
+				print("PROGRESSION invalid junction pad: ", center)
+				return false
+		elif not RoadChecks.route_geometry(route, roads.columns):
+			print("PROGRESSION invalid geometry: ", id, " centers=", centers.size())
 			return false
 	for site: Dictionary in terrain.exterior.sites:
 		var expected: bool = str(site["id"]).begins_with("camp-") or site["id"] in completed
 		var access: Vector2i = site["access"]
 		if roads.columns.has(access) != expected:
+			print("PROGRESSION incorrect access visibility: ", site["id"], " expected=", expected, " at=", access)
 			return false
-		if expected:
-			for z in range(-1, 2):
-				for x in range(-1, 2):
-					var p := access + Vector2i(x, z)
-					if not roads.columns.has(p) or int(roads.columns[p]["height"]) != site["origin"].y or int(roads.columns[p]["orientation"]) != -1:
-						return false
-	return not roads.columns.has(terrain.portals[0]["access"])
+		if expected and not _road_pad(roads.columns, access, site["origin"].y, 1):
+			print("PROGRESSION incomplete access pad: ", site["id"], " at=", access)
+			return false
+	if roads.columns.has(terrain.portals[0]["access"]):
+		print("PROGRESSION locked exit landing visible")
+		return false
+	return true
+
+
+func _road_pad(columns: Dictionary, access: Vector2i, height: int, radius: int) -> bool:
+	for z in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			var p := access + Vector2i(x, z)
+			if not columns.has(p) or int(columns[p]["height"]) != height or int(columns[p]["orientation"]) != -1:
+				return false
+	return true
 
 
 # Count required destinations, not incidental town reconnections created
