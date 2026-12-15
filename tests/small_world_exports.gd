@@ -63,8 +63,14 @@ func _run() -> void:
 		if terrain.dimensions != Vector3i(size.x * 16, 256, size.y * 16):
 			_fail("generated dimensions differ from requested dimensions")
 			return
-		if scenario["overlay"].patches.is_empty() == bool(item["city"]):
-			_fail("city option mismatch")
+		# Cityless worlds may still have camp roads and prefab reservations.
+		# Check the actual city geometry, not the shared chunk patch container.
+		var overlay = scenario["overlay"]
+		if overlay.parcels.is_empty() == bool(item["city"]):
+			_fail(str(item["id"]) + ": city option mismatch")
+			return
+		if not bool(item["city"]) and (not overlay.wall_modules.is_empty() or not overlay.exits.is_empty() or not overlay.street_links.is_empty() or not overlay.markers.is_empty() or not Example.columns(overlay).is_empty()):
+			_fail(str(item["id"]) + ": city geometry present with city disabled")
 			return
 		if item["id"] == "16x32-highlands":
 			var approach_error := _check_highland_approaches(terrain)
