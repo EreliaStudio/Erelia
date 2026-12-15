@@ -159,6 +159,7 @@ class TerracedTerrain extends RefCounted:
 	var dimensions := Vector3i(256, 128, 256)
 	var seed := "terrace-test"
 	var codes: Dictionary
+	var portal_approach_columns: Dictionary = {}
 
 	func spawn() -> Vector3:
 		return Vector3(128.5, 40, 128.5)
