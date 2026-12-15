@@ -30,6 +30,10 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	var spawn := Vector2i(floori(initial.x), floori(initial.z))
 	var start := spawn
 	var finish := Vector2i(-1, -1)
+	var camps: Array[Dictionary] = []
+	for site: Dictionary in terrain.exterior.sites:
+		if str(site["id"]).begins_with("camp-"):
+			camps.append(site)
 	for portal in terrain.portals:
 		var area: Rect2i = portal["footprint"]
 		var arrival: Vector3 = portal["arrival"]
@@ -42,7 +46,7 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 				_landings[access + Vector2i(x, z)] = int(arrival.y)
 		if portal["id"] == "backward":
 			start = access
-		elif unlocked or not events.is_empty():
+		elif unlocked or not events.is_empty() or not camps.is_empty():
 			finish = access
 	for site in terrain.exterior.sites:
 		_reserved.append(site["footprint"])
@@ -113,10 +117,20 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	if not _trees.is_empty():
 		if finish.x >= 0 and (unlocked or _trees.has(terrain.exterior.island(finish))):
 			_attach(finish, 5, "forward")
-		# Replay completed branches in the server's persisted event order.
+		# Camps are accessible before any progression event. Keep their seeded
+		# order and do not record their completion just to build a road.
+		for camp in camps:
+			var failures := issues.size()
+			_seed_camp_island(camp)
+			if issues.size() != failures:
+				continue
+			_attach(camp["access"], _site_width(camp), camp["id"])
+			if issues.size() == failures:
+				active_accesses.append(camp["access"])
+		# Replay the other completed branches in persisted event order.
 		for event in events:
 			for site in terrain.exterior.sites:
-				if event == site["event"]:
+				if event == site["event"] and not str(site["id"]).begins_with("camp-"):
 					var failures := issues.size()
 					_attach(site["access"], _site_width(site), site["id"])
 					if issues.size() == failures:
@@ -136,6 +150,22 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	_terrain = null
 	for error in issues:
 		push_warning(error)
+
+
+# A remote camp needs a local road even while its airport is locked.
+# Register an existing airport landing, never a road across the void.
+func _seed_camp_island(camp: Dictionary) -> void:
+	var island: int = _terrain.exterior.island(camp["access"])
+	if _trees.has(island):
+		return
+	for site: Dictionary in _terrain.exterior.sites:
+		if str(site["id"]).begins_with("air-") and _terrain.exterior.island(site["access"]) == island:
+			var sample: Callable = _terrain.column_sampler()
+			if _endpoint_plan(site["access"], _site_width(site), sample).has("error"):
+				continue
+			_attach(site["access"], _site_width(site), site["id"])
+			return
+	issues.append("%s: no supported local camp road origin" % camp["id"])
 
 
 # A child airport serving a progression portal needs the same five-wide
