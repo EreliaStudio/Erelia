@@ -43,7 +43,7 @@ func _run() -> void:
 	if terrain.dimensions != Vector3i(4800, 256, 4800) or not actual.store.chunks.is_empty():
 		_fail("expected metadata only for 300 by 300 chunks")
 		return
-	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links:
+	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links or terrain.portals != preview.terrain.portals or terrain.portal_approach_columns != preview.terrain.portal_approach_columns or terrain.portal_approach_routes != preview.terrain.portal_approach_routes:
 		_fail("server and Studio disagree")
 		return
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
