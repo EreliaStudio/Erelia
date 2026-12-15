@@ -1,49 +1,71 @@
 {
-  "id": "elbow",
-  "unit": "prefabs/room-floor.json",
-  "units": [
+  "doors": [
     [
+      0.0,
+      0.0,
+      "north"
+    ],
+    [
+      0.0,
+      0.0,
+      "west"
+    ],
+    [
+      1.0,
+      0.0,
+      "east"
+    ],
+    [
+      0.0,
+      2.0,
+      "south"
+    ],
+    [
+      0.0,
+      2.0,
+      "east"
+    ]
+  ],
+  "id": "elbow",
+  "occupied_cells": [
+    [
+      0,
       0,
       0
     ],
     [
       1,
+      0,
       0
     ],
     [
+      0,
       0,
       1
     ],
     [
       0,
+      0,
       2
     ]
   ],
-  "doors": [
+  "unit": "prefabs/room-floor.json",
+  "units": [
     [
-      0,
-      0,
-      "north"
+      0.0,
+      0.0
     ],
     [
-      0,
-      0,
-      "west"
+      1.0,
+      0.0
     ],
     [
-      1,
-      0,
-      "east"
+      0.0,
+      1.0
     ],
     [
-      0,
-      2,
-      "south"
-    ],
-    [
-      0,
-      2,
-      "east"
+      0.0,
+      2.0
     ]
   ]
 }

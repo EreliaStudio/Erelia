@@ -12,9 +12,16 @@ static func read(asset: Dictionary, group: Dictionary = {}) -> Dictionary:
 	if asset.is_empty() or Prefab.coordinate(asset.size) != Vector3i.ONE * SIDE or Prefab.coordinate(asset.anchor) != Vector3i(3, 1, 3):
 		return {"error": "A dungeon unit must be 7 x 7 x 7 with anchor [3,1,3]."}
 	var floor_cells := 0
+	var clear_rim := true
+	var clear_landing := true
 	for cell in asset.cells:
 		if cell.position[1] == 0 and cell.voxel != Prefab.AIR:
 			floor_cells += 1
+		elif cell.voxel != Prefab.AIR:
+			var p := Prefab.coordinate(cell.position)
+			var radius := maxi(absi(p.x - HALF), absi(p.z - HALF))
+			clear_landing = clear_landing and radius > 1
+			clear_rim = clear_rim and radius > 2
 	if floor_cells != SIDE * SIDE:
 		return {"error": "A dungeon unit must have a complete floor."}
 	var units: Dictionary = {}
@@ -55,7 +62,18 @@ static func read(asset: Dictionary, group: Dictionary = {}) -> Dictionary:
 		doors.append({"at": at, "direction": direction, "key": key})
 	if doors.is_empty():
 		return {"error": "No doorways in " + asset.id}
-	return {"id": group.get("id", asset.id), "asset": asset, "doors": doors, "footprint": units, "compound": not group.is_empty()}
+	var occupied: Array[Vector3i] = []
+	for tile: Vector2i in units:
+		occupied.append(Vector3i(tile.x, 0, tile.y))
+	if group.has("occupied_cells"):
+		var saved: Variant = group.occupied_cells
+		if not saved is Array or saved.size() != occupied.size():
+			return {"error": "Stale room occupancy."}
+		for i in range(occupied.size()):
+			if not Prefab._vector(saved[i], -65536, 65536) or Prefab.coordinate(saved[i]) != occupied[i]:
+				return {"error": "Stale room occupancy."}
+	return {"id": group.get("id", asset.id), "asset": asset, "doors": doors, "footprint": units,
+		"occupied": occupied, "compound": not group.is_empty(), "clear_rim": clear_rim, "clear_landing": clear_landing}
 
 
 static func _point(value: Variant, length: int) -> bool:
@@ -89,7 +107,7 @@ static func rotate(point: Vector2i, turns: int) -> Vector2i:
 
 # Build only exposed walls. Adjacent units of the same room share an
 # uninterrupted floor. A corridor opens exactly its two matched sockets.
-static func fit(room: Dictionary, tile: Vector2i, used: Dictionary) -> Dictionary:
+static func fit(room: Dictionary, tile: Vector2i, used: Dictionary, opening: bool = false) -> Dictionary:
 	var asset: Dictionary = room.asset.duplicate(false)
 	var cells: Dictionary = {}
 	for cell in asset.cells:
@@ -108,6 +126,14 @@ static func fit(room: Dictionary, tile: Vector2i, used: Dictionary) -> Dictionar
 					cells.erase(point - Vector3i(direction.x, 0, direction.y))
 				elif room.compound or (absi(i) <= 1 and not cells.has(point)):
 					cells[point] = block(point, "wood-block" if y == 4 else "stone-block")
+	if opening:
+		for x in range(1, 6):
+			for z in range(1, 6):
+				var point := Vector3i(x, 0, z)
+				if x in [1, 5] or z in [1, 5]:
+					cells[point] = block(point, "wood-block")
+				else:
+					cells.erase(point)
 	asset["cells"] = cells.values()
 	return asset
 

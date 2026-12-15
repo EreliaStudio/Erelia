@@ -22,7 +22,11 @@
     "prefabs/room-gallery.json",
     "rooms/plaza.json",
     "prefabs/room-crypt.json",
+    "rooms/elbow.json",
+    "rooms/plaza.json",
+    "rooms/banquet.json",
     "rooms/elbow.json"
   ],
-  "floors": 3
+  "floors": 3,
+  "floor_drop": true
 }

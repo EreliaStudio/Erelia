@@ -64,6 +64,12 @@ func dungeon(reference: String) -> Dictionary:
 	if not Prefab._integer(data.get("floors", 1), 1, count):
 		return {"error": "Invalid dungeon floor count."}
 	var kit := {"count": count, "floors": int(data.get("floors", 1)), "sequence": [], "pool": []}
+	for option in ["floor_drop", "drop_to_end"]:
+		if not data.get(option, false) is bool or (data.get(option, false) and kit.floors < 2):
+			return {"error": "Invalid dungeon drop option."}
+		kit[option] = data.get(option, false)
+	if kit.drop_to_end and (kit.floor_drop or count <= kit.floors):
+		return {"error": "A drop-only end needs an extra room and a single drop mode."}
 	var loaded: Dictionary = {}
 	for key in ["rooms", "sequence", "end"]:
 		var references: Array = [data.get("end")] if key == "end" else data.get(key, [])

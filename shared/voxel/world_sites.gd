@@ -207,11 +207,16 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	_gate(site.id + "-out", gate, start, 3, returning)
 	site["interior"] = area
 	site["gate"] = start
+	site["floors"] = kit.floors
+	return _interior(site, plan, start)
+
+
+func _interior(site: Dictionary, plan: Dictionary, start: Vector3i) -> String:
 	site["rooms"] = plan.rooms.size()
 	site["connections"] = plan.graph
 	site["chambers"] = []
 	site["passages"] = []
-	site["floors"] = kit.floors
+	site["drops"] = []
 	for entry in plan.rooms:
 		var center := start + Vector3i(entry.origin.x, entry.level, entry.origin.y) * Room.SIDE
 		if center.y - 1 < 0 or center.y - 1 + Room.SIDE > _size.y:
@@ -219,7 +224,7 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 		for tile: Vector2i in entry.room.footprint:
 			var delta := Room.rotate(tile, entry.turns)
 			var origin := center + Vector3i(delta.x, 0, delta.y) * Room.SIDE
-			var unit := Room.fit(entry.room, tile, entry.used)
+			var unit := Room.fit(entry.room, tile, entry.used, entry.get("opening") == tile)
 			_composer.placements.append({"origin": origin, "prefab": unit, "turns": entry.turns, "in_void": true})
 		site.chambers.append({"center": center, "prefab": entry.room.id, "turns": entry.turns,
 			"doors": entry.used.size(), "units": entry.room.footprint.size(), "floor": entry.level})
@@ -230,11 +235,24 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 		var point := start + Vector3i(link.at.x, link.level, link.at.y) * Room.SIDE
 		var step := Vector3i(direction.x, 0, direction.y) * Room.SIDE
 		site.passages.append({"at": point, "direction": direction, "from": link.from, "to": link.to, "rise": link.rise})
-		var first := Passage.tile(direction, 3 if link.rise else 0)
+		var forward := Vector3i(direction.x, 0, direction.y)
+		var first := Passage.tile([-forward, forward], 3 if link.rise else 0)
 		_composer.placements.append({"origin": point + step, "prefab": first, "in_void": true})
 		if link.rise:
 			_composer.placements.append({"origin": point + step * 2 + Vector3i.UP * 3,
-				"prefab": Passage.tile(direction, 4), "in_void": true})
+				"prefab": Passage.tile([-forward, forward], 4), "in_void": true})
+	for drop in plan.drops:
+		var top: Vector3i = start + drop.top * Room.SIDE
+		var bottom: Vector3i = start + drop.bottom * Room.SIDE
+		var ports: Array[Vector3i] = [Vector3i.UP]
+		for exit in drop.exits:
+			ports.append(Vector3i(-exit.direction.x, 0, -exit.direction.y))
+		site.drops.append({"from": drop.from, "targets": drop.targets, "top": top, "bottom": bottom, "ports": ports})
+		for y in range(bottom.y + Room.SIDE, top.y, Room.SIDE):
+			_composer.placements.append({"origin": Vector3i(top.x, y, top.z),
+				"prefab": Passage.tile([Vector3i.UP, Vector3i.DOWN]), "in_void": true})
+		if not drop.exits.is_empty():
+			_composer.placements.append({"origin": bottom, "prefab": Passage.tile(ports), "in_void": true})
 	return ""
 
 
@@ -263,7 +281,7 @@ func _void_site(plan: Dictionary) -> Rect2i:
 				if Portal._intersects(area.grow(gap), reserved):
 					continue
 				var clear := true
-				for tile: Vector2i in plan.occupied:
+				for tile: Vector2i in plan.footprint:
 					var corner: Vector2i = area.position + (tile - plan.bounds.position) * Room.SIDE
 					if not _empty_tile(corner, checked):
 						clear = false

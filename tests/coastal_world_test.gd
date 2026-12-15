@@ -125,30 +125,41 @@ func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 	var graph: Dictionary = site.connections
 	var queue: Array[int] = [0]
-	var depth := {0: 0}
-	var links := 0
-	var fork := false
-	var cursor := 0
-	while cursor < queue.size():
-		var room := queue[cursor]
-		cursor += 1
-		fork = fork or graph[room].size() >= 3
+	var reached := {0: true}
+	while not queue.is_empty():
+		var room: int = queue.pop_back()
 		for next: int in graph[room]:
-			if not graph.has(next) or room not in graph[next]:
+			if not graph.has(next):
 				return false
-			links += 1
-			if not depth.has(next):
-				depth[next] = depth[room] + 1
+			if not reached.has(next):
+				reached[next] = true
 				queue.append(next)
-	if not fork or links < 2 * graph.size() or queue.size() != site.rooms or depth[site.rooms - 1] != depth[queue.back()]:
-		print(site.id, " graph ", graph, " depth ", depth)
+	if reached.size() != site.rooms:
 		return false
+	var falls: Dictionary = {}
+	if site.id == "grand" and site.drops.is_empty():
+		return false
+	for drop in site.drops:
+		var top: Vector3i = drop.top
+		var bottom: Vector3i = drop.bottom
+		if top.y <= bottom.y or not _walkable(terrain, bottom):
+			return false
+		for x in range(-1, 2):
+			for z in range(-1, 2):
+				for y in range(bottom.y, top.y + 2):
+					if _cell(terrain, Vector3i(top.x + x, y, top.z + z)) != 0:
+						return false
+		for direction: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+			falls[top + direction * 2] = bottom
 	# Flood actual generated chunk cells from the arrival marker.
 	var start: Vector3i = site.gate + Vector3i.RIGHT * 2
 	var pending: Array[Vector3i] = [start]
 	var visited := {start: true}
 	while not pending.is_empty():
 		var p: Vector3i = pending.pop_back()
+		if falls.has(p) and not visited.has(falls[p]):
+			visited[falls[p]] = true
+			pending.append(falls[p])
 		for direction: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
 			for dy in [0, 1, -1]:
 				var next := p + direction + Vector3i.UP * int(dy)
