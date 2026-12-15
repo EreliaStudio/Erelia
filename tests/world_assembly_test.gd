@@ -7,6 +7,7 @@ const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Session = preload("res://applications/server/session.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Config = preload("res://shared/world_config.gd")
+const RoadChecks = preload("res://tests/road_network_checks.gd")
 const ROOT := "res://content"
 const LEVELS := {"guild-hall": 2, "forge": 1, "workshop": 1, "mage-tower": 1}
 
@@ -123,6 +124,8 @@ func _island_network(scenario: Dictionary) -> bool:
 				pairs[event] = []
 			pairs[event].append(island)
 	for route in roads.routes:
+		if not RoadChecks.route_geometry(route, roads.columns):
+			return false
 		var centers: Array = route.centers
 		var island: int = terrain.exterior.island(centers.front())
 		if terrain.exterior.island(centers.back()) != island:
