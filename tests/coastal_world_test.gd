@@ -64,6 +64,9 @@ func _run() -> void:
 	if not sites.issues.is_empty() or sites.sites.size() != 17 or sites.links.size() != 10 or terrain.portals.size() != 1:
 		_fail("incomplete site layout")
 		return
+	if not _portal_access(preview):
+		_fail("progression portal blocked in final town and road chunks")
+		return
 	if not _road_network(preview):
 		_fail("incomplete or disconnected coastal road network")
 		return
@@ -133,6 +136,13 @@ func _run() -> void:
 		_fail("room counts")
 		return
 	for link in sites.links:
+		var trigger: Vector3i = link.cells[0]
+		var chunk := Chunk.coordinate(Vector3(trigger))
+		var index := Chunk.index(trigger - chunk * Chunk.SIDE)
+		var surface: Dictionary = sites.surface_patches.get(chunk, {})
+		if link.id.ends_with("-out") == surface.has(index):
+			_fail("archive must keep exterior gates and omit interior gates: " + link.id)
+			return
 		if not _walkable(terrain, Vector3i(link.arrival.floor())) or _cell(terrain, link.cells[0]) != terrain.codes["voxels/portal.json"] + (3 if link.id.ends_with("-out") else 0):
 			_fail("unsafe gate " + link.id)
 			return
@@ -215,6 +225,36 @@ func _road_network(preview: Dictionary) -> bool:
 	for profile in roads.columns.values():
 		if int(profile["natural"]) <= 0 or absi(int(profile["height"]) - int(profile["natural"])) > 3:
 			return false
+	return true
+
+
+func _portal_access(preview: Dictionary) -> bool:
+	var terrain = preview.terrain
+	var overlay = preview.overlay
+	var cached: Dictionary = {}
+	var cell := func(p: Vector3i) -> int:
+		var coordinate := Chunk.coordinate(Vector3(p))
+		if not cached.has(coordinate):
+			var patch: Dictionary = overlay.patches.get(coordinate, {})
+			cached[coordinate] = CityOverlay.apply(terrain.generate(coordinate, Callable(), patch.get("reserved", {})), coordinate, patch)
+		return Chunk.cell(cached[coordinate], p - coordinate * Chunk.SIDE)
+	for portal in terrain.portals:
+		var arrival := Vector3i(Vector3(portal["arrival"]).floor())
+		var access: Vector2i = portal["access"]
+		var direction: Vector2i = portal["direction"]
+		var distance := (access - Vector2i(arrival.x, arrival.z)).dot(direction)
+		if distance < 0:
+			return false
+		for step in range(distance + 1):
+			var point := arrival + Vector3i(direction.x, 0, direction.y) * step
+			if int(cell.call(point + Vector3i.DOWN)) == 0 or int(cell.call(point)) != 0 or int(cell.call(point + Vector3i.UP)) != 0:
+				print("Blocked final portal approach at ", point)
+				return false
+		for trigger: Vector3i in portal["trigger_cells"]:
+			var code := int(cell.call(trigger))
+			var base: int = terrain.codes["voxels/portal.json"]
+			if code < base or code >= base + 8:
+				return false
 	return true
 
 
