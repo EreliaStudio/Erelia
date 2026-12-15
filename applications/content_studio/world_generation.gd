@@ -423,6 +423,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 				profiles[point] = profile
 	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	var stride := maxi(1, ceili(float(maxi(bounds.size.x, bounds.size.y)) / SAMPLE_LIMIT))
+	var road_samples := Example.archive_road_samples(scenario.roads.columns, stride) if scenario.has("roads") else {}
 	# Replace coarse tiles around the city with an aligned, full-resolution region.
 	var fine := Rect2i()
 	if region.has_area():
@@ -443,7 +444,7 @@ func render_archive(scenario: Dictionary, include_city: bool = true, resolution:
 			if fine.encloses(block):
 				continue
 			var halo := block.grow(stride).intersection(bounds)
-			var samples := Example.sample_grid(terrain, halo, stride, profiles)
+			var samples := Example.sample_grid(terrain, halo, stride, profiles, road_samples)
 			if samples.is_empty():
 				continue
 			var mesh := Example.terrain_mesh(terrain, halo, stride, samples, origin, fine, block)

@@ -51,6 +51,9 @@ func _run() -> void:
 		return
 	var full_terrain = full["terrain"]
 	var bare_terrain = bare["terrain"]
+	if not _road_sampling(bare_terrain):
+		_fail("coarse archive must preserve road tiles without changing exact samples")
+		return
 	var center := Chunk.coordinate(full_terrain.spawn())
 	var leaf_code: int = full_terrain.codes["voxels/leaf-block.json"]
 	var found_leaf := false
@@ -94,6 +97,46 @@ func _run() -> void:
 			return
 	print("WORLD_GENERATION_OPTIONS_PASSED")
 	quit(0)
+
+
+func _road_sampling(terrain: RefCounted) -> bool:
+	var spawn: Vector3 = terrain.spawn()
+	var start := (Vector2i(floori(spawn.x), floori(spawn.z)) / 4) * 4
+	var region := Rect2i(start, Vector2i(12, 4))
+	var road_code: int = terrain.codes["voxels/stone-block.json"]
+	var first := start + Vector2i(1, 2)
+	var tie := start + Vector2i(2, 1)
+	var edge := start + Vector2i(4, 0)
+	var profiles := {
+		first: {"height": 31, "base": 28, "code": road_code},
+		tie: {"height": 32, "base": 29, "code": road_code},
+		edge: {"height": 33, "base": 30, "code": road_code},
+	}
+	var reversed := {edge: profiles[edge], tie: profiles[tie], first: profiles[first]}
+	var priority := Example.archive_road_samples(profiles, 4)
+	if priority != Example.archive_road_samples(reversed, 4) or priority.size() != 2:
+		return false
+	if priority.get(start) != tie or priority.get(start + Vector2i(4, 0)) != edge:
+		return false
+	var baseline := Example.sample_grid(terrain, region, 4, {})
+	var coarse := Example.sample_grid(terrain, region, 4, profiles, priority)
+	for grid in [Vector2i.ZERO, Vector2i.RIGHT]:
+		var sample: Dictionary = coarse.get(grid, {})
+		if not sample.get("archive_road", false) or sample.get("code") != road_code:
+			return false
+	if coarse[Vector2i.ZERO]["height"] != 32 or coarse[Vector2i.RIGHT]["height"] != 33:
+		return false
+	if coarse.get(Vector2i(2, 0)) != baseline.get(Vector2i(2, 0)):
+		return false
+	var adjacent := Example.sample_grid(terrain, Rect2i(start + Vector2i(4, 0), Vector2i(4, 4)), 4, profiles, priority)
+	if adjacent.get(Vector2i.ZERO) != coarse.get(Vector2i.RIGHT):
+		return false
+	var exact := Example.sample_grid(terrain, region, 1, profiles, priority)
+	if not Example.archive_road_samples(profiles, 1).is_empty():
+		return false
+	if exact != Example.sample_grid(terrain, region, 1, profiles):
+		return false
+	return exact.get(tie - start, {}).get("height") == 32 and not exact[tie - start].has("archive_road")
 
 
 func _fail(reason: String) -> void:
