@@ -61,7 +61,13 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return peer.answered(bad, "content_mismatch"), "reject incompatible assets"):
 		return
 	var start := peer.request("exploration.enter", {"revision": _catalog["revision"]})
-	if not await _wait(func() -> bool: return peer.answered(start, ""), "start exploration"):
+	var ping := peer.request("command.execute", {"text": "/ping"})
+	if not await _wait(func() -> bool: return peer.answered(ping, ""), "ping during exploration preparation"):
+		return
+	if not await _wait(func() -> bool: return peer.replies.has(start), "start exploration", 40000):
+		return
+	if not peer.answered(start, ""):
+		_fail("start exploration: %s" % str(peer.replies[start]))
 		return
 	if not await _wait(func() -> bool: return _remote.get("ready", false) and view._exploration._ready_to_move and _chunks.size() >= 20 and view._exploration._chunks.size() >= 20 and view._exploration._avatars.has(peer.identity), "terrain and two visible players", 30000):
 		return
@@ -94,7 +100,10 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return not isolated.identity.is_empty(), "isolated welcome"):
 		return
 	var other_start := isolated.request("exploration.enter", {"revision": _catalog["revision"]})
-	if not await _wait(func() -> bool: return isolated.answered(other_start, ""), "isolated exploration"):
+	if not await _wait(func() -> bool: return isolated.replies.has(other_start), "isolated exploration", 40000):
+		return
+	if not isolated.answered(other_start, ""):
+		_fail("isolated exploration: %s" % str(isolated.replies[other_start]))
 		return
 	if not await _wait(func() -> bool: return view._exploration._avatars.has(peer.identity), "visible peer"):
 		return
