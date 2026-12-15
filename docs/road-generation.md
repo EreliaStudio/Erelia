@@ -37,7 +37,9 @@ before streaming starts.
 Portal candidates retain their biome-selected prefab, supported natural
 footprint, safe arrival and five-wide external landing. All four rotations
 are ranked toward the local route anchor and tested with the same detailed
-road planner used for construction. The immutable anchor is the actual
+road planner used for construction. The first step away from a portal
+must follow its authored outward direction, and the same rule applies
+when replaying or joining a road. The immutable anchor is the actual
 first Guild Hall access for towns, or the initial spawn for cityless worlds.
 A remote island is eligible only through an allocated airport pair and a
 supported local path from its parent airport to the reachable network.
@@ -48,13 +50,16 @@ the pad grade, including when a three-wide secondary road meets it.
 The authored path from arrival to the exterior must also have solid floor
 and standing clearance. Proven centerlines are retained without publishing
 any road. On activation, the road network first revalidates a matching
-segment against current obstacles, island boundaries, landings and saved
-profiles; if it is no longer usable, it searches for an alternative.
-An airport serving a five-wide progression route retains that width, while
-unrelated secondary connections remain three cells wide.
+path across the graph of compatible proof segments against current
+obstacles, island boundaries, landings and saved profiles; if it is no
+longer usable, it searches for an alternative. Reserved profiles also
+constrain the grading of new secondary roads without publishing the
+future roads. Every airport link serving a progression route uses five-wide
+ground approaches; unrelated secondary connections remain three cells wide.
 
-The seeded placement search allows up to 8,192 geometric samples and 48
-detailed route-planner calls. It prefers the configured separation, tries
+The seeded placement search starts around the immutable road anchor
+and allows up to 8,192 geometric samples and 96 detailed route-planner
+calls. It prefers the configured separation, tries
 alternative disjoint pairs when needed, and reports a failure when no
 viable pair is found within the budget. The proof checks full-width pads,
 ramp rows and compatible shared surfaces. The selected columns are kept as
@@ -81,8 +86,10 @@ Main roads are five cells wide and branches three. Flat surfaces change from
 dirt to stone at Guild Hall level two. The server rebuilds the overlay from
 the saved city, unlocked Worlds and ordered site events. Locked exits reserve their future profiles when a branch is needed.
 Only the shared prefix up to the last active junction is published. A change
-to the town gates can still move a branch. Terrain workers read a snapshot of the
-patches. Changed chunks are unloaded, remeshed and recooked for collision.
+to the town gates can still move a branch. The live server prepares world metadata on a worker from a private
+state snapshot; reciprocal layouts must be ready before entry or transfer.
+Concurrent requests for the same world share a preparation task. Terrain
+workers read a snapshot of the patches. Changed chunks are unloaded, remeshed and recooked for collision.
 Natural prefab placement excludes the entire road footprint across seams.
 
 ## Verification
