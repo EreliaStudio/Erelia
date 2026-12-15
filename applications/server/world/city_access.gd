@@ -1,5 +1,7 @@
 extends RefCounted
 
+const RoadRoute = preload("res://shared/voxel/road_route.gd")
+
 const WIDTH := 5
 const MAX_LENGTH := 24
 const MAX_APPROACH := 32
@@ -223,15 +225,32 @@ static func _route(footprint: Dictionary, bounds: Rect2i, elevation: int, sample
 			continue
 		var target := int(row[2])
 		var delta := target - elevation
-		if target < 2 or absi(delta) > distance - 3:
+		if target < 2 or absi(delta) > maxi(0, distance - 4):
 			continue
-		# Two complete natural landing rows, not a road ending over the void.
+		# The detailed planner requires a five-by-five flat pad, including
+		# the final three access rows and two rows beyond the access.
 		if not _landing(row, target) or not _landing(rows[distance - 2], target):
+			continue
+		if not _road_landing(footprint, bounds, sample, point + direction * distance, target):
 			continue
 		var candidate := _profile(point, direction, rows, elevation, target)
 		if best.is_empty() or candidate["score"] < best["score"]:
 			best = candidate
 	return best
+
+
+static func _road_landing(footprint: Dictionary, bounds: Rect2i, sample: Callable, center: Vector2i, height: int) -> bool:
+	for z in range(-2, 3):
+		for x in range(-2, 3):
+			var p := center + Vector2i(x, z)
+			if not bounds.has_point(p) or footprint.has(p):
+				return false
+			var column: Dictionary = sample.call(p.x, p.y)
+			var surface := int(column.get("height", 0))
+			var bottom := int(column.get("bottom", 0))
+			if surface <= bottom or bottom < 0 or bottom >= height or absi(surface - height) > RoadRoute.EARTHWORK:
+				return false
+	return true
 
 
 static func _landing(row: Array, height: int) -> bool:
