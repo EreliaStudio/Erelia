@@ -45,6 +45,9 @@ func _run() -> void:
 	if active.roads.columns.is_empty() or not active.roads.issues.is_empty():
 		_fail("incomplete ground network")
 		return
+	if not _island_network(active):
+		_fail("active site or airport is not connected to its local ground network")
+		return
 	var sample: Callable = terrain.column_sampler()
 	for portal in terrain.portals:
 		var access: Vector2i = portal["access"]
@@ -89,6 +92,59 @@ func _run() -> void:
 		return
 	print("WORLD_ASSEMBLY_TEST_PASSED")
 	quit()
+
+
+# Distinguish an intentional remote-island root from a failed route on
+# an island. Ground routes must connect within their own tree; the airport
+# pair graph connects these trees without inventing road columns over void.
+func _island_network(scenario: Dictionary) -> bool:
+	var terrain = scenario.terrain
+	var roads = scenario.roads
+	var trees: Dictionary = {}
+	for row in scenario.overlay.road_snapshot["trees"]:
+		var island := int(row[0])
+		var centers: Dictionary = {}
+		for point in row[1]:
+			centers[Vector2i(int(point[0]), int(point[1]))] = true
+		if centers.is_empty():
+			return false
+		trees[island] = centers
+	var pairs: Dictionary = {}
+	for site in terrain.exterior.sites:
+		var point: Vector2i = site.access
+		var island: int = terrain.exterior.island(point)
+		if not trees.has(island) or not trees[island].has(point):
+			return false
+		if not roads.columns.has(point) and (island not in roads.air_required or trees[island].size() != 1):
+			return false
+		var event: String = site.event
+		if event.begins_with("air-"):
+			if not pairs.has(event):
+				pairs[event] = []
+			pairs[event].append(island)
+	for route in roads.routes:
+		var centers: Array = route.centers
+		var island: int = terrain.exterior.island(centers.front())
+		if terrain.exterior.island(centers.back()) != island:
+			return false
+		if not trees.has(island) or not trees[island].has(centers.front()) or not trees[island].has(centers.back()):
+			return false
+	var reached: Dictionary = {0: true}
+	for pair in pairs.values():
+		if pair.size() != 2 or pair[0] == pair[1]:
+			return false
+	for _pass in range(pairs.size()):
+		for pair in pairs.values():
+			if reached.has(pair[0]) or reached.has(pair[1]):
+				reached[pair[0]] = true
+				reached[pair[1]] = true
+	for island in trees:
+		if not reached.has(island) or (island != 0 and island not in roads.air_required):
+			return false
+	for island in roads.air_required:
+		if island == 0 or not trees.has(island) or not reached.has(island):
+			return false
+	return reached.size() == 3
 
 
 func _code(scenario: Dictionary, point: Vector3i) -> int:
