@@ -8,6 +8,7 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const Drop = preload("res://shared/voxel/dungeon_drop.gd")
 const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
 const CityDefinition = preload("res://applications/server/world/city_definition.gd")
+const RoadChecks = preload("res://tests/road_network_checks.gd")
 const ROOT := "res://content"
 const SEED := "wild-coast"
 var _chunks: Dictionary = {}
@@ -194,18 +195,8 @@ func _road_network(preview: Dictionary) -> bool:
 				if int(profile["height"]) != height or int(profile["orientation"]) != -1:
 					return false
 	for route in roads.routes:
-		var centers: Array = route["centers"]
-		var radius := int(route["width"]) / 2
-		for index in range(1, centers.size()):
-			var from: Vector2i = centers[index - 1]
-			var to: Vector2i = centers[index]
-			if from == to or (from.x != to.x and from.y != to.y):
-				return false
-			var lane := Rect2i(from, Vector2i.ONE).merge(Rect2i(to, Vector2i.ONE)).grow(radius)
-			for z in range(lane.position.y, lane.end.y):
-				for x in range(lane.position.x, lane.end.x):
-					if not roads.columns.has(Vector2i(x, z)):
-						return false
+		if not RoadChecks.route_geometry(route, roads.columns):
+			return false
 	for profile in roads.columns.values():
 		if int(profile["natural"]) <= 0 or absi(int(profile["height"]) - int(profile["natural"])) > 3:
 			return false
