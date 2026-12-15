@@ -58,6 +58,13 @@ func remaining() -> int:
 	return _remaining
 
 
+func target_for(point: Vector2i) -> Vector2i:
+	var island := _island(point)
+	if _parents.has(island):
+		return _parents[island]["child"]["access"]
+	return _root
+
+
 # The proof is internal to placement. It is not a constructed road or an
 # unlocked transport link. Reuse its profiles to avoid incompatible crossings.
 func connect(site: Dictionary, first: Dictionary = {}, prior: Dictionary = {}) -> Dictionary:
