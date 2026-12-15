@@ -82,7 +82,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			_parcel_levels[lot] = height
 			parcels[id] = {"position": [lot.position.x, lot.position.y], "size": [lot.size.x, lot.size.y], "level": State.level(state, id), "elevation": height}
 		if lots.size() > 1:
-			_streets(lots)
+			_streets(lots, proof)
 		for lot in lots:
 			_ground(lot, "voxels/grass-block.json", int(_parcel_levels[lot]))
 		for id in buildings:
@@ -281,8 +281,8 @@ func _road_height(point: Vector2i) -> int:
 	return int(_sample.call(point.x, point.y)["height"])
 
 
-func _streets(lots: Array[Rect2i]) -> void:
-	var plan := Streets.plan(lots, _parcel_levels, _bounds, _sample)
+func _streets(lots: Array[Rect2i], proof: Dictionary) -> void:
+	var plan := Streets.plan(lots, _parcel_levels, _bounds, _sample, proof)
 	street_links.assign(plan["links"])
 	unconnected_lots = int(plan["unconnected"])
 	for point: Vector2i in plan["columns"]:
