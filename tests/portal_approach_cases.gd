@@ -25,6 +25,9 @@ static func run(prefab: Dictionary) -> String:
 	error = _airport_chain()
 	if not error.is_empty():
 		return error
+	error = _three_islands()
+	if not error.is_empty():
+		return error
 	return _growth()
 
 
@@ -139,6 +142,43 @@ static func _airport_chain() -> String:
 	approach.configure(size, blocked, blocked, {"point": root}, centers, airports, [])
 	if not approach.connect(site).is_empty():
 		return "airport pair accepted without reachable parent access"
+	return ""
+
+
+static func _three_islands() -> String:
+	var size := Vector3i(144, 64, 64)
+	var sample := func(x: int, _z: int) -> Dictionary:
+		if (x >= 44 and x < 52) or (x >= 92 and x < 100):
+			return {"height": 0, "bottom": 0}
+		return {"height": 8, "bottom": 0}
+	var centers: Array[Vector2] = [Vector2(24, 32), Vector2(72, 32), Vector2(120, 32)]
+	var root := Vector2i(12, 32)
+	var airports: Array[Dictionary] = [
+		{"id": "air-1-a", "event": "air-1", "origin": Vector3i(36, 8, 32), "access": Vector2i(30, 32), "footprint": Rect2i(33, 29, 7, 7)},
+		{"id": "air-1-b", "event": "air-1", "origin": Vector3i(60, 8, 32), "access": Vector2i(66, 32), "footprint": Rect2i(57, 29, 7, 7)},
+		{"id": "air-2-a", "event": "air-2", "origin": Vector3i(86, 8, 32), "access": Vector2i(80, 32), "footprint": Rect2i(83, 29, 7, 7)},
+		{"id": "air-2-b", "event": "air-2", "origin": Vector3i(108, 8, 32), "access": Vector2i(114, 32), "footprint": Rect2i(105, 29, 7, 7)}]
+	var site := {"origin": Vector3i(131, 8, 32), "access": Vector2i(123, 32), "footprint": Rect2i(128, 29, 7, 7)}
+	var approach := Approach.new()
+	approach.configure(size, sample, sample, {"point": root}, centers, airports, [])
+	var proof := approach.connect(site)
+	if proof.is_empty():
+		return "valid chained airport approaches rejected"
+	var columns: Dictionary = proof["columns"]
+	if not _pad(columns, site["access"], 8) or not columns.has(root):
+		return "chained airport proof misses the root or portal landing"
+	for airport in airports:
+		if not columns.has(airport["access"]):
+			return "chained airport proof misses an intermediate landing"
+	for point: Vector2i in columns:
+		var natural: Dictionary = sample.call(point.x, point.y)
+		if natural["height"] <= natural["bottom"]:
+			return "chained airport proof crosses void"
+	var disconnected := func(x: int, z: int) -> Dictionary:
+		return {"height": 0, "bottom": 0} if x >= 72 and x <= 74 else sample.call(x, z)
+	approach.configure(size, disconnected, disconnected, {"point": root}, centers, airports, [])
+	if not approach.connect(site).is_empty():
+		return "chained airport proof accepted disconnected intermediate land"
 	return ""
 
 
