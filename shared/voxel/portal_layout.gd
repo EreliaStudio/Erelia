@@ -56,6 +56,13 @@ static func plan(dimensions: Vector3i, seed: String, sample: Callable, previous:
 		if pair_required and not first.is_empty() and second.is_empty() and approach.remaining() <= ALTERNATIVE_ROUTES:
 			break
 		var origin := Vector2i(random.randi_range(0, dimensions.x - size.x), random.randi_range(0, dimensions.z - size.z))
+		# Begin with a seeded search around the intended road anchor. A
+		# difficult distant candidate must not consume the entire budget.
+		if first.is_empty() and attempt < SAMPLE_COUNT / 2:
+			var angle := random.randf_range(-PI, PI)
+			var radius := random.randf_range(12.0, maxf(24.0, float(mini(dimensions.x, dimensions.z)) * 0.32))
+			var candidate := approach.target_for(toward) + Vector2i(Vector2.from_angle(angle) * radius)
+			origin = (candidate - Vector2i(anchor.x, anchor.z)).clamp(Vector2i.ZERO, Vector2i(dimensions.x - size.x, dimensions.z - size.z))
 		var selected := prefab
 		var site_anchor := anchor
 		if choose_prefab.is_valid():
@@ -195,7 +202,7 @@ static func _oriented_sites(prefab: Dictionary, pivot: Vector2i, dimensions: Vec
 		if _stable_height(pad, sample, dimensions.y, 4) != height:
 			continue
 		sites.append({"footprint": footprint, "access_area": area, "access": access,
-			"origin": Vector3i(pivot.x, height, pivot.y), "prefab": prefab, "turns": turns})
+			"origin": Vector3i(pivot.x, height, pivot.y), "prefab": prefab, "turns": turns, "direction": direction})
 	sites.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var da: int = a["access"].distance_squared_to(toward)
 		var db: int = b["access"].distance_squared_to(toward)
@@ -299,7 +306,7 @@ static func _portal(id: String, destination: String, site: Dictionary, trigger_r
 			trigger_cells.append(Prefab.coordinate(cell["position"]))
 	return {"id": id, "destination": destination, "origin": origin, "footprint": site["footprint"],
 		"trigger_cells": trigger_cells, "prefab": prefab, "turns": turns,
-		"access": site["access"], "access_area": site["access_area"],
+		"access": site["access"], "access_area": site["access_area"], "direction": site["direction"],
 		"arrival": Vector3(arrival) + Vector3(0.5, 0.0, 0.5)}
 
 
