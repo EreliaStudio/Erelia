@@ -23,7 +23,9 @@ var exterior_roads: Dictionary = {}
 var road_history: Dictionary = {}
 var road_snapshot: Dictionary = {}
 var _pending_enclosure: Dictionary = {}
-var _portal_areas: Array[Rect2i] = []
+var _structure_columns: Dictionary = {}
+var _wall_columns: Dictionary = {}
+var _portal_corridors: Dictionary = {}
 var _access_columns: Dictionary = {}
 var _sample: Callable
 var _parcel_levels: Dictionary = {}
@@ -55,10 +57,17 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_dimensions = terrain.dimensions
 	_codes = terrain.codes
 	_bounds = Rect2i(0, 0, _dimensions.x, _dimensions.z)
-	_portal_areas.clear()
+	_structure_columns.clear()
+	_wall_columns.clear()
 	for portal in terrain.portals:
-		_portal_areas.append(portal.get("access_area", portal["footprint"]))
+		_reserve_area(portal.get("access_area", portal["footprint"]))
+	for site in terrain.exterior.sites:
+		_reserve_area(site["footprint"])
+		var radius := 2 if str(site["id"]).begins_with("air-") else 1
+		var access: Vector2i = site["access"]
+		_reserve_area(Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1)))
 	var proof: Dictionary = terrain.portal_approach_columns
+	_portal_corridors = proof
 	var compatible := func(route: Dictionary) -> bool: return Access.compatible_profiles(route, proof)
 	var initial: Vector3 = terrain.spawn()
 	var hall := Layout.hall_site(_bounds, Vector2i(floori(initial.x), floori(initial.z)))
@@ -82,6 +91,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 			var size := Layout.HALL_SIZE if id == Definition.HALL else Layout.BUILDING_SIZE
 			var lot := State.rectangle(buildings[id], size)
 			lots.append(lot)
+			_reserve_area(lot)
 			var height := elevation if id == Definition.HALL else clampi(Layout.parcel_elevation(lot, _sample, elevation), 4, _dimensions.y - 1)
 			_parcel_levels[lot] = height
 			parcels[id] = {"position": [lot.position.x, lot.position.y], "size": [lot.size.x, lot.size.y], "level": State.level(state, id), "elevation": height}
@@ -320,7 +330,10 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 		for depth in range(-2, 3):
 			for offset in range(-2, 3):
 				protected[gate + direction * depth + side * offset] = true
-	var modules := Walls.plan(outline, routes, _bounds, _road_height, elevation)
+	var corridors := _portal_corridors.duplicate()
+	corridors.merge(_local_roads(), true)
+	corridors.merge(roads, true)
+	var modules := Walls.plan(outline, routes, _bounds, _road_height, elevation, _structure_columns, corridors)
 	var stone: int = _codes["voxels/stone-block.json"]
 	for module in modules:
 		var kind: String = module["kind"]
@@ -328,33 +341,39 @@ func _walls(content: Dictionary, level: int, routes: Array[Dictionary], seed: St
 		var reference := Definition.choose(choices[kind], seed, "wall:" + kind + ":" + str(pivot))
 		var height: int = module["height"]
 		var origin := Vector3i(pivot.x, height, pivot.y)
+		for column in Walls.module_columns(kind, pivot, int(module["turns"])):
+			_wall_columns[column] = true
 		wall_modules.append({"kind": kind, "position": [pivot.x, pivot.y], "turns": module["turns"], "prefab": reference, "elevation": height})
 		for cell in Prefab.placement(content["prefabs"][reference], origin, module["turns"]):
 			var point := Prefab.coordinate(cell["position"])
 			var column := Vector2i(point.x, point.z)
 			if not _bounds.has_point(column):
 				continue
-			# Portal geometry and its full landing take precedence over every wall module.
-			if _in_portal_area(column):
-				continue
+			# The planner rejected any module overlapping a structure.
 			if kind != "gate" and protected.has(column):
 				continue
-			if roads.has(column):
-				if kind != "gate" or point.y < int(roads[column]["height"]) + 4:
+			if corridors.has(column):
+				if kind != "gate" or point.y < int(corridors[column]["height"]) + 4:
 					continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
 			# The initial wall representation only supports actual void.
 			# Adjacent modules may step abruptly to their own ground height.
-			if code != 0 and point.y == height and not protected.has(column) and not roads.has(column):
+			if code != 0 and point.y == height and not protected.has(column) and not corridors.has(column):
 				_wall_support(column, height, stone)
 			_cell(point, code)
 
 
-func _in_portal_area(column: Vector2i) -> bool:
-	for area in _portal_areas:
-		if area.has_point(column):
-			return true
-	return false
+func _reserve_area(area: Rect2i) -> void:
+	for z in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			_structure_columns[Vector2i(x, z)] = true
+
+
+func prefab_exclusion_columns() -> Dictionary:
+	var result := _wall_columns.duplicate()
+	result.merge(_columns)
+	result.merge(_access_columns)
+	return result
 
 
 func _wall_support(column: Vector2i, height: int, stone: int) -> void:
