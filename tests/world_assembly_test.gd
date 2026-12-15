@@ -148,12 +148,9 @@ func _island_network(scenario: Dictionary) -> bool:
 				var proof: Dictionary = terrain.portal_approach_columns.get(point, {})
 				if proof.get("height", -1) != portal["origin"].y or proof.get("orientation", -2) != -1:
 					return false
-				# Secondary island branches may be three lanes wide; the
-				# remainder of the authored five-wide apron stays natural.
-				if roads.columns.has(point):
-					var built: Dictionary = roads.columns[point]
-					if built["height"] != proof["height"] or built["orientation"] != -1:
-						return false
+				var built: Dictionary = roads.columns.get(point, {})
+				if built.get("height", -1) != proof["height"] or built.get("orientation", -2) != -1:
+					return false
 	var pairs: Dictionary = {}
 	for site in terrain.exterior.sites:
 		var point: Vector2i = site.access
@@ -224,7 +221,67 @@ func _island_network(scenario: Dictionary) -> bool:
 	for island in roads.air_required:
 		if island == 0 or not trees.has(island) or not reached.has(island):
 			return false
-	return reached.size() == 3
+	return reached.size() == 3 and _primary_network(scenario)
+
+
+# Only five-wide ground segments and activated, paired airport links count
+# toward progression connectivity. A narrow branch cannot substitute.
+func _primary_network(scenario: Dictionary) -> bool:
+	var terrain = scenario.terrain
+	var roads = scenario.roads
+	var graph: Dictionary = {}
+	for route in roads.routes:
+		if int(route.width) != 5:
+			continue
+		var centers: Array = route.centers
+		for i in range(1, centers.size()):
+			_link_centers(graph, centers[i - 1], centers[i])
+	var airports: Dictionary = {}
+	for site in terrain.exterior.sites:
+		if not str(site.id).begins_with("air-"):
+			continue
+		if not airports.has(site.event):
+			airports[site.event] = []
+		airports[site.event].append(site.access)
+	for pair in airports.values():
+		if pair.size() == 2 and graph.has(pair[0]) and graph.has(pair[1]):
+			_link_centers(graph, pair[0], pair[1])
+	var required: Array[Vector2i] = []
+	for portal in terrain.portals:
+		var access: Vector2i = portal.access
+		if not graph.has(access) or access + portal.direction not in graph[access]:
+			return false
+		required.append(access)
+	if required.is_empty():
+		return false
+	var pending: Array[Vector2i] = [required[0]]
+	var visited: Dictionary = {required[0]: true}
+	var index := 0
+	while index < pending.size():
+		var point := pending[index]
+		index += 1
+		for neighbor: Vector2i in graph[point]:
+			if not visited.has(neighbor):
+				visited[neighbor] = true
+				pending.append(neighbor)
+	for point in required:
+		if not visited.has(point):
+			return false
+	for gate in scenario.overlay.exits:
+		var point := Vector2i(gate.position[0], gate.position[2])
+		var direction := Vector2i(gate.direction[0], gate.direction[1])
+		if visited.has(point + direction * int(gate.length)):
+			return true
+	return false
+
+
+func _link_centers(graph: Dictionary, a: Vector2i, b: Vector2i) -> void:
+	if not graph.has(a):
+		graph[a] = []
+	if not graph.has(b):
+		graph[b] = []
+	graph[a].append(b)
+	graph[b].append(a)
 
 
 func _walkable_landing(scenario: Dictionary, pad: Rect2i, height: int) -> bool:
