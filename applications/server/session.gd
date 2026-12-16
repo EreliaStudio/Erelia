@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Protocol = preload("res://shared/protocol.gd")
+const Movement = preload("res://shared/movement_input.gd")
 const REQUEST_LIMIT := 20
 const INPUT_LIMIT := 80
 
@@ -42,11 +43,4 @@ func allow_request(message: Dictionary = {}) -> bool:
 static func _valid_movement_request(message: Dictionary) -> bool:
 	if message.get("method") != "exploration.input" or not Protocol.valid_request(message):
 		return false
-	var params: Dictionary = message["params"]
-	if params.size() != 3 or not params.get("jump") is bool:
-		return false
-	for key in ["x", "z"]:
-		var value: Variant = params.get(key)
-		if not (value is int or value is float) or not is_finite(float(value)) or absf(float(value)) > 1.0:
-			return false
-	return true
+	return Movement.valid(message["params"])

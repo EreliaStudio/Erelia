@@ -184,7 +184,7 @@ func _run() -> void:
 		return
 	peer.request("exploration.input", {"x": 0, "z": 0, "jump": false})
 	if not await _wait(func() -> bool:
-		return view._exploration._targets.has(peer.identity) and view._exploration._targets[peer.identity].distance_to(_vec(_remote["position"])) < 0.3,
+		return view._exploration._targets.has(peer.identity) and view._exploration._targets[peer.identity].distance_to(_vec(_remote["position"])) < 0.3 and view._exploration._avatars.has(peer.identity) and view._exploration._avatars[peer.identity].position.distance_to(_vec(_remote["position"])) < 0.3,
 		"replicated movement"):
 		return
 	if DisplayServer.get_name() != "headless":

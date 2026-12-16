@@ -9,11 +9,11 @@ static func ticket(parent: Node, index: int, server: String) -> String:
 	return str(result.get("ticket", ""))
 
 
-static func join(parent: Node, client: Connection, index: int, server: String) -> bool:
+static func join(parent: Node, client: Connection, index: int, server: String, endpoint: String = "") -> bool:
 	var value := await ticket(parent, index, server)
 	if value.is_empty():
 		return false
-	var address := "ws://127.0.0.1:8765" if server == "A" else "ws://127.0.0.1:8766"
+	var address := endpoint if not endpoint.is_empty() else ("ws://127.0.0.1:8765" if server == "A" else "ws://127.0.0.1:8766")
 	if client.connect_to_server(address) != OK:
 		return false
 	var deadline := Time.get_ticks_msec() + 5000

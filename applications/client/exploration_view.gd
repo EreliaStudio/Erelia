@@ -5,6 +5,9 @@ const ContentRoot = preload("res://shared/content_root.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Body = preload("res://shared/character_geometry.gd")
+const Movement = preload("res://shared/movement_input.gd")
+const Prediction = preload("res://applications/client/movement_prediction.gd")
+const RemoteMotion = preload("res://applications/client/remote_motion.gd")
 const Connection = preload("res://applications/client/connection.gd")
 const ConstructionPanel = preload("res://applications/client/ui/construction_panel.gd")
 const Palette = preload("res://applications/client/ui/game_theme.gd")
@@ -17,12 +20,17 @@ var _identity := ""
 var _ready_to_move := false
 var _chunks: Dictionary = {}
 var _avatars: Dictionary = {}
+# Latest authoritative targets, separate from interpolated presentation.
 var _targets: Dictionary = {}
 var _position := Vector3.ZERO
-var _clock := 0.0
-var _input_elapsed := 0.1
 var _jump_pending := false
+var _prediction := Prediction.new()
+var _prediction_started := false
 var _last_direction := Vector2.ZERO
+var _snapshot: Dictionary = {}
+var _snapshot_tick := -1
+var _remote_motion: Dictionary = {}
+var _extent := Vector3i.ZERO
 var _chunk_bytes: Dictionary = {}
 var _dirty_chunks: Dictionary = {}
 var _debug_chunks: Dictionary = {}
@@ -78,6 +86,7 @@ func _ready() -> void:
 	add_child(_view)
 	_view.add_child(_viewport)
 	_viewport.world_3d = World3D.new()
+	_prediction.motion.attach(_viewport.world_3d.space)
 	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	_viewport.add_child(_scene)
 	_create_city_hud()
@@ -145,8 +154,13 @@ func change_world(id: String) -> void:
 	_chunk_bytes.clear()
 	_dirty_chunks.clear()
 	_debug_chunks.clear()
-	_input_elapsed = 0.1
+	_prediction.reset("", Vector3.ZERO)
+	_prediction_started = false
 	_last_direction = Vector2.ZERO
+	_snapshot.clear()
+	_snapshot_tick = -1
+	_remote_motion.clear()
+	_extent = Vector3i.ZERO
 	_avatars.clear()
 	_targets.clear()
 	_status.text = "Loading world " + id
@@ -179,6 +193,11 @@ func apply_event(event: String, data: Dictionary) -> void:
 				return
 			change_world(_world_id)
 			_position = Vector3(data["position"][0], data["position"][1], data["position"][2])
+			if _vector(data.get("size")):
+				_extent = Chunk.point(data["size"])
+			_prediction.reset(str(data.get("epoch", "")), _position)
+			if Movement.integer(data.get("tick"), 0, Movement.MAX_SEQUENCE):
+				_snapshot_tick = int(data["tick"]) - 1
 			if _vector(data.get("facing")):
 				_yaw = atan2(-float(data.facing[0]), -float(data.facing[2]))
 		"exploration.chunk":
@@ -214,28 +233,41 @@ func apply_event(event: String, data: Dictionary) -> void:
 		"exploration.players":
 			if not _vector(data.get("position")) or not data.get("ready") is bool or not data.get("players") is Array:
 				return
-			_position = Vector3(data["position"][0], data["position"][1], data["position"][2])
-			_ready_to_move = data["ready"]
+			if not data.get("epoch") is String or not Movement.integer(data.get("tick"), 0, Movement.MAX_SEQUENCE) or not Movement.integer(data.get("ack"), 0, Movement.MAX_SEQUENCE):
+				return
+			if not data.get("grounded") is bool or not (data.get("vertical") is int or data.get("vertical") is float) or not is_finite(float(data["vertical"])):
+				return
+			var tick := int(data["tick"])
+			if tick <= _snapshot_tick:
+				return
+			_snapshot_tick = tick
+			_snapshot = data
 			var wanted: Dictionary = {}
-			if _ready_to_move:
-				wanted[_identity] = _position
+			var at := Vector3(data["position"][0], data["position"][1], data["position"][2])
+			if data["ready"]:
+				wanted[_identity] = at
 			for player in data["players"]:
-				if player is Dictionary and player.get("name") is String and _vector(player.get("position")):
-					wanted[player["name"]] = Vector3(player["position"][0], player["position"][1], player["position"][2])
+				if player is Dictionary and player.get("name") is String and player["name"] != _identity and player.get("epoch") is String and _vector(player.get("position")):
+					var name_key: String = player["name"]
+					var point := Vector3(player["position"][0], player["position"][1], player["position"][2])
+					wanted[name_key] = point
+					if not _remote_motion.has(name_key):
+						_remote_motion[name_key] = RemoteMotion.new()
+					_remote_motion[name_key].push(player["epoch"], tick, point, Time.get_ticks_usec())
 			for name_key in _avatars.keys():
 				if not wanted.has(name_key):
 					var node: Node3D = _avatars[name_key]
 					_scene.remove_child(node)
 					node.queue_free()
 					_avatars.erase(name_key)
+					_remote_motion.erase(name_key)
 			for name_key in wanted:
 				if not _avatars.has(name_key):
 					_avatars[name_key] = _avatar(name_key, wanted[name_key])
 			_targets = wanted
 			_update_mode()
 			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunks.size(),
-				maxi(0, _avatars.size() - int(_ready_to_move)), _position.x, _position.y, _position.z]
-
+				maxi(0, _avatars.size() - int(data["ready"])), at.x, at.y, at.z]
 
 func _create_city_hud() -> void:
 	var center := CenterContainer.new()
@@ -411,42 +443,78 @@ func _process(delta: float) -> void:
 	if _triangle_clock >= 0.25:
 		_triangle_clock = 0.0
 		_update_triangle_status()
+	var now := Time.get_ticks_usec()
 	for name_key in _avatars:
 		var node: Node3D = _avatars[name_key]
-		var target: Vector3 = _targets[name_key]
-		node.position = target if node.position.distance_to(target) > 5.0 else node.position.lerp(target, minf(delta * 18.0, 1.0))
-	if not _ready_to_move or _connection == null:
-		return
-	_clock += delta
-	_input_elapsed += delta
-	if _clock < 1.0 / 60.0:
-		return
-	_clock = fmod(_clock, 1.0 / 60.0)
-	var direction := Vector2.ZERO
+		if name_key == _identity:
+			node.position = _prediction.presentation(delta)
+		elif _remote_motion.has(name_key):
+			node.position = _remote_motion[name_key].sample(now, delta)
+
+
+# The same conservative neighborhood used by the server, but only
+# fully published, current client collision chunks qualify.
+func _region_known(at: Vector3) -> bool:
+	if _extent == Vector3i.ZERO:
+		return false
+	var low := Chunk.coordinate(at - Vector3(0.9, 1.5, 0.9))
+	var high := Chunk.coordinate(at + Vector3(0.9, 3.1, 0.9))
+	var limit := Chunk.coordinate(Vector3(_extent - Vector3i.ONE))
+	for y in range(maxi(0, low.y), mini(limit.y, high.y) + 1):
+		for z in range(maxi(0, low.z), mini(limit.z, high.z) + 1):
+			for x in range(maxi(0, low.x), mini(limit.x, high.x) + 1):
+				var coordinate := Vector3i(x, y, z)
+				if not _chunks.has(coordinate) or _dirty_chunks.has(coordinate):
+					return false
+	return true
+
+
+func _movement_direction() -> Vector2:
 	if is_visible_in_tree() and _view.has_focus() and not _construction.visible:
 		var forward := Vector2(-sin(_yaw), -cos(_yaw))
 		var right := Vector2(cos(_yaw), -sin(_yaw))
 		var f := int(Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
 		var r := int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_A))
-		direction = (forward * f + right * r).limit_length(1.0)
-	var jumping := _jump_pending and _view.has_focus() and not _construction.visible
-	# Send changes/jumps immediately at up to 60 Hz. A held unchanged
-	# direction only needs a heartbeat to renew the server's input timeout.
-	if direction != _last_direction or jumping or (direction != Vector2.ZERO and _input_elapsed >= 0.1):
-		if not _connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": jumping}).is_empty():
-			_last_direction = direction
-			_input_elapsed = 0.0
+		return (forward * f + right * r).limit_length(1.0)
+	return Vector2.ZERO
+
+
+func _simulate_local() -> void:
+	if not _snapshot.is_empty():
+		var snapshot := _snapshot
+		_snapshot = {}
+		var at := Vector3(snapshot["position"][0], snapshot["position"][1], snapshot["position"][2])
+		if snapshot["epoch"] != _prediction.epoch:
+			_prediction_started = false
+			_last_direction = Vector2.ZERO
 			_jump_pending = false
-	elif not jumping:
-		_jump_pending = false
+		_prediction.reconcile(snapshot, at, _region_known)
+		_ready_to_move = snapshot["ready"]
+		if not _ready_to_move:
+			_prediction_started = false
+			_jump_pending = false
+	if _ready_to_move and _connection != null:
+		var direction := _movement_direction()
+		var jumping := _jump_pending and _view.has_focus() and not _construction.visible
+		if not jumping:
+			_jump_pending = false
+		_prediction_started = _prediction_started or direction != Vector2.ZERO or jumping
+		# Idle grounded observers need no repeated zero commands. Release a
+		# held direction once, and continue simulating airborne controls.
+		if _prediction_started and (direction != Vector2.ZERO or _last_direction != Vector2.ZERO or jumping or not _prediction.motion.grounded):
+			var command := _prediction.command(direction, jumping)
+			if not command.is_empty() and not _connection.send_request("exploration.input", command).is_empty():
+				_prediction.record(command, _region_known)
+				_last_direction = direction
+				_jump_pending = false
+	_position = _prediction.motion.position
 
 
 # Camera queries use the exact streamed triangle shapes in the viewport's
 # physics space. No decorated voxel mesh or AABB participates.
 func _physics_process(_delta: float) -> void:
-	var target := _position + Vector3(0, 1.58, 0)
-	if _avatars.has(_identity):
-		target = _avatars[_identity].position + Vector3(0, 1.58, 0)
+	_simulate_local()
+	var target := _position + _prediction.correction + Vector3(0, 1.58, 0)
 	var offset := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
 	if _first_person:
 		_camera.position = target
@@ -551,6 +619,7 @@ func _publish_mesh(coordinate: Vector3i, prepared: Dictionary) -> void:
 
 
 func _exit_tree() -> void:
+	_prediction.motion.close()
 	if _mesh_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_mesh_task)
 		_mesh_task = -1

@@ -13,7 +13,8 @@ const Layout = preload("res://applications/server/world/city_layout.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
 const PortalTable = preload("res://shared/voxel/portal_table.gd")
 const MAX_IN_FLIGHT := 4
-const TICK := 1.0 / 60.0
+const Movement = preload("res://shared/movement_input.gd")
+const TICK := Movement.TICK
 const STREAM_INTERVAL := 1.0 / 20.0
 const SNAPSHOT_INTERVAL := 1.0 / 30.0
 const SNAPSHOT_HEARTBEAT_MS := 250
@@ -30,6 +31,7 @@ var _closing := false
 var _observers: Dictionary = {}
 var _stream_clock := 0.0
 var _snapshot_clock := 0.0
+var _simulation_tick := 0
 var _city_content: Dictionary = {}
 
 
@@ -230,6 +232,7 @@ func _portal_entry(session: RefCounted, observer: Observer, worlds: RefCounted, 
 			_send(send, session, "portal.failed", {"world_id": observer.world_id, "code": error})
 		return
 	observer.portal_pending = true
+	observer.reset_inputs()
 	observer.direction = Vector2.ZERO
 	observer.jump = false
 	await transfer.call(session, link)
@@ -275,7 +278,7 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 		spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
 	var reset := {"world_id": id, "position": _position(observer.position),
-		"size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
+		"epoch": observer.epoch, "tick": _simulation_tick, "size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
 	for link in store.terrain.exterior.links:
 		if observer.position == link.arrival:
 			reset["facing"] = _position(link.facing)
@@ -300,14 +303,14 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 func input(session: RefCounted, params: Dictionary) -> String:
 	if not _observers.has(session):
 		return "not_exploring"
-	if params.size() != 3 or not params.get("jump") is bool:
+	if not Movement.valid(params):
 		return "invalid_arguments"
-	for key in ["x", "z"]:
-		var value: Variant = params.get(key)
-		if not (value is int or value is float) or not is_finite(float(value)) or absf(float(value)) > 1:
-			return "invalid_arguments"
 	var observer: Observer = _observers[session]
-	observer.input(Vector2(params["x"], params["z"]), params["jump"])
+	if params.has("sequence"):
+		return observer.enqueue(params)
+	if observer.sequenced:
+		return "sequenced_movement_required"
+	observer.input(Movement.direction(params), params["jump"])
 	return ""
 
 
@@ -322,6 +325,7 @@ func _send(send: Callable, session: RefCounted, event: String, data: Dictionary)
 # Godot's fixed 60 Hz physics callback drives authoritative motion. Streaming
 # and snapshots have independent cadences and never multiply with catch-up.
 func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, transfer: Callable = Callable()) -> void:
+	_simulation_tick += 1
 	_sync_members(sessions, worlds, send)
 	for session in _observers:
 		var observer: Observer = _observers[session]
@@ -486,6 +490,7 @@ func interact_site(session: RefCounted, worlds: RefCounted, send: Callable) -> S
 func _relocate(session: RefCounted, observer: Observer, worlds: RefCounted, send: Callable, arrival: Vector3) -> String:
 	var id := observer.world_id
 	observer.portal_pending = true
+	observer.reset_inputs()
 	observer.direction = Vector2.ZERO
 	observer.jump = false
 	var error: String = await worlds.travel(session.account_id, id, arrival, true)
@@ -562,7 +567,7 @@ func _publish_players(send: Callable) -> void:
 		var buckets: Dictionary = occupied[observer.world_id]
 		if not buckets.has(coordinate):
 			buckets[coordinate] = []
-		buckets[coordinate].append({"session": session, "data": {"name": session.name, "position": _position(observer.position)}})
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "position": _position(observer.position), "epoch": observer.epoch}})
 	var now := Time.get_ticks_msec()
 	for session in _observers:
 		# Transient snapshots need not grow a reliable WebSocket backlog.
@@ -578,11 +583,13 @@ func _publish_players(send: Callable) -> void:
 			for remote in buckets[coordinate]:
 				if remote["session"] != session:
 					players.append(remote["data"])
-		var snapshot := {"world_id": observer.world_id, "position": _position(observer.position), "ready": observer.ready, "players": players}
+		var snapshot := {"world_id": observer.world_id, "position": _position(observer.position), "ready": observer.ready and not observer.portal_pending, "players": players,
+			"epoch": observer.epoch, "ack": observer.acknowledged, "vertical": observer.motion.vertical, "grounded": observer.motion.grounded}
 		if snapshot == observer.last_snapshot and now - observer.snapshot_at < SNAPSHOT_HEARTBEAT_MS:
 			continue
+		observer.last_snapshot = snapshot.duplicate()
+		snapshot["tick"] = _simulation_tick
 		_send(send, session, "exploration.players", snapshot)
-		observer.last_snapshot = snapshot
 		observer.snapshot_at = now
 
 

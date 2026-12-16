@@ -11,6 +11,8 @@ import tempfile
 import time
 import urllib.request
 
+from latency_proxy import LatencyProxy
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("godot")
 parser.add_argument("--players", type=int, default=10, choices=(1, 4, 10, 20))
@@ -18,7 +20,15 @@ parser.add_argument("--seconds", type=int, default=10)
 parser.add_argument("--generated", action="store_true", help="Use the installed procedural world policy")
 parser.add_argument("--dispersed", action="store_true", help="Preseed widely separated flat-world positions")
 parser.add_argument("--server", help="Optional packaged Linux server executable")
+parser.add_argument("--prediction-rtt-ms", type=int, help="Run the real exploration view through an ordered TCP delay proxy")
+parser.add_argument("--jitter-ms", type=int, default=0, help="Maximum seeded per-direction delay variation")
+parser.add_argument("--congestion-ms", type=int, default=0, help="Periodic bounded queueing delay")
+parser.add_argument("--graphical", action="store_true", help="Render the prediction test using an available display")
 args = parser.parse_args()
+if args.prediction_rtt_ms is not None and not 0 <= args.prediction_rtt_ms <= 1000:
+    parser.error("Prediction RTT must be between 0 and 1000 ms.")
+if not 0 <= args.congestion_ms <= 250 or not 0 <= args.jitter_ms <= 100 or (args.graphical and args.prediction_rtt_ms is None):
+    parser.error("Use bounded jitter and graphical mode only for the prediction scenario.")
 if args.seconds < 4 or (args.generated and args.dispersed):
     parser.error("Use at least four seconds and only disperse flat fixtures.")
 
@@ -42,6 +52,7 @@ with tempfile.TemporaryDirectory() as work:
     account_cmd = [sys.executable, str(account), "--db", str(work / "accounts.sqlite3")]
     processes = []
     logs = {}
+    proxy = None
 
     def start(command, name):
         path = work / (name + ".log")
@@ -103,8 +114,15 @@ with tempfile.TemporaryDirectory() as work:
                     db.execute("INSERT INTO players VALUES (?, 'world-1')", (identity,))
                     db.execute("INSERT INTO player_positions VALUES (?, 'world-1', ?, 8, ?)",
                                (identity, 32 + 48 * (i % 5), 32 + 60 * (i // 5)))
-        client = start([args.godot, "--headless", "--max-fps", "120",
-                        "--script", "tests/performance_load_test.gd"], "client")
+        script = "tests/performance_load_test.gd"
+        if args.prediction_rtt_ms is not None:
+            proxy = LatencyProxy(args.prediction_rtt_ms, args.jitter_ms, args.congestion_ms)
+            env["TEST_LATENCY_PORT"] = str(proxy.start())
+            script = "tests/prediction_network_test.gd"
+            print("LATENCY_PROXY", json.dumps({"nominal_rtt_ms": args.prediction_rtt_ms,
+                                               "per_direction_jitter_ms": args.jitter_ms, "congestion_ms": args.congestion_ms, "graphical": args.graphical}))
+        display = [] if args.graphical else ["--headless"]
+        client = start([args.godot, *display, "--max-fps", "120", "--script", script], "client")
         wait(client, "client", "LOAD_PHASE_START", 170)
         peak_rss = rss_kib(game.pid)
         client_peak_rss = rss_kib(client.pid)
@@ -163,6 +181,9 @@ with tempfile.TemporaryDirectory() as work:
             print(f"--- {name} ---\n{path.read_text(errors='replace')}", file=sys.stderr)
         raise
     finally:
+        if proxy is not None:
+            proxy.shutdown()
+            proxy.server_close()
         for process in reversed(processes):
             if process.poll() is None:
                 process.terminate()
