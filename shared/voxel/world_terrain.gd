@@ -167,13 +167,17 @@ func assemble(root: String, config: Dictionary, previous: String, following: Str
 		diameter = 2.0 * minf(layout.radii[0].x, layout.radii[0].y)
 	var error := exterior.prepare(root, self, config, reserved)
 	if not error.is_empty():
+		exterior.release_inputs()
 		return error
 	error = configure_portals(root, previous, following, reserved, diameter * 0.4, road_anchor)
 	if not error.is_empty():
+		exterior.release_inputs()
 		return error
 	if not show_portals:
 		_portal_patches.clear()
-	return exterior.finish(self, config)
+	error = exterior.finish(self, config)
+	exterior.release_inputs()
+	return error
 
 
 func _reserved(x: int, z: int) -> bool:
@@ -194,8 +198,15 @@ func _reserved(x: int, z: int) -> bool:
 	return false
 
 
+# The authored dimensions describe only the overworld. Runtime streaming
+# also addresses the isolated dungeon interiors, without expanding islands,
+# roads, city bounds or the overworld overview.
+func extent() -> Vector3i:
+	return Vector3i(maxi(dimensions.x, exterior.interior_extent.x), dimensions.y, maxi(dimensions.z, exterior.interior_extent.y))
+
+
 func contains(coordinate: Vector3i) -> bool:
-	return Prefab.in_bounds(coordinate * Chunk.SIDE, dimensions)
+	return Prefab.in_bounds(coordinate * Chunk.SIDE, extent())
 
 
 func spawn() -> Vector3:
@@ -209,6 +220,8 @@ func spawn() -> Vector3:
 
 
 func surface_at(x: int, z: int) -> int:
+	if not Rect2i(0, 0, dimensions.x, dimensions.z).has_point(Vector2i(x, z)):
+		return 0
 	if flat:
 		return mini(8, dimensions.y)
 	return int(column_sampler().call(x, z)["height"])
@@ -223,6 +236,8 @@ func _natural(coordinate: Vector3i, sampler: Callable, mask: Dictionary) -> Pack
 	if not contains(coordinate):
 		return PackedByteArray()
 	var origin := coordinate * Chunk.SIDE
+	if not Prefab.in_bounds(origin, dimensions):
+		return Chunk.empty()
 	var size := Vector3i(mini(Chunk.SIDE, dimensions.x - origin.x), mini(Chunk.SIDE, dimensions.y - origin.y), mini(Chunk.SIDE, dimensions.z - origin.z))
 	if flat:
 		var bytes := Chunk.empty()
@@ -237,7 +252,7 @@ func _natural(coordinate: Vector3i, sampler: Callable, mask: Dictionary) -> Pack
 		return Portal.apply(bytes, _portal_patches.get(coordinate, {}))
 	if floating and not sampler.is_valid():
 		sampler = column_sampler()
-	var reserve := _reserved if floating or not portals.is_empty() else Callable()
+	var reserve := _reserved if floating or not portals.is_empty() or not exterior.sites.is_empty() else Callable()
 	if not mask.is_empty():
 		reserve = func(x: int, z: int) -> bool:
 			return mask.has(Vector2i(x, z)) or _reserved(x, z)
@@ -250,7 +265,9 @@ func _natural(coordinate: Vector3i, sampler: Callable, mask: Dictionary) -> Pack
 # One immutable layout and one local noise context per generation task.
 func column_sampler(include_passages: bool = true) -> Callable:
 	if flat:
-		return func(_x: int, _z: int) -> Dictionary:
+		return func(x: int, z: int) -> Dictionary:
+			if not Rect2i(0, 0, dimensions.x, dimensions.z).has_point(Vector2i(x, z)):
+				return {"height": 0, "bottom": 0, "dominant": ""}
 			return {"height": mini(8, dimensions.y), "bottom": 0, "dominant": "flat"}
 	var contexts := Generator.contexts_for(prepared, seed)
 	if floating:
@@ -270,6 +287,8 @@ func column_sampler(include_passages: bool = true) -> Callable:
 		return func(x: int, z: int) -> Dictionary:
 			return passages.sample(x, z)
 	return func(x: int, z: int) -> Dictionary:
+		if not Rect2i(0, 0, dimensions.x, dimensions.z).has_point(Vector2i(x, z)):
+			return {"height": 0, "bottom": 0, "dominant": "", "weights": {}, "fractional": 0.0}
 		var sample := Generator.sample_column(prepared["graph"], contexts, x, z, dimensions.y)
 		sample["bottom"] = 0
 		return sample

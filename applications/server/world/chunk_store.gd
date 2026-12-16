@@ -165,7 +165,7 @@ func _remove(coordinate: Vector3i) -> void:
 func region_known(at: Vector3) -> bool:
 	var low := Chunk.coordinate(at - Vector3(0.9, 1.5, 0.9))
 	var high := Chunk.coordinate(at + Vector3(0.9, 3.1, 0.9))
-	var limit := Chunk.coordinate(Vector3(terrain.dimensions - Vector3i.ONE))
+	var limit := Chunk.coordinate(Vector3(terrain.extent() - Vector3i.ONE))
 	for y in range(maxi(0, low.y), mini(limit.y, high.y) + 1):
 		for z in range(maxi(0, low.z), mini(limit.z, high.z) + 1):
 			for x in range(maxi(0, low.x), mini(limit.x, high.x) + 1):

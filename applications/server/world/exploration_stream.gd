@@ -271,7 +271,7 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 		spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
 	var reset := {"world_id": id, "position": _position(observer.position),
-		"size": Chunk.components(store.terrain.dimensions), "radius": Chunk.components(_radius)}
+		"size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
 	for link in store.terrain.exterior.links:
 		if observer.position == link.arrival:
 			reset["facing"] = _position(link.facing)
@@ -535,7 +535,7 @@ func _publish_players(send: Callable) -> void:
 			if other == session or not remote.ready or remote.world_id != observer.world_id:
 				continue
 			var store: Store = _stores[observer.world_id]
-			var coordinate := Chunk.coordinate(remote.position).clamp(Vector3i.ZERO, Chunk.coordinate(Vector3(store.terrain.dimensions - Vector3i.ONE)))
+			var coordinate := Chunk.coordinate(remote.position).clamp(Vector3i.ZERO, Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE)))
 			if not observer.sent.has(coordinate):
 				continue
 			players.append({"name": other.name, "position": _position(remote.position)})

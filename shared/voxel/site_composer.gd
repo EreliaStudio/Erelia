@@ -42,6 +42,9 @@ func camp(origin: Vector3i, seed: String) -> String:
 		var module := asset("prefabs/camp-%s.json" % choices[layout[i]])
 		if module.is_empty():
 			return "Missing camp module."
+		var size := Prefab.coordinate(module.size)
+		if size.x != 4 or size.z != 4 or size.y > 7 or Prefab.coordinate(module.anchor) != Vector3i(2, 1, 2):
+			return "Camp module exceeds its reserved slot or has an invalid anchor."
 		var offset := Vector3i((i % 2) * 4 - 2, 0, (i / 2) * 4 - 2)
 		placements.append({"origin": origin + offset, "prefab": module})
 	return ""

@@ -129,14 +129,18 @@ func _run() -> void:
 			return
 	var counts: Array[int] = []
 	var interiors: Array[Rect2i] = []
+	var overworld := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	for site in sites.sites:
 		if not _walkable(terrain, Vector3i(site.marker.floor())):
 			_fail("blocked approach " + site.id)
 			return
 		if site.id.begins_with("camp-"):
 			continue
+		if overworld.grow(192).intersects(site.interior):
+			_fail("Dungeon interior is inside the Overworld visibility clearance")
+			return
 		for area in interiors:
-			if area.grow(80).intersects(site.interior):
+			if area.grow(192).intersects(site.interior):
 				_fail("adjacent interiors within streaming radius")
 				return
 		interiors.append(site.interior)
@@ -439,7 +443,7 @@ func _drop_connections() -> bool:
 # asynchronous generation, overlay and collider publication as a live observer.
 func _gate_chunks(store: Store, approaches: Array[Vector3]) -> bool:
 	var wanted: Dictionary = {}
-	var limit := Chunk.coordinate(Vector3(store.terrain.dimensions - Vector3i.ONE))
+	var limit := Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE))
 	for position in approaches:
 		var low := Chunk.coordinate(position - Vector3(0.9, 1.5, 0.9)).clamp(Vector3i.ZERO, limit)
 		var high := Chunk.coordinate(position + Vector3(0.9, 3.1, 0.9)).clamp(Vector3i.ZERO, limit)

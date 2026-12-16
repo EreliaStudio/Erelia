@@ -45,8 +45,10 @@ func plan(kit: Dictionary, seed: String) -> Dictionary:
 		return {"error": "Some rooms cannot be reached from the dungeon entrance."}
 	var footprint: Dictionary = {}
 	for cell: Vector3i in _occupied:
-		footprint[Vector2i(cell.x, cell.z)] = true
-	return {"rooms": _rooms, "edges": _edges, "graph": _graph, "bounds": _bounds, "footprint": footprint, "drops": drops}
+		var tile := Vector2i(cell.x, cell.z)
+		footprint[tile] = true
+		_bounds = _bounds.merge(Rect2i(tile, Vector2i.ONE))
+	return {"rooms": _rooms, "edges": _edges, "graph": _graph, "bounds": _bounds, "footprint": footprint, "occupied": _occupied.duplicate(), "drops": drops}
 
 
 static func _cell(tile: Vector2i, level: int) -> Vector3i:

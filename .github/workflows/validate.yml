@@ -482,6 +482,9 @@ jobs:
           - case: dungeon-motion
             script: tests/dungeon_motion_test.gd
             marker: DUNGEON_MOTION_TEST_PASSED
+          - case: site-allocation
+            script: tests/site_allocation_test.gd
+            marker: SITE_ALLOCATION_TEST_PASSED
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-godot

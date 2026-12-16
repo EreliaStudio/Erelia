@@ -28,7 +28,7 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	_spawn_position = spawn
 	motion.attach(store.physics.space)
 	motion.position = spawn
-	_restoring = saved is Vector3 and saved.is_finite() and saved.x >= 0 and saved.z >= 0 and saved.x < store.terrain.dimensions.x and saved.z < store.terrain.dimensions.z and saved.y >= 0 and saved.y <= store.terrain.dimensions.y + 2
+	_restoring = saved is Vector3 and saved.is_finite() and saved.x >= 0 and saved.z >= 0 and saved.x < store.terrain.extent().x and saved.z < store.terrain.extent().z and saved.y >= 0 and saved.y <= store.terrain.extent().y + 2
 	if _restoring:
 		motion.position = saved
 	motion.vertical = 0.0
@@ -49,7 +49,7 @@ func close() -> void:
 
 func interest(store: Store, radius: Vector3i = RADIUS) -> void:
 	var center := Chunk.coordinate(position)
-	var limit := Chunk.coordinate(Vector3(store.terrain.dimensions - Vector3i.ONE))
+	var limit := Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE))
 	center = center.clamp(Vector3i.ZERO, limit)
 	wanted.clear()
 	for y in range(maxi(0, center.y - radius.y), mini(limit.y, center.y + radius.y) + 1):
@@ -79,7 +79,7 @@ func _spawn(store: Store) -> void:
 					continue
 				var gx := floori(base.x) + x
 				var gz := floori(base.z) + z
-				if gx < 0 or gz < 0 or gx >= store.terrain.dimensions.x or gz >= store.terrain.dimensions.z:
+				if gx < 0 or gz < 0 or gx >= store.terrain.extent().x or gz >= store.terrain.extent().z:
 					continue
 				var height := store.surface_at(gx, gz)
 				if height <= 0:
@@ -131,5 +131,5 @@ func step(store: Store, delta: float) -> void:
 		direction = Vector2.ZERO
 		ready = false
 		last_safe = null
-	elif motion.grounded and position.x >= 0 and position.z >= 0 and position.x < store.terrain.dimensions.x and position.z < store.terrain.dimensions.z:
+	elif motion.grounded and position.x >= 0 and position.z >= 0 and position.x < store.terrain.extent().x and position.z < store.terrain.extent().z:
 		last_safe = position
