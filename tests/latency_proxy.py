@@ -15,9 +15,11 @@ class LatencyProxy(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, rtt_ms, jitter_ms):
+    def __init__(self, rtt_ms, jitter_ms, congestion_ms=0):
         self.delay = rtt_ms / 2000
         self.jitter = jitter_ms / 1000
+        self.congestion = congestion_ms / 1000
+        self.started = time.monotonic()
         self.connection_number = 0
         super().__init__(("127.0.0.1", 0), Relay)
 
@@ -47,7 +49,12 @@ class Relay(socketserver.BaseRequestHandler):
                             data = source.recv(8192)
                             if not data:
                                 break
-                            due = max(last_due, time.monotonic() + max(
+                            now = time.monotonic()
+                            phase = (now - self.server.started) % 4
+                            # Brief periodic stalls with ordered release, modeling a
+                            # bounded queueing burst rather than loss/reordering.
+                            burst = max(0, self.server.congestion - phase)
+                            due = max(last_due, now + burst + max(
                                 0, self.server.delay + rng.uniform(-self.server.jitter, self.server.jitter)))
                             last_due = due
                             while not stop.is_set():

@@ -18,7 +18,8 @@ with the server and predicts only against published, current collision chunks.
   (up to 30 Hz). No command causes extra simulation ticks.
 - The client holds at most 32 unacknowledged commands. It reconciles from
   authoritative state and replays only the remaining commands at a fixed
-  step. If terrain is not known, it does not speculate across the missing
+  step. Grounded idle observers stop sending redundant commands after a single
+  release input. If terrain is not known, it does not speculate across the missing
   collision region. Small presentation errors are smoothed only along a
   clear collision sweep. Epoch changes clear the entire prediction history.
 - Remote snapshots carry the server simulation tick and player epoch.
@@ -44,6 +45,8 @@ python3 tests/run_performance.py godot --players 4 --seconds 6 --prediction-rtt-
 for rtt in 20 50 100; do
   python3 tests/run_performance.py godot --players 10 --seconds 15 --generated --prediction-rtt-ms "$rtt" --jitter-ms 5
 done
+# Optional periodic ordered congestion burst:
+python3 tests/run_performance.py godot --players 10 --seconds 15 --generated --prediction-rtt-ms 100 --jitter-ms 5 --congestion-ms 200
 # On a graphical reference host (or Xvfb for graphical smoke testing):
 python3 tests/run_performance.py godot --players 10 --seconds 15 --generated --prediction-rtt-ms 100 --jitter-ms 5 --graphical
 ```

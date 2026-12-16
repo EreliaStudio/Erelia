@@ -37,6 +37,8 @@ func record(input: Dictionary, known: Callable) -> void:
 	pending.append(input)
 	peak_pending = maxi(peak_pending, pending.size())
 	_advance(input, known)
+	if correction != Vector3.ZERO and (not known.call(motion.position + correction) or motion.cast(motion.position, correction) != null):
+		correction = Vector3.ZERO
 
 
 func _advance(input: Dictionary, known: Callable) -> void:

@@ -24,7 +24,8 @@ static func _remote() -> bool:
 	if not halfway.is_equal_approx(Vector3.RIGHT):
 		return false
 	motion.push("second", 14, Vector3(50, 0, 0), 2000000)
-	if motion.sample(2000000, Movement.TICK).x != 50:
+	motion.push("first", 12, Vector3(999, 0, 0), 2000001)
+	if motion.sample(2000001, Movement.TICK).x != 50:
 		return false
 	for i in range(30):
 		motion.push("second", 16 + i * 2, Vector3(i, 0, 0), 2033333 + i * 33333)

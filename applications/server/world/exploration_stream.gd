@@ -278,7 +278,7 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 		spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
 	var reset := {"world_id": id, "position": _position(observer.position),
-		"epoch": observer.epoch, "size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
+		"epoch": observer.epoch, "tick": _simulation_tick, "size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
 	for link in store.terrain.exterior.links:
 		if observer.position == link.arrival:
 			reset["facing"] = _position(link.facing)

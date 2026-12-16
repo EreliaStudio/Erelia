@@ -24,6 +24,7 @@ var _position := Vector3.ZERO
 var _jump_pending := false
 var _prediction := Prediction.new()
 var _prediction_started := false
+var _last_direction := Vector2.ZERO
 var _snapshot: Dictionary = {}
 var _snapshot_tick := -1
 var _remote_motion: Dictionary = {}
@@ -153,6 +154,7 @@ func change_world(id: String) -> void:
 	_debug_chunks.clear()
 	_prediction.reset("", Vector3.ZERO)
 	_prediction_started = false
+	_last_direction = Vector2.ZERO
 	_snapshot.clear()
 	_snapshot_tick = -1
 	_remote_motion.clear()
@@ -191,6 +193,8 @@ func apply_event(event: String, data: Dictionary) -> void:
 			if _vector(data.get("size")):
 				_extent = Chunk.point(data["size"])
 			_prediction.reset(str(data.get("epoch", "")), _position)
+			if Movement.integer(data.get("tick"), 0, Movement.MAX_SEQUENCE):
+				_snapshot_tick = int(data["tick"]) - 1
 			if _vector(data.get("facing")):
 				_yaw = atan2(-float(data.facing[0]), -float(data.facing[2]))
 		"exploration.chunk":
@@ -478,6 +482,7 @@ func _simulate_local() -> void:
 		var at := Vector3(snapshot["position"][0], snapshot["position"][1], snapshot["position"][2])
 		if snapshot["epoch"] != _prediction.epoch:
 			_prediction_started = false
+			_last_direction = Vector2.ZERO
 			_jump_pending = false
 		_prediction.reconcile(snapshot, at, _region_known)
 		_ready_to_move = snapshot["ready"]
@@ -490,10 +495,13 @@ func _simulate_local() -> void:
 		if not jumping:
 			_jump_pending = false
 		_prediction_started = _prediction_started or direction != Vector2.ZERO or jumping
-		if _prediction_started:
+		# Idle grounded observers need no repeated zero commands. Release a
+		# held direction once, and continue simulating airborne controls.
+		if _prediction_started and (direction != Vector2.ZERO or _last_direction != Vector2.ZERO or jumping or not _prediction.motion.grounded):
 			var command := _prediction.command(direction, jumping)
 			if not command.is_empty() and not _connection.send_request("exploration.input", command).is_empty():
 				_prediction.record(command, _region_known)
+				_last_direction = direction
 				_jump_pending = false
 	_position = _prediction.motion.position
 

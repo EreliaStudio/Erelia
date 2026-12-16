@@ -12,13 +12,13 @@ var _cursor := 0.0
 
 
 func push(next_epoch: String, tick: int, at: Vector3, now: int) -> void:
+	if not samples.is_empty() and tick <= _tick:
+		return
 	if next_epoch != epoch:
 		epoch = next_epoch
 		samples.clear()
 		_tick = 0
 		_jitter = 0.0
-	if not samples.is_empty() and tick <= _tick:
-		return
 	if samples.is_empty():
 		_cursor = float(tick)
 	else:
