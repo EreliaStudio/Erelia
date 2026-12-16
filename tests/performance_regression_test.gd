@@ -8,6 +8,7 @@ const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Session = preload("res://applications/server/session.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Config = preload("res://shared/world_config.gd")
+const PredictionChecks = preload("res://tests/movement_prediction_checks.gd")
 
 var store := Store.new()
 
@@ -85,6 +86,12 @@ func _run() -> void:
 	var b := a + Vector3i.RIGHT
 	if not await _load({a: 0, b: 1}) or not _faces_match(a, {Vector3i.RIGHT: store.chunks[b]["bytes"]}):
 		_fail("initial collision seam")
+		return
+	var x := a.x * Chunk.SIDE + 8
+	var z := a.z * Chunk.SIDE + 8
+	var prediction_error := PredictionChecks.run(store, Vector3(x + 0.5, store.surface_at(x, z) + 0.04, z + 0.5))
+	if not prediction_error.is_empty():
+		_fail(prediction_error)
 		return
 	# Removing a neighbor reopens its shared boundary. Dirty chunks are not
 	# considered collision-ready until the matching worker result is published.

@@ -2,7 +2,8 @@ extends RefCounted
 
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
-const Motion = preload("res://applications/server/world/character_motion.gd")
+const Motion = preload("res://shared/character_motion.gd")
+const Movement = preload("res://shared/movement_input.gd")
 const RADIUS := Vector3i(2, 1, 2)
 
 var world_id := ""
@@ -13,6 +14,11 @@ var position: Vector3:
 var direction := Vector2.ZERO
 var jump := false
 var last_input := 0
+var epoch := ""
+var acknowledged := 0
+var _received := 0
+var sequenced := false
+var _pending: Array[Dictionary] = []
 var ready := false
 var recover_after_edit := false
 var portal_pending := false
@@ -31,6 +37,7 @@ var _restoring := false
 
 func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> void:
 	world_id = id
+	reset_inputs()
 	_spawn_position = spawn
 	motion.attach(store.physics.space)
 	motion.position = spawn
@@ -109,8 +116,49 @@ func _spawn(store: Store) -> void:
 						return
 
 
+# A discontinuity invalidates the entire previous command stream.
+func reset_inputs() -> void:
+	epoch = Crypto.new().generate_random_bytes(16).hex_encode()
+	acknowledged = 0
+	_received = 0
+	_pending.clear()
+	direction = Vector2.ZERO
+	jump = false
+	last_input = 0
+
+
+func enqueue(params: Dictionary) -> String:
+	if not ready or portal_pending or params["epoch"] != epoch:
+		return "stale_movement"
+	var sequence := int(params["sequence"])
+	if sequence <= _received:
+		return "stale_movement"
+	sequenced = true
+	_received = sequence
+	# Under congestion discard oldest unsimulated commands. The next
+	# authoritative acknowledgement retires those commands on the client.
+	if _pending.size() >= Movement.MAX_SERVER_QUEUE:
+		_pending.pop_front()
+	_pending.append(params)
+	return ""
+
+
+func _consume() -> void:
+	if not sequenced:
+		return
+	direction = Vector2.ZERO
+	jump = false
+	if _pending.is_empty():
+		return
+	var command: Dictionary = _pending.pop_front()
+	acknowledged = int(command["sequence"])
+	direction = Movement.direction(command)
+	jump = command["jump"]
+	last_input = Time.get_ticks_msec()
+
+
 func input(value: Vector2, jumping: bool) -> void:
-	if portal_pending:
+	if portal_pending or sequenced:
 		return
 	direction = value.limit_length(1.0)
 	jump = jump or jumping
@@ -121,6 +169,7 @@ func step(store: Store, delta: float) -> void:
 	if not ready:
 		_spawn(store)
 		return
+	_consume()
 	if not store.region_known(position):
 		return
 	if recover_after_edit:
@@ -133,6 +182,7 @@ func step(store: Store, delta: float) -> void:
 			ready = false
 			_restoring = false
 			last_safe = null
+			reset_inputs()
 			direction = Vector2.ZERO
 			jump = false
 			return
@@ -148,5 +198,6 @@ func step(store: Store, delta: float) -> void:
 		direction = Vector2.ZERO
 		ready = false
 		last_safe = null
+		reset_inputs()
 	elif motion.grounded and position.x >= 0 and position.z >= 0 and position.x < store.terrain.extent().x and position.z < store.terrain.extent().z:
 		last_safe = position
