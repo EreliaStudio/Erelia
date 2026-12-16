@@ -22,6 +22,8 @@ const MAX_LAYOUT_TASKS := 2
 const CHUNK_BULK_BUFFER_BYTES := 24000
 const MAX_CHUNKS_PER_PASS := 12
 const MAX_CHUNKS_PER_PEER := 3
+const MAX_UNLOADS_PER_PASS := 24
+const MAX_UNLOADS_PER_PEER := 6
 const STREAM_BUDGET_USEC := 3500
 
 var _root := ""
@@ -420,8 +422,10 @@ func service(worlds: RefCounted, send: Callable) -> void:
 		_publish_players(send)
 	if started >= _stream_due:
 		_stream_due = _next_due(_stream_due, started, int(STREAM_INTERVAL * 1000000.0))
-		_stream_chunks(worlds, send, started + STREAM_BUDGET_USEC)
-		_send_chunks(send, Time.get_ticks_usec() + STREAM_BUDGET_USEC)
+		var deadline := Time.get_ticks_usec() + STREAM_BUDGET_USEC
+		_stream_chunks(worlds, send, deadline)
+		if Time.get_ticks_usec() < deadline:
+			_send_chunks(send, deadline)
 		worlds.collect_positions()
 	if started >= _checkpoint_due:
 		_checkpoint_due = started + 5000000
@@ -505,13 +509,15 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 	# At most one job per observer turn, with a persistent rotating cursor.
 	# A player with a permanently empty candidate list never blocks another.
 	var misses := 0
-	while in_flight < MAX_IN_FLIGHT and misses < sessions.size():
+	while in_flight < MAX_IN_FLIGHT and misses < sessions.size() and Time.get_ticks_usec() < deadline:
 		var session = sessions[_generation_cursor % sessions.size()]
 		_generation_cursor = (_generation_cursor + 1) % sessions.size()
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
 		var requested := false
 		for coordinate: Vector3i in observer.ordered_interest:
+			if Time.get_ticks_usec() >= deadline:
+				break
 			if store.can_request(coordinate):
 				store.request(coordinate)
 				in_flight += 1
@@ -524,20 +530,28 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 func _send_chunks(send: Callable, deadline: int) -> void:
 	var sessions := _observers.keys()
 	var total := 0
+	var unloaded := 0
 	for _i in range(sessions.size()):
+		if Time.get_ticks_usec() >= deadline:
+			break
 		var session = sessions[_send_cursor % sessions.size()]
 		_send_cursor = (_send_cursor + 1) % sessions.size()
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
 		# Retire old interest before publishing new terrain. Reliable ordering
 		# ensures unload precedes any subsequent replacement payload.
+		var peer_unloaded := 0
 		for coordinate in observer.sent.keys():
+			if unloaded >= MAX_UNLOADS_PER_PASS or peer_unloaded >= MAX_UNLOADS_PER_PEER or Time.get_ticks_usec() >= deadline:
+				break
 			if not observer.wanted.has(coordinate):
 				_send(send, session, "exploration.unload", {"world_id": observer.world_id, "coordinate": Chunk.components(coordinate)})
 				observer.sent.erase(coordinate)
+				unloaded += 1
+				peer_unloaded += 1
 		var budget := MAX_CHUNKS_PER_PEER
 		for coordinate in observer.ordered_interest:
-			if budget <= 0 or total >= MAX_CHUNKS_PER_PASS:
+			if budget <= 0 or total >= MAX_CHUNKS_PER_PASS or Time.get_ticks_usec() >= deadline:
 				break
 			if observer.sent.has(coordinate) or not store.is_ready(coordinate):
 				continue
