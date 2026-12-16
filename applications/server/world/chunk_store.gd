@@ -51,8 +51,12 @@ func request(coordinate: Vector3i) -> void:
 	pending[coordinate] = {"task": task, "result": result, "patch": patch}
 
 
-func collect(wanted: Dictionary) -> void:
+func collect(wanted: Dictionary, deadline: int = 0) -> void:
+	if deadline == 0:
+		deadline = Time.get_ticks_usec() + 3500
 	for coordinate in pending.keys():
+		if Time.get_ticks_usec() >= deadline:
+			return
 		var entry: Dictionary = pending[coordinate]
 		if not WorkerThreadPool.is_task_completed(entry["task"]):
 			continue
@@ -77,12 +81,15 @@ func collect(wanted: Dictionary) -> void:
 			_retry_at.erase(coordinate)
 	var unloaded := 0
 	for coordinate in chunks.keys():
+		if Time.get_ticks_usec() >= deadline:
+			break
 		if not wanted.has(coordinate):
 			_unload(coordinate)
 			unloaded += 1
 			if unloaded >= MAX_UNLOAD_PER_COLLECT:
 				break
-	_collect_meshes(wanted)
+	if Time.get_ticks_usec() < deadline:
+		_collect_meshes(wanted, deadline)
 
 
 func replace_city(next: CityOverlay, state: Dictionary, prepared_spawn: Dictionary = {}) -> Dictionary:
@@ -255,15 +262,17 @@ func _mark(coordinate: Vector3i) -> void:
 # thread. Only immutable voxel data and private cache state reach the worker.
 # Collision resources/RIDs are published on the owning thread, and stale
 # results are discarded if an overlay, neighbor or interest changed.
-func _collect_meshes(wanted: Dictionary) -> void:
+func _collect_meshes(wanted: Dictionary, service_deadline: int) -> void:
 	if _mesh_task >= 0:
 		if not WorkerThreadPool.is_task_completed(_mesh_task):
 			return
 		WorkerThreadPool.wait_for_task_completion(_mesh_task)
 		_mesh_task = -1
-	var deadline := Time.get_ticks_usec() + 1800
+	var deadline := mini(service_deadline, Time.get_ticks_usec() + 1800)
 	var published := 0
 	while not _mesh_output.is_empty():
+		if Time.get_ticks_usec() >= deadline:
+			return
 		var entry: Dictionary = _mesh_output.pop_front()
 		var coordinate: Vector3i = entry["coordinate"]
 		if _dirty.get(coordinate, -1) != entry["revision"] or not wanted.has(coordinate):
@@ -277,6 +286,8 @@ func _collect_meshes(wanted: Dictionary) -> void:
 		published += 1
 		if published >= MESH_BATCH or Time.get_ticks_usec() >= deadline:
 			return
+	if Time.get_ticks_usec() >= deadline:
+		return
 	if _dirty.is_empty():
 		if wanted.is_empty():
 			_mesher = null
