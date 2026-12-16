@@ -114,6 +114,9 @@ func _initialize() -> void:
 		_fail("void inherits a neighboring level but lower ground remains lower")
 		return
 	# Terrain changes alter height, not the horizontal tiling.
+	if not _wall_spans():
+		_fail("frame oblique road crossings only between actual supports")
+		return
 	var no_gates: Array[Dictionary] = []
 	var flat_modules := Walls.plan(outline, no_gates, Rect2i(0, 0, 100, 100), func(_p: Vector2i) -> int: return 20)
 	var stepped_modules := Walls.plan(outline, no_gates, Rect2i(0, 0, 100, 100), func(p: Vector2i) -> int: return 20 if p.x < 35 else 13)
@@ -129,8 +132,12 @@ func _initialize() -> void:
 			_fail("relief must not change horizontal wall geometry")
 			return
 		var pivot: Vector2i = stepped.pivot
-		if stepped.height != (20 if pivot.x < 35 else 13):
-			_fail("each wall module uses its local surface height")
+		var high := false
+		for offset in Walls._core(stepped.kind):
+			var column := pivot + Walls._rotate(offset, stepped.turns)
+			high = high or column.x < 35
+		if stepped.height != (20 if high else 13):
+			_fail("a wall span must clear its highest supporting terrace")
 			return
 		found_lower = found_lower or stepped.height == 13
 		found_upper = found_upper or stepped.height == 20
@@ -380,6 +387,26 @@ func _reserved_approach_profiles() -> bool:
 		return false
 	if roads.columns.has(reserved_point) and roads.columns[reserved_point] != prior[reserved_point]:
 		return false
+	return true
+
+
+func _wall_spans() -> bool:
+	for axis: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+		var modules: Array[Dictionary] = [
+			{"kind": "joint", "pivot": Vector2i.ZERO, "turns": 0, "height": 14},
+			{"kind": "joint", "pivot": axis * 10, "turns": 0, "height": 17}]
+		var gaps := {}
+		var roads := {}
+		for i in range(1, 10):
+			gaps[axis * i] = true
+			roads[axis * i] = {"height": 19 if i == 6 else 15}
+		if not Walls.road_spans(modules, gaps, roads, {axis * 3: true}, 64).is_empty() or gaps.size() != 9:
+			return false
+		if not Walls.road_spans(modules, gaps, roads, {}, 24).is_empty() or gaps.size() != 9:
+			return false
+		var spans := Walls.road_spans(modules, gaps, roads, {}, 64)
+		if spans.size() != 1 or not gaps.is_empty() or spans[0].height != 23 or spans[0].direction != axis:
+			return false
 	return true
 
 

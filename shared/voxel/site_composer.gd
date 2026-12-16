@@ -1,8 +1,12 @@
 extends RefCounted
 
+const Portal = preload("res://shared/voxel/portal_layout.gd")
 const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const JsonFile = preload("res://shared/content_json.gd")
+
+const FORT_SIDE := 32
+const CASTLE_SIDE := 64
 
 var assets: Dictionary = {}
 var placements: Array[Dictionary] = []
@@ -88,3 +92,30 @@ func dungeon(reference: String) -> Dictionary:
 			else:
 				kit["pool" if key == "rooms" else key].append(loaded[path])
 	return kit
+
+
+# Every exterior gate faces north. Its pad provides a continuous stone floor
+# underneath the authored three-wide aisle. The return point is inside it.
+static func valid_entrance(building: Dictionary, side: int) -> bool:
+	if building.is_empty() or not Portal.validate_prefab(building).is_empty():
+		return false
+	var size := Prefab.coordinate(building.size)
+	var anchor := Prefab.coordinate(building.anchor)
+	if size.x != side or size.z != side or anchor != Vector3i(side / 2, 1, side / 2):
+		return false
+	if Prefab.coordinate(building.markers.arrival) != anchor + Vector3i.FORWARD * 2:
+		return false
+	if not building.markers.has("entrance") or Prefab.coordinate(building.markers.entrance) != Vector3i(anchor.x, 1, 0):
+		return false
+	var triggers := 0
+	for cell in building.cells:
+		var point := Prefab.coordinate(cell.position)
+		if cell.voxel == Portal.PORTAL_VOXEL:
+			if point.z != anchor.z or absi(point.x - anchor.x) > 1 or point.y < 1 or point.y > 4:
+				return false
+			triggers += 1
+		if point.z >= anchor.z or absi(point.x - anchor.x) > 1:
+			continue
+		if (point.y == 0 and cell.voxel == Prefab.AIR) or (point.y >= 1 and point.y <= 3 and cell.voxel != Prefab.AIR):
+			return false
+	return triggers == 12

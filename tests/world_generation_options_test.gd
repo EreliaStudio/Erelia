@@ -119,6 +119,15 @@ func _run() -> void:
 
 func _wall_reservations(scenario: Dictionary) -> bool:
 	var overlay = scenario["overlay"]
+	if overlay.wall_metrics.open_perimeter_columns != 0 or overlay.wall_metrics.unframed_road_columns != 0:
+		return false
+	for span in overlay.wall_spans:
+		var point: Vector2i = span.from
+		while point != span.to + span.direction:
+			var coordinate := Vector3i(point.x / Chunk.SIDE, 0, point.y / Chunk.SIDE)
+			if not overlay.patches.get(coordinate, {}).get("reserved", {}).has(point):
+				return false
+			point += span.direction
 	for module in overlay.wall_modules:
 		var pivot := Vector2i(int(module.position[0]), int(module.position[1]))
 		for column in Walls.module_columns(module.kind, pivot, int(module.turns)):

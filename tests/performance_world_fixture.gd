@@ -21,8 +21,8 @@ func _run() -> void:
 		_fail("fixture database")
 		return
 	var world := worlds.world("world-1")
-	if Chunk.point(world.definition.generation["size"]) != Vector3i(4800, 256, 4800) or not world.definition.features["city"] or not world.definition.features["grand_dungeon"]:
-		_fail("reference seed must select the 300 x 300 chunk city world")
+	if Chunk.point(world.definition.generation["size"]) != Vector3i(2400, 256, 2400) or not world.definition.features["city"] or not world.definition.features["grand_dungeon"]:
+		_fail("reference seed must select the 150 x 150 chunk city world")
 		return
 	if OS.get_environment("TEST_PERF_BUILT_CITY") == "1":
 		# Use the actual administrative construction command, including parcel

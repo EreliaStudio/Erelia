@@ -49,7 +49,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	floating = config["generator"] == "floating"
 	_passages = Passages.PlanCache.new() if floating else null
 	if floating:
-		layout.configure(dimensions, config["islands"], seed)
+		layout.configure(dimensions, config["islands"], seed, not config.get("grand_dungeon", "").is_empty(), not config.get("minor_dungeons", []).is_empty())
 		transitions = {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/stone-stair.json"],
 			"voxels/stone-block.json": ["voxels/stone-slope.json", "voxels/stone-stair.json"]}
 		for choices in transitions.values():
@@ -167,6 +167,8 @@ func assemble(root: String, config: Dictionary, previous: String, following: Str
 	var diameter := float(mini(dimensions.x, dimensions.z))
 	if floating:
 		diameter = 2.0 * minf(layout.radii[0].x, layout.radii[0].y)
+	for terrace: Rect2i in layout.entrance_terraces.values():
+		reserved.append(terrace.grow(3))
 	var error := exterior.prepare(root, self, config, reserved)
 	if not error.is_empty():
 		exterior.release_inputs()

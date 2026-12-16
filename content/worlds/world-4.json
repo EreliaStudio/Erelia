@@ -5,9 +5,9 @@
   "seed": "",
   "generator": "floating",
   "size": [
-    4800,
+    2400,
     256,
-    4800
+    2400
   ],
   "biomes": [
     "biomes/forest-region.json"

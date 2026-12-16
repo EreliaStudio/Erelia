@@ -16,6 +16,7 @@ var markers: Dictionary = {}
 var parcels: Dictionary = {}
 var exits: Array[Dictionary] = []
 var wall_modules: Array[Dictionary] = []
+var wall_spans: Array[Dictionary] = []
 var street_links: Array[Dictionary] = []
 var unconnected_lots := 0
 var wall_metrics: Dictionary = {}
@@ -44,6 +45,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	parcels.clear()
 	exits.clear()
 	wall_modules.clear()
+	wall_spans.clear()
 	street_links.clear()
 	unconnected_lots = 0
 	wall_metrics.clear()
@@ -221,6 +223,27 @@ func initial_portal_anchor(terrain: RefCounted, content: Dictionary) -> Dictiona
 	return {"point": endpoint, "obstacles": [hall], "landings": landings, "slopes": slopes}
 
 
+# A parcel can be clear while the only frontage to it is occupied by a
+# lower, immutable portal approach. Check the same street rules before
+# committing to a site near that corridor, on both server and Studio.
+func placement_cost(terrain: RefCounted, fallback: int) -> Callable:
+	var cost := Layout.parcel_cost(terrain, fallback, road_footprint())
+	var proof: Dictionary = terrain.portal_approach_columns
+	if _parcel_levels.is_empty() or proof.is_empty():
+		return cost
+	var sample: Callable = terrain.column_sampler()
+	return func(parcel: Rect2i) -> int:
+		var score := int(cost.call(parcel))
+		if score < 0 or not Layout.intersects_road(parcel.grow(Streets.TERRACED_GAP), proof):
+			return score
+		var levels := _parcel_levels.duplicate()
+		levels[parcel] = clampi(Layout.parcel_elevation(parcel, sample, elevation), 4, _dimensions.y - 1)
+		var lots: Array[Rect2i] = []
+		lots.assign(levels.keys())
+		var plan := Streets.plan(lots, levels, _bounds, sample, proof)
+		return score if plan.unconnected == 0 else -1
+
+
 # The saved road geometry is independent of the current wall generation.
 func road_footprint() -> Dictionary:
 	var result := exterior_roads.duplicate()
@@ -286,24 +309,48 @@ func finish_walls(roads: Dictionary) -> void:
 	corridors.merge(roads, true)
 	# The road and street plan is already committed. Search only for a
 	# better horizontal enclosure; never move its streets or access pads.
-	var best := _wall_plan(outline, routes, corridors)
-	if not best["gaps"].is_empty():
+	var best := _supported_enclosure(outline, routes, corridors)
+	if best.openings > 0:
 		var urban: Dictionary = _pending_enclosure["urban"]
 		for margin: int in [Enclosure.MARGIN, 6, 8, 10, 12, 16, 20, 24, 2, 0]:
 			for phase: Vector2i in [Vector2i.ZERO, Vector2i(5, 0), Vector2i(0, 5), Vector2i(5, 5)]:
 				var candidate := Enclosure.plan(urban, _bounds, _sample, margin, phase)
 				if candidate.is_empty() or candidate == outline or not Walls.clear_of_structures(candidate, _structure_columns):
 					continue
-				var plan := _wall_plan(candidate, routes, corridors)
-				if plan["gaps"].size() < best["gaps"].size():
+				var plan := _supported_enclosure(candidate, routes, corridors)
+				# Prefer a continuous wall, then the narrowest remaining spans.
+				if plan.gaps.size() < best.gaps.size() or (plan.gaps.size() == best.gaps.size() and plan.openings < best.openings):
 					best = plan
 					outline = candidate
-				if best["gaps"].is_empty():
+				if best.openings == 0:
 					break
-			if best["gaps"].is_empty():
+			if best.openings == 0:
 				break
+		# On compact islands the 11-cell hull grid can push an entire wall
+		# into a dungeon or its landing. Try tight, unquantized bounds
+		# only if every rope outline still has unsupported openings.
+		if not best.gaps.is_empty():
+			var box := Rect2i(urban.keys()[0], Vector2i.ONE)
+			for point: Vector2i in urban:
+				box = box.merge(Rect2i(point, Vector2i.ONE))
+			for margin: int in [4, 3, 2, 1, 5, 6, 8]:
+				var area := box.grow(margin)
+				if not _bounds.grow(-3).encloses(area) or area.get_area() > Enclosure.MAX_AREA:
+					continue
+				var candidate := {}
+				for z in range(area.position.y, area.end.y):
+					for x in range(area.position.x, area.end.x):
+						candidate[Vector2i(x, z)] = true
+				var plan := _supported_enclosure(candidate, routes, corridors)
+				if plan.gaps.size() < best.gaps.size():
+					best = plan
+					outline = candidate
+				if best.gaps.is_empty():
+					break
 	var modules: Array[Dictionary] = best["modules"]
 	var gaps: Dictionary = best["gaps"]
+	var spans: Array[Dictionary] = best.spans
+	wall_metrics["road_spans"] = spans.size()
 	var gates: Dictionary = {}
 	for module in modules:
 		if module["kind"] == "gate":
@@ -332,11 +379,21 @@ func finish_walls(roads: Dictionary) -> void:
 		exits.append({"position": [point.x, int(route.get("elevation", elevation)), point.y], "direction": [direction.x, direction.y], "length": route["length"], "target": route["target"], "style": route["style"], "gate_planned": gates.has(point)})
 	if _pending_enclosure["include_walls"]:
 		_walls(_pending_enclosure["content"], int(_pending_enclosure["level"]), str(_pending_enclosure["seed"]), modules, corridors)
+		wall_spans = spans
+		for span in spans:
+			_span(span)
 		if not gaps.is_empty():
 			push_warning("Town wall has %d uncovered perimeter columns (%d reserved road columns); roads remain unobstructed." % [gaps.size(), unframed])
 	_pending_enclosure.clear()
 	_compile_columns()
 	_sample = Callable()
+
+
+func _supported_enclosure(outline: Dictionary, routes: Array[Dictionary], corridors: Dictionary) -> Dictionary:
+	var plan := _wall_plan(outline, routes, corridors)
+	plan["openings"] = plan.gaps.size()
+	plan["spans"] = Walls.road_spans(plan.modules, plan.gaps, corridors, _structure_columns, _dimensions.y)
+	return plan
 
 
 func _wall_plan(outline: Dictionary, routes: Array[Dictionary], corridors: Dictionary) -> Dictionary:
@@ -446,11 +503,29 @@ func _walls(content: Dictionary, level: int, seed: String, modules: Array[Dictio
 				if kind != "gate" or point.y < int(corridors[column]["height"]) + 4:
 					continue
 			var code := 0 if cell["voxel"] == Prefab.AIR else int(_codes[cell["voxel"]]) + int(cell["orientation"])
-			# The initial wall representation only supports actual void.
-			# Adjacent modules may step abruptly to their own ground height.
 			if code != 0 and point.y == height and not corridors.has(column):
 				_wall_support(column, height, stone)
 			_cell(point, code)
+
+
+func _span(span: Dictionary) -> void:
+	var stone: int = _codes["voxels/stone-block.json"]
+	var wood: int = _codes["voxels/wood-block.json"]
+	var start: Vector2i = span.from
+	var end: Vector2i = span.to
+	var axis: Vector2i = span.direction
+	var height: int = span.height
+	for point: Vector2i in [start, end]:
+		var base: int = span.left_base if point == start else span.right_base
+		for y in range(base, height):
+			_cell(Vector3i(point.x, y, point.y), stone)
+	var point := start
+	while point != end + axis:
+		_wall_columns[point] = true
+		_cell(Vector3i(point.x, height, point.y), stone)
+		if (point.x + point.y - start.x - start.y) % 2 == 0:
+			_cell(Vector3i(point.x, height + 1, point.y), wood)
+		point += axis
 
 
 func _reserve_area(area: Rect2i) -> void:
@@ -467,13 +542,18 @@ func prefab_exclusion_columns() -> Dictionary:
 
 
 func _wall_support(column: Vector2i, height: int, stone: int) -> void:
+	# Buttress every solid base cell down to the actual local surface.
+	# Replace the partial top voxel on a natural slope to avoid a wedge of air.
 	var natural: Dictionary = _sample.call(column.x, column.y)
 	var ground := int(natural["height"])
-	if ground <= 0 and not _columns.has(column) and not _access_columns.has(column):
-		# A four-voxel platform continues the wall above the void.
-		for y in range(maxi(0, height - 4), height):
-			_cell(Vector3i(column.x, y, column.y), stone)
-
+	if _columns.has(column):
+		ground = int(_columns[column]["height"])
+	elif ground <= 0:
+		ground = maxi(0, height - 4)
+	elif natural.has("transition"):
+		ground -= 1
+	for y in range(ground, height):
+		_cell(Vector3i(column.x, y, column.y), stone)
 
 
 func _build_access(route: Dictionary) -> void:

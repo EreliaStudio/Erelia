@@ -5,6 +5,7 @@ const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Dungeon = preload("res://shared/voxel/dungeon_layout.gd")
 const Allocation = preload("res://shared/voxel/dungeon_allocation.gd")
 const Search = preload("res://shared/voxel/site_search.gd")
+const MAX_FOUNDATION_DELTA := 12
 const SURFACE_BUDGET := 65536
 const Composer = preload("res://shared/voxel/site_composer.gd")
 const Portal = preload("res://shared/voxel/portal_layout.gd")
@@ -90,14 +91,35 @@ func finish(terrain: RefCounted, config: Dictionary) -> String:
 	var gate := _composer.asset("prefabs/dungeon-gate.json") if not definitions.is_empty() else {}
 	if not definitions.is_empty() and (gate.is_empty() or not Portal.validate_prefab(gate).is_empty() or Prefab.coordinate(gate.size) != Vector3i.ONE * Room.SIDE or Prefab.coordinate(gate.anchor) != Vector3i(3, 1, 3)):
 		return "Dungeon gate must fit the authored seven-voxel unit and have a valid arrival."
-	for i in range(definitions.size()):
-		var id := "dungeon-%d" % i if i < config["minor_dungeons"].size() else "grand"
-		var site := _place(id, (i + 1) % _centers.size(), Portal._footprint(gate, Vector2i.ZERO, 0), Prefab.coordinate(gate.size).y)
+	# Reserve the most constrained parcel first, but preserve dungeon order
+	# for event replay, interior allocation and the portal table.
+	var order := range(definitions.size())
+	if not config.get("grand_dungeon", "").is_empty():
+		order.push_front(order.pop_back())
+	for i: int in order:
+		var grand: bool = i == config["minor_dungeons"].size()
+		var id := "grand" if grand else "dungeon-%d" % i
+		var reference := "prefabs/dungeon-castle.json" if grand else "prefabs/dungeon-fort.json"
+		var building := _composer.asset(reference)
+		if not Composer.valid_entrance(building, Composer.CASTLE_SIDE if grand else Composer.FORT_SIDE):
+			return "Invalid dungeon entrance or obstructed courtyard: " + reference
+		var footprint := Portal._footprint(building, Vector2i.ZERO, 0)
+		var height := Prefab.coordinate(building.size).y
+		var site: Dictionary = {}
+		if terrain.layout.entrance_terraces.has(id):
+			var terrace: Rect2i = terrain.layout.entrance_terraces[id]
+			reserved.erase(terrace.grow(3))
+			site = _candidate(id, island(terrace.get_center()), footprint, height, -1, terrace.get_center())
+		if site.is_empty():
+			site = _place(id, (i + 1) % _centers.size(), footprint, height)
 		if site.is_empty():
 			return issues.back()
-		entrances.append({"site": site, "definition": definitions[i]})
+		site["prefab"] = reference
+		entrances.append({"site": sites.pop_back(), "definition": definitions[i], "building": building, "index": i})
+	entrances.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.index < b.index)
 	for entry in entrances:
-		var error := _dungeon(entry["site"], entry["definition"])
+		sites.append(entry.site)
+		var error := _dungeon(entry["site"], entry["definition"], entry["building"])
 		if not error.is_empty():
 			return error
 	# Keep the existing camp/dungeon/airport iteration order for event replay.
@@ -156,20 +178,22 @@ func _compile(codes: Dictionary) -> void:
 	if not _pads.is_empty():
 		patches = Overlay.compile(_pads, codes, "voxels/stone-block.json")
 	var surface_placements: Array[Dictionary] = []
+	var interiors: Array[Dictionary] = []
 	for placement in _composer.placements:
-		if not placement.get("dungeon_interior", false):
+		if placement.get("dungeon_interior", false):
+			interiors.append(placement)
+		else:
 			surface_placements.append(placement)
-	surface_patches = patches.duplicate(true)
+	surface_patches = patches
 	var surface_cells := Portal.patches(surface_placements, {}, codes)
 	for coordinate in surface_cells:
 		if not surface_patches.has(coordinate):
 			surface_patches[coordinate] = {}
 		surface_patches[coordinate].merge(surface_cells[coordinate], true)
-	var cells := Portal.patches(_composer.placements, {}, codes)
-	for coordinate in cells:
-		if not patches.has(coordinate):
-			patches[coordinate] = {}
-		patches[coordinate].merge(cells[coordinate], true)
+	# Interior allocations occupy disjoint chunks beyond the overworld.
+	# Share the compiled exterior edits instead of stamping large courtyards twice.
+	patches = surface_patches.duplicate()
+	patches.merge(Portal.patches(interiors, {}, codes))
 	release_inputs()
 
 
@@ -225,12 +249,22 @@ func _candidate(id: String, index: int, footprint: Rect2i, height: int, toward: 
 	var area := Rect2i(p + footprint.position, footprint.size)
 	if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(3)) or Portal._intersects(area.grow(_spacing if toward < 0 else 3), reserved):
 		return {}
-	if _intersects_approach(area.grow(3)) or island(p) != index:
+	if island(p) != index:
 		return {}
-	var h := int(_base.call(p.x, p.y)["height"])
 	var access_radius := 2 if toward >= 0 else 1
 	var access := Vector2i(p.x, area.position.y - access_radius - 1)
-	if h < 2 or h + height - 1 >= _size.y or not _supported(area, h, _base, access, access_radius, index) or not _supported(area, h, _sample, access, access_radius, index):
+	var entrance := footprint.size.x >= Composer.FORT_SIDE
+	var level_at := access if entrance else p
+	var h := int(_base.call(level_at.x, level_at.y)["height"])
+	if h < 2 or h + height - 1 > _size.y:
+		return {}
+	if entrance:
+		# Reject cliff edges before examining every column of a large parcel.
+		for corner in [area.position, area.end - Vector2i.ONE, Vector2i(area.position.x, area.end.y - 1), Vector2i(area.end.x - 1, area.position.y), p]:
+			var column: Dictionary = _base.call(corner.x, corner.y)
+			if int(column.height) <= int(column.bottom) or int(column.bottom) >= h or absi(int(column.height) - h) > MAX_FOUNDATION_DELTA:
+				return {}
+	if _intersects_approach(area.grow(3)) or not _supported(area, h, _base, access, access_radius, index) or not _supported(area, h, _sample, access, access_radius, index):
 		return {}
 	for z in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
@@ -255,11 +289,7 @@ func _intersects_approach(area: Rect2i) -> bool:
 
 
 func _supported(area: Rect2i, h: int, sample: Callable, access: Vector2i, radius: int, index: int) -> bool:
-	for z in range(area.position.y, area.end.y):
-		for x in range(area.position.x, area.end.x):
-			var c: Dictionary = sample.call(x, z)
-			if island(Vector2i(x, z)) != index or int(c["height"]) <= int(c["bottom"]) or int(c["bottom"]) >= h or absi(int(c["height"]) - h) > 3:
-				return false
+	var limit := MAX_FOUNDATION_DELTA if area.size.x >= Composer.FORT_SIDE else 3
 	var pad := Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1))
 	if not Rect2i(0, 0, _size.x, _size.z).encloses(pad) or Portal._intersects(pad, reserved):
 		return false
@@ -268,16 +298,19 @@ func _supported(area: Rect2i, h: int, sample: Callable, access: Vector2i, radius
 			var column: Dictionary = sample.call(x, z)
 			if island(Vector2i(x, z)) != index or int(column["height"]) != h or int(column["bottom"]) >= h or column.has("transition") or column.get("passage", false):
 				return false
+	for z in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var c: Dictionary = sample.call(x, z)
+			if island(Vector2i(x, z)) != index or int(c["height"]) <= int(c["bottom"]) or int(c["bottom"]) >= h or absi(int(c["height"]) - h) > limit:
+				return false
 	return true
 
 
-func _dungeon(site: Dictionary, reference: String) -> String:
+func _dungeon(site: Dictionary, reference: String, building: Dictionary) -> String:
 	var kit := _composer.dungeon(reference)
 	if kit.has("error"):
 		return kit.error
 	var gate := _composer.asset("prefabs/dungeon-gate.json")
-	if gate.is_empty() or not Portal.validate_prefab(gate).is_empty():
-		return "Invalid dungeon gate."
 	var plan: Dictionary = {}
 	var selected: Dictionary = {}
 	var failures: Array[String] = []
@@ -310,8 +343,10 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var arrival := Prefab.coordinate(gate.markers.arrival) - Prefab.coordinate(gate.anchor)
 	# The island approach points north. The first corridor runs east.
 	var inside := Vector3(start + Prefab.rotate(arrival, 3)) + Vector3(0.5, 0, 0.5)
-	var returning := Vector3(outside + arrival) + Vector3(0.5, 0, 0.5)
-	_gate(site.id + "-in", gate, outside, 0, inside)
+	var courtyard := Prefab.coordinate(building.markers.arrival) - Prefab.coordinate(building.anchor)
+	var returning := Vector3(outside + courtyard) + Vector3(0.5, 0, 0.5)
+	site["marker"] = returning
+	_gate(site.id + "-in", building, outside, 0, inside)
 	var interior_start := _composer.placements.size()
 	_gate(site.id + "-out", gate, start, 3, returning)
 	site["interior"] = area

@@ -19,7 +19,7 @@ parser.add_argument("--players", type=int, default=10, choices=(1, 4, 10, 20))
 parser.add_argument("--seconds", type=int, default=10)
 parser.add_argument("--generated", action="store_true", help="Use the installed procedural world policy")
 parser.add_argument("--dispersed", action="store_true", help="Preseed widely separated positions in the selected fixture")
-parser.add_argument("--built-city", action="store_true", help="Construct the 300 x 300 reference city at level 2 before load")
+parser.add_argument("--built-city", action="store_true", help="Construct the 150 x 150 reference city at level 2 before load")
 parser.add_argument("--server", help="Optional packaged Linux server executable")
 parser.add_argument("--prediction-rtt-ms", type=int, help="Run the real exploration view through an ordered TCP delay proxy")
 parser.add_argument("--jitter-ms", type=int, default=0, help="Maximum seeded per-direction delay variation")
@@ -130,8 +130,8 @@ with tempfile.TemporaryDirectory() as work:
             with sqlite3.connect(env["ERELIA_WORLD_STATE"]) as db:
                 plan = json.loads(db.execute("SELECT data FROM floor_plan WHERE singleton=1").fetchone()[0])
             first = plan["worlds"][0]
-            if first["definition"]["size"] != [4800, 256, 4800] or not first["features"]["city"]:
-                raise RuntimeError("Generated fixture is not the selected 300 x 300 city world")
+            if first["definition"]["size"] != [2400, 256, 2400] or not first["features"]["city"]:
+                raise RuntimeError("Generated fixture is not the selected 150 x 150 city world")
             print("REFERENCE_WORLD", json.dumps({"name": first["name"], "size_voxels": first["definition"]["size"], "features": first["features"], "built_city": args.built_city}))
         if args.dispersed and not args.generated:
             with sqlite3.connect(env["ERELIA_WORLD_STATE"]) as db:

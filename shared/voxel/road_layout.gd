@@ -12,7 +12,16 @@ var dimensions: Vector2i
 var stride: int
 var grid: Vector2i
 var heights := PackedInt32Array()
-var _graph := AStar2D.new()
+# Use horizontal distance plus absolute elevation change in either direction.
+# AStar2D's Euclidean estimate remains a lower bound for these costs.
+class TerrainGraph extends AStar2D:
+	var elevations := PackedInt32Array()
+
+	func _compute_cost(from: int, to: int) -> float:
+		return get_point_position(from).distance_to(get_point_position(to)) + 5.0 * absi(elevations[to] - elevations[from])
+
+
+var _graph := TerrainGraph.new()
 
 
 func configure(size: Vector3i, sample: Callable) -> String:
@@ -31,7 +40,8 @@ func configure(size: Vector3i, sample: Callable) -> String:
 			var cell := Vector2i(x, z)
 			heights[_index(cell)] = _height(sample, center(cell), size.y)
 	# Weights prefer quiet contours over highly varying neighborhoods.
-	# A fixed row-major insertion and cardinal order make ties repeatable.
+	# A fixed row-major insertion and edge order make ties repeatable.
+	_graph.elevations = heights
 	for z in range(grid.y):
 		for x in range(grid.x):
 			var cell := Vector2i(x, z)
@@ -49,10 +59,13 @@ func configure(size: Vector3i, sample: Callable) -> String:
 			var cell := Vector2i(x, z)
 			if height_at(cell) <= 0:
 				continue
-			for direction: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+			for direction: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i(1, 1), Vector2i(-1, 1)]:
 				var adjacent := cell + direction
 				if height_at(adjacent) <= 0:
 					continue
+				if direction.x != 0 and direction.y != 0:
+					if height_at(cell + Vector2i(direction.x, 0)) <= 0 or height_at(cell + Vector2i(0, direction.y)) <= 0:
+						continue
 				if _edge_supported(cell, adjacent, sample, size.y):
 					_graph.connect_points(_index(cell), _index(adjacent))
 	return ""
@@ -90,8 +103,11 @@ func _edge_supported(a: Vector2i, b: Vector2i, sample: Callable, ceiling: int) -
 		return false
 	# Screen for broad void crossings without sampling the whole world at
 	# voxel resolution. A sub-grid gap can still exist; refinement is mandatory.
-	for i in range(1, 4):
-		var point := Vector2i(Vector2(start).lerp(Vector2(finish), float(i) / 4.0).round())
+	# Two samples on cardinal edges, one on diagonals. This keeps the
+	# original budget of six intermediate samples per grid point.
+	var divisions := 2 if a.x != b.x and a.y != b.y else 3
+	for i in range(1, divisions):
+		var point := Vector2i(Vector2(start).lerp(Vector2(finish), float(i) / divisions).round())
 		if _height(sample, point, ceiling) <= 0:
 			return false
 	return true

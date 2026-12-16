@@ -44,7 +44,7 @@ dungeon traversal, portal transitions, city construction under concurrent
 load, or server restart; existing feature integrations remain mandatory.
 
 The `--generated` deterministic seed selects Wild Coast (world-4 template)
-as the first city floor: size 4800 × 256 × 4800 voxels, or 300 × 300 chunks,
+as the first city floor with 2400 × 256 × 2400 voxels, or 150 × 150 chunks,
 12 camps, four minor and one major dungeon, terrain relief, vegetation and
 progression portal. `--built-city` uses the real administrative construction
 command in a temporary setup database to construct the hall, forge, workshop

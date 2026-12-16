@@ -47,7 +47,9 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 				_landings[access + Vector2i(x, z)] = int(arrival.y)
 		if portal["id"] == "backward":
 			start = access
-		elif unlocked or not events.is_empty() or not camps.is_empty():
+		elif portal["id"] == "forward":
+			# Reserve the same trunk before unlock even without camps. A later
+			# town gate can otherwise choose a different junction on replay.
 			finish = access
 	for site in terrain.exterior.sites:
 		_reserved.append(site["footprint"])

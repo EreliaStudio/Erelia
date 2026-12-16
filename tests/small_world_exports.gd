@@ -55,6 +55,9 @@ func _run() -> void:
 		panel._seed.text = item["seed"]
 		panel._relief.value = item["relief"]
 		panel._city_enabled.button_pressed = item["city"]
+		# The smallest preview has no room for a 64-wide parcel outside spawn.
+		panel._grand_dungeon.button_pressed = size.x > 8
+		panel._dungeons.value = 0 if size.x == 8 else 1
 		var scenario := panel._compose_selected()
 		if scenario.has("error"):
 			_fail(str(item["id"]) + ": " + str(scenario["error"]))

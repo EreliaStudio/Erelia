@@ -24,9 +24,9 @@ static func route_geometry(route: Dictionary, columns: Dictionary) -> bool:
 		var from: Vector2i = centers[index - 1]
 		var to: Vector2i = centers[index]
 		var delta := to - from
-		if delta == Vector2i.ZERO or (delta.x != 0 and delta.y != 0):
+		if delta == Vector2i.ZERO or (delta.length_squared() > 2 and delta.x != 0 and delta.y != 0):
 			return false
-		var length := absi(delta.x) + absi(delta.y)
+		var length := maxi(absi(delta.x), absi(delta.y))
 		var height := int(columns[from]["height"])
 		var difference := int(columns[to]["height"]) - height
 		if length == 1:

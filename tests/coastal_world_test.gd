@@ -58,8 +58,8 @@ func _run() -> void:
 		return
 	var terrain = actual.store.terrain
 	var sites = terrain.exterior
-	if terrain.dimensions != Vector3i(4800, 256, 4800) or not actual.store.chunks.is_empty():
-		_fail("expected metadata only for 300 by 300 chunks")
+	if terrain.dimensions != Vector3i(2400, 256, 2400) or not actual.store.chunks.is_empty():
+		_fail("expected metadata only for 150 by 150 chunks")
 		return
 	if terrain.seed != preview.seed or sites.sites != preview.terrain.exterior.sites or sites.links != preview.terrain.exterior.links or not _same_portal_geometry(terrain.portals, preview.terrain.portals) or terrain.portal_approach_columns != preview.terrain.portal_approach_columns or terrain.portal_approach_routes != preview.terrain.portal_approach_routes:
 		_fail("server and Studio disagree")
@@ -71,7 +71,7 @@ func _run() -> void:
 		_fail("new server must publish camp roads without completion")
 		return
 	if not _portal_access(preview):
-		_fail("progression portal blocked in final town and road chunks")
+		_fail("blocked portal or unsupported wall in final chunks")
 		return
 	if not _road_network(preview):
 		_fail("incomplete or disconnected coastal road network")
@@ -198,7 +198,7 @@ func _permanent_growth(store: RefCounted, worlds: Registry, path: String, conten
 	if hall.has_area() and Example.Layout.intersects_road(hall, previous.exterior_roads):
 		return false
 	for stage in [["guild-hall", 1], ["forge", 1], ["guild-hall", 2], ["workshop", 1], ["mage-tower", 1], ["forge", 2], ["workshop", 2], ["mage-tower", 2]]:
-		var cost := Example.Layout.parcel_cost(terrain, previous.elevation, previous.road_footprint())
+		var cost := previous.placement_cost(terrain, previous.elevation)
 		var candidate := Example.State.set_level(state, content["data"], hall, bounds, stage[0], stage[1], cost, Example.Streets.TERRACED_GAP)
 		if candidate.has("error"):
 			print("GROWTH_FAILED ", stage, " ", candidate)
@@ -216,6 +216,7 @@ func _permanent_growth(store: RefCounted, worlds: Registry, path: String, conten
 			print("GROWTH_CHANGED ", stage)
 			return false
 		if next.unconnected_lots != 0:
+			print("GROWTH_UNCONNECTED ", stage, " ", next.unconnected_lots)
 			return false
 		for id in next.parcels:
 			if not previous.parcels.has(id):
@@ -241,7 +242,10 @@ func _permanent_growth(store: RefCounted, worlds: Registry, path: String, conten
 	rebuilt.compose(terrain, content, saved.city_state, true, true)
 	var roads := Example.Roads.new()
 	roads.build(terrain, rebuilt, saved.completed, saved.exit_open)
-	return roads.issues.is_empty() and rebuilt.exterior_roads == active.exterior_roads and rebuilt.exterior_access_profiles() == active.exterior_access_profiles() and rebuilt.road_snapshot == active.road_snapshot
+	if not roads.issues.is_empty():
+		print("GROWTH_RESTORE_FAILED ", roads.issues)
+		return false
+	return rebuilt.exterior_roads == active.exterior_roads and rebuilt.exterior_access_profiles() == active.exterior_access_profiles() and rebuilt.road_snapshot == active.road_snapshot
 
 
 func _progression_roads(terrain: RefCounted, roads: RefCounted, completed: Array) -> bool:
@@ -419,6 +423,42 @@ func _portal_access(preview: Dictionary) -> bool:
 			var base: int = terrain.codes["voxels/portal.json"]
 			if code < base or code >= base + 8:
 				return false
+	for site in terrain.exterior.sites:
+		if not site.has("interior"):
+			continue
+		var side := 64 if site.id == "grand" else 32
+		var center: Vector3i = site.origin
+		if site.footprint != Rect2i(Vector2i(center.x, center.z) - Vector2i.ONE * (side / 2), Vector2i.ONE * side):
+			return false
+		# Inspect the actual chunk edits from the road through the gatehouse
+		# to the trigger. This also covers the return landing inside the court.
+		if site.marker != Vector3(center) + Vector3(0.5, 0, -1.5):
+			return false
+		for z in range(site.access.y, center.z):
+			for x in range(center.x - 1, center.x + 2):
+				var point := Vector3i(x, center.y, z)
+				if int(cell.call(point + Vector3i.DOWN)) == 0 or int(cell.call(point)) != 0 or int(cell.call(point + Vector3i.UP)) != 0:
+					print("Blocked dungeon approach at ", point)
+					return false
+		for dx in range(-1, 2):
+			for y in range(4):
+				if int(cell.call(center + Vector3i(dx, y, 0))) != terrain.codes["voxels/portal.json"]:
+					return false
+	var metrics: Dictionary = overlay.wall_metrics
+	if metrics.get("open_perimeter_columns", -1) != 0 or metrics.get("unframed_road_columns", -1) != 0 or overlay.wall_modules.is_empty():
+		print("Incomplete wall ", metrics)
+		return false
+	for span in overlay.wall_spans:
+		var point: Vector2i = span.from
+		while point != span.to + span.direction:
+			if int(cell.call(Vector3i(point.x, span.height, point.y))) == 0:
+				return false
+			if preview.roads.columns.has(point):
+				var grade: int = preview.roads.columns[point].height
+				for y in range(grade, grade + 4):
+					if int(cell.call(Vector3i(point.x, y, point.y))) != 0:
+						return false
+			point += span.direction
 	return true
 
 

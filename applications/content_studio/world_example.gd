@@ -41,6 +41,15 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 	# First-floor previews must use the server floor ID, even when the
 	# selected generation template has a different ID.
 	var floor_id: String = "world-1" if options.get("role", -1) == 0 else config["id"]
+	config = config.duplicate(true)
+	config["camps"] = int(options.get("camps", config.get("camps", 0)))
+	if options.has("dungeons"):
+		var pool: Array = config["minor_dungeons"]
+		config["minor_dungeons"] = []
+		for i in range(int(options["dungeons"])):
+			config["minor_dungeons"].append("dungeons/ruins.json" if pool.is_empty() else pool[i % pool.size()])
+	if not options.get("grand_dungeon", true):
+		config["grand_dungeon"] = ""
 	var world := WorldDefinition.new(floor_id, config["name"], server_seed, config)
 	var terrain := Terrain.new()
 	var error := terrain.configure(root, config, world.seed, catalog)
@@ -82,7 +91,7 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 		var previous := Overlay.new()
 		previous.compose(terrain, content, state, bool(options.get("walls", true)), true)
 		_assemble(options, terrain, previous, state, catalog)
-		cost = Layout.parcel_cost(terrain, elevation, previous.road_footprint())
+		cost = previous.placement_cost(terrain, elevation)
 		var candidate := State.set_level(state, content["data"], hall, bounds, id, level, cost, Streets.TERRACED_GAP if terrain.floating else 4)
 		if candidate.has("state"):
 			candidate["state"]["road_history"] = previous.growth_history()
@@ -94,13 +103,6 @@ static func compose(root: String, config: Dictionary, server_seed: String, level
 
 
 static func _place_sites(root: String, config: Dictionary, options: Dictionary, terrain: Terrain) -> String:
-	var settings := config.duplicate(true)
-	settings["camps"] = int(options.get("camps", config.get("camps", 0)))
-	if options.has("dungeons"):
-		var pool: Array = config["minor_dungeons"]
-		settings["minor_dungeons"] = []
-		for i in range(int(options["dungeons"])):
-			settings["minor_dungeons"].append("dungeons/ruins.json" if pool.is_empty() else pool[i % pool.size()])
 	var role := int(options.get("role", 1))
 	var city := bool(options.get("city", true))
 	var anchor: Dictionary = {}
@@ -111,7 +113,7 @@ static func _place_sites(root: String, config: Dictionary, options: Dictionary, 
 		anchor = Overlay.new().initial_portal_anchor(terrain, content)
 		if anchor.has("error"):
 			return str(anchor["error"])
-	return terrain.assemble(root, settings, "" if role == 0 else "previous", "" if role == 2 else "next", city, options.get("portals", true), anchor)
+	return terrain.assemble(root, config, "" if role == 0 else "previous", "" if role == 2 else "next", city, options.get("portals", true), anchor)
 
 
 static func _assemble(options: Dictionary, terrain: Terrain, overlay: Overlay, state: Dictionary, catalog: Dictionary) -> Dictionary:

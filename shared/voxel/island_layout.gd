@@ -10,6 +10,7 @@ const CAPES := [
 	Vector4(0.73, -0.34, 0.21, 0.23), Vector4(0.25, 0.54, 0.27, 0.41),
 	Vector4(-0.51, 0.29, 0.41, 0.19), Vector4(0.13, -0.51, 0.16, 0.28)]
 var _coastal := false
+var entrance_terraces: Dictionary[String, Rect2i] = {}
 var _turns: Array[float] = []
 var dimensions: Vector3i
 var settings: Dictionary
@@ -18,10 +19,11 @@ var centers: Array[Vector2] = []
 var radii: Array[Vector2] = []
 
 
-func configure(size: Vector3i, config: Dictionary, world_seed: String) -> void:
+func configure(size: Vector3i, config: Dictionary, world_seed: String, has_castle: bool = false, has_fort: bool = false) -> void:
 	dimensions = size
 	settings = config.duplicate(true)
 	seed = world_seed
+	entrance_terraces.clear()
 	_coastal = settings.get("outline", "") == "coastal"
 	_turns.clear()
 	centers.clear()
@@ -39,6 +41,33 @@ func configure(size: Vector3i, config: Dictionary, world_seed: String) -> void:
 			radii.append(tile * 0.43)
 		else:
 			radii.append(tile * (0.32 + Generator._sample(seed + ":island-size", x, z) * 0.035))
+
+	# On compact islands the town can occupy almost all contiguous land.
+	# Shape a headland before sampling so the required buildings have solid
+	# ground outside the town. Both parcels still pass full site validation.
+	if not _coastal and minf(radii[0].x, radii[0].y) < 120.0:
+		if has_castle:
+			var island := centers.size() - 1
+			var offset := 52 if island == 0 else 8
+			_terrace("grand", Vector2i(centers[island]) + Vector2i(-32, offset), 64)
+		if has_fort:
+			var island := mini(1, centers.size() - 1)
+			var offset := Vector2i(60, -16) if island == 0 else Vector2i(-16, -45)
+			_terrace("dungeon-0", Vector2i(centers[island]) + offset, 32)
+
+
+func _terrace(id: String, start: Vector2i, side: int) -> void:
+	var parcel := Rect2i(start, Vector2i.ONE * side)
+	if Rect2i(0, 0, dimensions.x, dimensions.z).encloses(parcel.grow(3)):
+		entrance_terraces[id] = parcel
+
+
+func _terrace_weight(x: int, z: int) -> float:
+	var weight := 0.0
+	for parcel: Rect2i in entrance_terraces.values():
+		var delta := (Vector2i(x, z) - parcel.get_center()).abs() - parcel.size / 2 + Vector2i(8, 8)
+		weight = maxf(weight, 1.0 - smoothstep(13.0, 28.0, Vector2(delta.max(Vector2i.ZERO)).length()))
+	return weight
 
 
 func _scale() -> float:
@@ -58,7 +87,7 @@ func context() -> Dictionary:
 func footprint(noise: FastNoiseLite, x: int, z: int) -> float:
 	if x < 0 or z < 0 or x >= dimensions.x or z >= dimensions.z:
 		return 0.0
-	var strength := 0.0
+	var strength := 0.0 if entrance_terraces.is_empty() else _terrace_weight(x, z) * 0.65
 	for i in range(centers.size()):
 		var offset := (Vector2(x + 0.5, z + 0.5) - centers[i]) / radii[i]
 		if _coastal:
@@ -123,6 +152,8 @@ func sample(graph: Dictionary, contexts: Dictionary, noise: Dictionary, x: int, 
 	var spawn_altitude := float(settings["altitude"])
 	var maximum_delta := maxf(3.0, (spawn_distance - clearing_radius) * 0.375)
 	height = clampf(height, spawn_altitude - maximum_delta, spawn_altitude + maximum_delta)
+	if not entrance_terraces.is_empty():
+		height = lerpf(height, spawn_altitude, _terrace_weight(x, z))
 	var thickness := maxi(2, roundi(float(settings["depth"]) * pow(strength, 0.65) * (0.85 + 0.15 * underside.get_noise_2d(x, z))))
 	# Quantize the surface relative to the configured altitude. All natural
 	# plateaus differ by a multiple of three voxels; the underside stays irregular.

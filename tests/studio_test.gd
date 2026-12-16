@@ -32,7 +32,7 @@ func _run() -> void:
 	var generation := studio._world_generation
 	generation._templates.select(3)
 	generation._template_changed(3)
-	if generation._size_preset.get_selected_id() != 300 or generation._camps.value != 12 or generation._dungeons.value != 4:
+	if generation._size_preset.get_selected_id() != 150 or generation._camps.value != 12 or generation._dungeons.value != 4:
 		_fail("coastal generation defaults")
 		return
 	print("STUDIO_WORLD_PREVIEW_START")

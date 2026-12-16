@@ -75,8 +75,8 @@ func _progression(fixture: Dictionary, catalog: Dictionary) -> String:
 			state["road_history"] = walled.growth_history()
 			open_state["road_history"] = open_town.growth_history()
 			var elevation := clampi(int(spawn.y), 4, terrain.dimensions.y - 1)
-			var next := State.set_level(state, content["data"], hall, bounds, stage["id"], stage["level"], Layout.parcel_cost(terrain, elevation, walled.road_footprint()), Streets.TERRACED_GAP)
-			var next_open := State.set_level(open_state, content["data"], hall, bounds, stage["id"], stage["level"], Layout.parcel_cost(terrain, elevation, open_town.road_footprint()), Streets.TERRACED_GAP)
+			var next := State.set_level(state, content["data"], hall, bounds, stage["id"], stage["level"], walled.placement_cost(terrain, elevation), Streets.TERRACED_GAP)
+			var next_open := State.set_level(open_state, content["data"], hall, bounds, stage["id"], stage["level"], open_town.placement_cost(terrain, elevation), Streets.TERRACED_GAP)
 			if next.has("error") or next_open.has("error"):
 				return "progression fixture could not construct " + str(stage) + ": " + str(next.get("error", next_open.get("error", "")))
 			state = next["state"]
@@ -145,16 +145,29 @@ func _compare_layout(walled: Overlay, open_town: Overlay) -> String:
 
 func _compare_voxels(terrain: Terrain, content: Dictionary, walled: Overlay, open_town: Overlay, natural_chunks: Dictionary, sampler: Callable) -> String:
 	# Derive the permitted edit coordinates from authored modules, not from
-	# the observed diff. Include explicit air and foundations over actual void.
+	# the observed diff. Check every foundation from below the authored base to the local terrain.
 	var allowed: Dictionary = {}
 	for module in walled.wall_modules:
 		var origin := Vector3i(int(module["position"][0]), int(module["elevation"]), int(module["position"][1]))
 		for cell in Prefab.placement(content["prefabs"][module["prefab"]], origin, int(module["turns"])):
 			var point := Prefab.coordinate(cell["position"])
 			_allow_cell(allowed, point, terrain.dimensions)
-			if cell["voxel"] != Prefab.AIR and point.y == origin.y and int(sampler.call(point.x, point.z)["height"]) <= 0:
-				for y in range(maxi(0, origin.y - 4), origin.y):
-					_allow_cell(allowed, Vector3i(point.x, y, point.z), terrain.dimensions)
+			if cell["voxel"] == Prefab.AIR or point.y != origin.y:
+				continue
+			var sample: Dictionary = sampler.call(point.x, point.z)
+			var ground := open_town.surface_at(point.x, point.z, int(sample.height))
+			if ground <= 0:
+				ground = maxi(0, origin.y - 4)
+			elif sample.has("transition") and not open_town._columns.has(Vector2i(point.x, point.z)):
+				ground -= 1
+			for y in range(ground, origin.y):
+				var support := Vector3i(point.x, y, point.z)
+				_allow_cell(allowed, support, terrain.dimensions)
+				var chunk := Chunk.coordinate(Vector3(support))
+				var index := Chunk.index(support - chunk * Chunk.SIDE)
+				var cells: Dictionary = walled.patches.get(chunk, {}).get("cells", {})
+				if cells.get(index, 0) == 0:
+					return "unsupported wall base at " + str(support)
 	var coordinates := walled.patches.duplicate()
 	coordinates.merge(open_town.patches)
 	for coordinate: Vector3i in coordinates:
