@@ -512,7 +512,7 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 						observer.sent.erase(coordinate)
 				observer.recover_after_edit = true
 				_publish_city(session, store, id, send)
-		store.collect(wanted)
+		store.collect(wanted, deadline)
 		collected += 1
 		if Time.get_ticks_usec() >= deadline:
 			break
