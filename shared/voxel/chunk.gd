@@ -53,6 +53,10 @@ static func empty() -> PackedByteArray:
 	return bytes
 
 
+static func is_empty(bytes: PackedByteArray) -> bool:
+	return bytes.size() == BYTE_COUNT and bytes.count(0) == BYTE_COUNT
+
+
 static func encode(cells: Dictionary, codes: Dictionary) -> PackedByteArray:
 	var bytes := empty()
 	for position in cells:

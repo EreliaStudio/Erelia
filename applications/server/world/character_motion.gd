@@ -14,6 +14,7 @@ var grounded := false
 
 var _body := RID()
 var _shape := Body.capsule()
+var _query := PhysicsTestMotionParameters3D.new()
 
 
 func attach(space: RID) -> void:
@@ -33,7 +34,7 @@ func close() -> void:
 
 
 func cast(at: Vector3, motion: Vector3, recovery: bool = false) -> PhysicsTestMotionResult3D:
-	var params := PhysicsTestMotionParameters3D.new()
+	var params := _query
 	params.from = Transform3D(Basis.IDENTITY, at)
 	params.motion = motion
 	params.margin = 0.003

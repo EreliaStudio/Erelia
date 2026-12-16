@@ -10,6 +10,7 @@ const ContentRoot = preload("res://shared/content_root.gd")
 const Exploration = preload("res://applications/server/world/exploration_stream.gd")
 const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
 const JsonFile = preload("res://shared/content_json.gd")
+const Metrics = preload("res://applications/server/runtime_metrics.gd")
 const MAX_CONNECTIONS := 64
 const LOCAL_HEARTBEAT_TIMEOUT_MS := 20000
 const HANDSHAKE_TIMEOUT_MS := 15000
@@ -22,6 +23,7 @@ var _local_owner := ""
 var _local_control := ""
 var _heartbeat := ""
 var _heartbeat_seen := 0
+var _heartbeat_checked := 0
 var _shutdown_requested := false
 var _portal_transfers := 0
 var _local_ready := false
@@ -30,6 +32,7 @@ var _commands: Commands
 var _city_commands: CityCommands
 var _worlds := WorldRegistry.new()
 var _exploration := Exploration.new()
+var _metrics := Metrics.new()
 
 
 func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "") -> Error:
@@ -85,6 +88,10 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	if result != OK:
 		push_error("Listen failed: %s" % error_string(result))
 	else:
+		# Avoid busy-polling a headless server thousands of times per second.
+		# Keep socket polling more frequent than the 60 Hz simulation.
+		if Engine.max_fps == 0 or Engine.max_fps > 120:
+			Engine.max_fps = 120
 		var actual_port := _listener.get_local_port()
 		if not _local_control.is_empty():
 			var ready_error := JsonFile.write(_local_control.path_join("ready.json"),
@@ -127,8 +134,11 @@ func _process(_delta: float) -> void:
 func _poll_local_control() -> void:
 	if _shutdown_requested:
 		return
-	var current := FileAccess.get_file_as_string(_local_control.path_join("heartbeat"))
 	var now := Time.get_ticks_msec()
+	if now - _heartbeat_checked < 250:
+		return
+	_heartbeat_checked = now
+	var current := FileAccess.get_file_as_string(_local_control.path_join("heartbeat"))
 	if not current.is_empty() and current != _heartbeat:
 		_heartbeat = current
 		_heartbeat_seen = now
@@ -139,7 +149,9 @@ func _poll_local_control() -> void:
 
 func _physics_process(delta: float) -> void:
 	if not _shutdown_requested:
+		var started := Time.get_ticks_usec() if _metrics.enabled else 0
 		_exploration.update(delta, _sessions, _worlds, _send, _travel_portal)
+		_metrics.record(started, _exploration)
 
 
 func _exit_tree() -> void:
@@ -249,13 +261,16 @@ func _poll_session(session: Session) -> void:
 				if session.request_pending and not session.preparing_exploration:
 					break
 				var packet := socket.get_packet()
-				if not session.allow_request():
+				if _metrics.enabled:
+					_metrics.received_bytes += packet.size()
+				var oversized := packet.size() > Protocol.MAX_PACKET_BYTES
+				var message := Protocol.decode(packet) if not oversized and socket.was_string_packet() else {}
+				if not session.allow_request(message):
 					socket.close(1008, "Rate limit")
 					break
-				if packet.size() > Protocol.MAX_PACKET_BYTES:
+				if oversized:
 					_send(session, Protocol.failure("", "packet_too_large", "Packet exceeds limit."))
 					continue
-				var message := Protocol.decode(packet) if socket.was_string_packet() else {}
 				if session.opened:
 					if session.request_pending:
 						# Ping is read-only and must remain responsive during world preparation.
@@ -428,8 +443,11 @@ func _broadcast_presence(world_id: String) -> void:
 
 func _send(session: Session, message: Dictionary) -> void:
 	if session.socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		if session.socket.send_text(JSON.stringify(message)) != OK:
+		var payload := JSON.stringify(message)
+		if session.socket.send_text(payload) != OK:
 			session.socket.close(1008, "Output buffer full")
+		elif _metrics.enabled:
+			_metrics.sent_bytes += payload.to_utf8_buffer().size()
 
 
 func _broadcast(message: Dictionary) -> void:

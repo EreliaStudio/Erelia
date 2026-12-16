@@ -12,8 +12,11 @@ const CityState = preload("res://applications/server/world/city_state.gd")
 const Layout = preload("res://applications/server/world/city_layout.gd")
 const Streets = preload("res://applications/server/world/city_streets.gd")
 const PortalTable = preload("res://shared/voxel/portal_table.gd")
-const MAX_IN_FLIGHT := 2
-const TICK := 0.05
+const MAX_IN_FLIGHT := 4
+const TICK := 1.0 / 60.0
+const STREAM_INTERVAL := 1.0 / 20.0
+const SNAPSHOT_INTERVAL := 1.0 / 30.0
+const SNAPSHOT_HEARTBEAT_MS := 250
 
 var _root := ""
 var _catalog: Dictionary = {}
@@ -25,7 +28,7 @@ var _layout_tasks: Dictionary = {}
 var _layout_errors: Dictionary = {}
 var _closing := false
 var _observers: Dictionary = {}
-var _clock := 0.0
+var _stream_clock := 0.0
 var _snapshot_clock := 0.0
 var _city_content: Dictionary = {}
 
@@ -153,10 +156,10 @@ func _prepare_store(world: RefCounted, tree: SceneTree) -> String:
 	while not _closing:
 		if _stores.has(id):
 			return ""
-		var snapshot := _layout_input(world)
-		if _layout_errors.has(id) and _layout_errors[id]["snapshot"] == snapshot:
-			return str(_layout_errors[id]["error"])
 		if not _layout_tasks.has(id):
+			var snapshot := _layout_input(world)
+			if _layout_errors.has(id) and _layout_errors[id]["snapshot"] == snapshot:
+				return str(_layout_errors[id]["error"])
 			var output: Array[Dictionary] = [{}]
 			var task := WorkerThreadPool.add_task(func() -> void:
 				output[0] = _build_layout(snapshot))
@@ -167,6 +170,7 @@ func _prepare_store(world: RefCounted, tree: SceneTree) -> String:
 			continue
 		WorkerThreadPool.wait_for_task_completion(pending["task"])
 		_layout_tasks.erase(id)
+		var snapshot := _layout_input(world)
 		if pending["snapshot"] != snapshot:
 			continue
 		var result: Dictionary = pending["output"][0]
@@ -315,15 +319,37 @@ func _send(send: Callable, session: RefCounted, event: String, data: Dictionary)
 	send.call(session, Protocol.make_notification(event, data))
 
 
+# Godot's fixed 60 Hz physics callback drives authoritative motion. Streaming
+# and snapshots have independent cadences and never multiply with catch-up.
 func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, transfer: Callable = Callable()) -> void:
-	_clock = minf(_clock + delta, TICK * 4)
+	_sync_members(sessions, worlds, send)
+	for session in _observers:
+		var observer: Observer = _observers[session]
+		if observer.portal_pending:
+			continue
+		var previous := observer.position
+		var was_ready := observer.ready
+		observer.step(_stores[observer.world_id], TICK)
+		if transfer.is_valid() and was_ready and observer.ready and previous.distance_to(observer.position) <= 1.5:
+			_portal_entry(session, observer, worlds, previous, transfer, send)
+	_stream_clock += delta
 	_snapshot_clock += delta
 	_checkpoint_clock += delta
-	if _clock < TICK:
-		return
-	var steps := floori(_clock / TICK)
-	_clock -= steps * TICK
-	var interests: Dictionary = {}
+	if _stream_clock + 0.000001 >= STREAM_INTERVAL:
+		_stream_clock = maxf(0.0, _stream_clock - STREAM_INTERVAL)
+		_stream_chunks(worlds, send)
+		_send_chunks(send)
+		worlds.collect_positions()
+	if _checkpoint_clock >= 5.0:
+		_checkpoint_clock = 0.0
+		for session in _observers:
+			_checkpoint(session, worlds)
+	if _snapshot_clock + 0.000001 >= SNAPSHOT_INTERVAL:
+		_snapshot_clock = maxf(0.0, _snapshot_clock - SNAPSHOT_INTERVAL)
+		_publish_players(send)
+
+
+func _sync_members(sessions: Array, worlds: RefCounted, send: Callable) -> void:
 	for session in _observers.keys():
 		if not sessions.has(session) or not session.opened or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 			leave(session, worlds)
@@ -334,9 +360,8 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 			continue
 		var observer: Observer = _observers[session]
 		if observer.world_id != member.world_id:
-			var result := _store(worlds.world(member.world_id))
-			if result.has("error"):
-				_send(send, session, "exploration.error", {"message": str(result["error"])})
+			if not _stores.has(member.world_id):
+				_send(send, session, "exploration.error", {"message": "World was not prepared."})
 				leave(session, worlds)
 				continue
 			var error := _connect_portals(worlds.world(member.world_id), worlds)
@@ -344,7 +369,13 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 				_send(send, session, "exploration.error", {"message": error})
 				leave(session, worlds)
 				continue
-			_reset(session, observer, result["store"], member.world_id, send, member.saved_position)
+			_reset(session, observer, _stores[member.world_id], member.world_id, send, member.saved_position)
+
+
+func _stream_chunks(worlds: RefCounted, send: Callable) -> void:
+	var interests: Dictionary = {}
+	for session in _observers:
+		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
 		observer.interest(store, _radius)
 		if not interests.has(observer.world_id):
@@ -373,6 +404,11 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 				_publish_city(session, store, id, send)
 		store.collect(wanted)
 		in_flight += store.pending.size()
+	if in_flight >= MAX_IN_FLIGHT:
+		return
+	for id in interests:
+		var store: Store = _stores[id]
+		var wanted: Dictionary = interests[id]
 		for coordinate in wanted:
 			if store.can_request(coordinate):
 				candidates.append({"world": id, "coordinate": coordinate, "priority": wanted[coordinate]})
@@ -382,42 +418,27 @@ func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, t
 			break
 		_stores[candidate["world"]].request(candidate["coordinate"])
 		in_flight += 1
+
+
+func _send_chunks(send: Callable) -> void:
 	for session in _observers:
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
-		for step_index in range(steps):
-			if observer.portal_pending:
-				break
-			var previous := observer.position
-			var was_ready := observer.ready
-			observer.step(store, TICK)
-			if transfer.is_valid() and was_ready and observer.ready and previous.distance_to(observer.position) <= 1.5:
-				_portal_entry(session, observer, worlds, previous, transfer, send)
 		# Stream only desired chunks. No client can request arbitrary coordinates.
 		for coordinate in observer.sent.keys():
 			if not observer.wanted.has(coordinate):
 				_send(send, session, "exploration.unload", {"world_id": observer.world_id, "coordinate": Chunk.components(coordinate)})
 				observer.sent.erase(coordinate)
-		var ordered := observer.wanted.keys()
-		ordered.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return observer.wanted[a] < observer.wanted[b])
 		var budget := 3
-		for coordinate in ordered:
+		for coordinate in observer.ordered_interest:
 			if budget <= 0 or session.socket.get_current_outbound_buffered_amount() > 32000:
 				break
-			if observer.sent.has(coordinate) or not store.chunks.has(coordinate):
+			if observer.sent.has(coordinate) or not store.is_ready(coordinate):
 				continue
 			_send(send, session, "exploration.chunk", {"world_id": observer.world_id,
 				"coordinate": Chunk.components(coordinate), "cells": store.chunks[coordinate]["wire"]})
 			observer.sent[coordinate] = true
 			budget -= 1
-	if _checkpoint_clock >= 5.0:
-		_checkpoint_clock = 0.0
-		for session in _observers:
-			_checkpoint(session, worlds)
-	worlds.collect_positions()
-	if _snapshot_clock >= TICK:
-		_snapshot_clock = 0.0
-		_publish_players(send)
 
 
 func _publish_city(session: RefCounted, store: Store, id: String, send: Callable) -> void:
@@ -527,20 +548,42 @@ func _entries(state: Dictionary, definition: Dictionary) -> Array:
 
 
 func _publish_players(send: Callable) -> void:
+	# Compute each remote position only once, grouped by World and chunk.
+	# Observers only enumerate occupied buckets intersecting their interests.
+	var occupied: Dictionary = {}
 	for session in _observers:
 		var observer: Observer = _observers[session]
+		if not observer.ready:
+			continue
+		var store: Store = _stores[observer.world_id]
+		var coordinate := Chunk.coordinate(observer.position).clamp(Vector3i.ZERO, Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE)))
+		if not occupied.has(observer.world_id):
+			occupied[observer.world_id] = {}
+		var buckets: Dictionary = occupied[observer.world_id]
+		if not buckets.has(coordinate):
+			buckets[coordinate] = []
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "position": _position(observer.position)}})
+	var now := Time.get_ticks_msec()
+	for session in _observers:
+		# Transient snapshots need not grow a reliable WebSocket backlog.
+		if session.socket.get_current_outbound_buffered_amount() > 32000:
+			continue
+		var observer: Observer = _observers[session]
 		var players: Array[Dictionary] = []
-		for other in _observers:
-			var remote: Observer = _observers[other]
-			if other == session or not remote.ready or remote.world_id != observer.world_id:
+		var buckets: Dictionary = occupied.get(observer.world_id, {})
+		var smaller: Dictionary = buckets if buckets.size() < observer.sent.size() else observer.sent
+		for coordinate in smaller:
+			if not observer.sent.has(coordinate) or not buckets.has(coordinate):
 				continue
-			var store: Store = _stores[observer.world_id]
-			var coordinate := Chunk.coordinate(remote.position).clamp(Vector3i.ZERO, Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE)))
-			if not observer.sent.has(coordinate):
-				continue
-			players.append({"name": other.name, "position": _position(remote.position)})
-		_send(send, session, "exploration.players", {"world_id": observer.world_id,
-			"position": _position(observer.position), "ready": observer.ready, "players": players})
+			for remote in buckets[coordinate]:
+				if remote["session"] != session:
+					players.append(remote["data"])
+		var snapshot := {"world_id": observer.world_id, "position": _position(observer.position), "ready": observer.ready, "players": players}
+		if snapshot == observer.last_snapshot and now - observer.snapshot_at < SNAPSHOT_HEARTBEAT_MS:
+			continue
+		_send(send, session, "exploration.players", snapshot)
+		observer.last_snapshot = snapshot
+		observer.snapshot_at = now
 
 
 func _checkpoint(session: RefCounted, worlds: RefCounted) -> void:
@@ -555,6 +598,26 @@ func leave(session: RefCounted, worlds: RefCounted) -> void:
 	_checkpoint(session, worlds)
 	_observers[session].close()
 	_observers.erase(session)
+
+
+func ready_count() -> int:
+	var ready := 0
+	for observer: Observer in _observers.values():
+		ready += int(observer.ready)
+	return ready
+
+
+func runtime_stats() -> Dictionary:
+	var chunks := 0
+	var pending := 0
+	var dirty := 0
+	for store: Store in _stores.values():
+		chunks += store.chunks.size()
+		pending += store.pending.size()
+		dirty += store.dirty_count()
+	return {"observers": _observers.size(), "ready": ready_count(), "worlds": _stores.size(),
+		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
+		"layout_pending": _layout_tasks.size()}
 
 
 func shutdown(worlds: RefCounted) -> void:

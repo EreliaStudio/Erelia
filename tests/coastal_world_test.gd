@@ -459,7 +459,7 @@ func _gate_chunks(store: Store, approaches: Array[Vector3]) -> bool:
 	while Time.get_ticks_msec() < deadline:
 		var ready := true
 		for coordinate in wanted:
-			if not store.chunks.has(coordinate):
+			if not store.is_ready(coordinate):
 				ready = false
 				if store.can_request(coordinate):
 					store.request(coordinate)

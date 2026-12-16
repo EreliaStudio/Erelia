@@ -172,6 +172,14 @@ jobs:
           "$GODOT" --headless --script tests/city_commands_test.gd 2>&1 | tee city-commands.log
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
+      - name: Test async collision invalidation, diagnostics and input budgets
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --script tests/performance_regression_test.gd 2>&1 | tee performance-regression.log
+          grep -q PERFORMANCE_REGRESSION_PASSED performance-regression.log
+          if grep -E "SCRIPT ERROR|Parse Error" performance-regression.log; then exit 1; fi
+      - name: Smoke-test authoritative tick rate and streaming with four active clients
+        run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Assert no automatic evidence images

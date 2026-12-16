@@ -50,7 +50,13 @@ func _process(_delta: float) -> void:
 			if not _connected:
 				_connected = true
 				status_changed.emit("Connected")
-			while socket.get_available_packet_count() > 0:
+			# Bound receive work per rendered frame, while preserving packet order.
+			var deadline := Time.get_ticks_usec() + 2500
+			var processed := 0
+			while socket.get_available_packet_count() > 0 and processed < 32:
+				if processed > 0 and Time.get_ticks_usec() >= deadline:
+					break
+				processed += 1
 				var packet := socket.get_packet()
 				var message := Protocol.decode(packet, Protocol.MAX_SERVER_PACKET_BYTES)
 				if socket.was_string_packet() and _valid_message(message):

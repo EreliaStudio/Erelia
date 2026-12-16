@@ -12,6 +12,14 @@ var physics := World3D.new()
 var chunks: Dictionary = {}
 var pending: Dictionary = {}
 var _retry_at: Dictionary = {}
+# Raw chunks can be present before their collision geometry is published.
+# Dirty revisions invalidate any worker result whose neighbor data changed.
+var _dirty: Dictionary = {}
+var _revision := 0
+var _mesher: Geometry
+var _mesh_task := -1
+var _mesh_output: Array[Dictionary] = []
+const MESH_BATCH := 3
 const Roads = preload("res://shared/voxel/road_network.gd")
 var completed: Dictionary = {}
 var exit_open := false
@@ -28,18 +36,18 @@ func can_request(coordinate: Vector3i) -> bool:
 
 func request(coordinate: Vector3i) -> void:
 	_retry_at.erase(coordinate)
-	var result: Array = [PackedByteArray(), ""]
+	var result: Array = [PackedByteArray(), "", false]
 	var patch: Dictionary = city.patches.get(coordinate, {}) if city != null else {}
 	var task := WorkerThreadPool.add_task(func() -> void:
 		var bytes := CityOverlay.apply(terrain.generate(coordinate, Callable(), patch.get("reserved", {})), coordinate, patch)
 		result[0] = bytes
 		if bytes.size() == Chunk.BYTE_COUNT:
-			result[1] = Chunk.wire(bytes))
+			result[1] = Chunk.wire(bytes)
+			result[2] = Chunk.is_empty(bytes))
 	pending[coordinate] = {"task": task, "result": result, "patch": patch}
 
 
 func collect(wanted: Dictionary) -> void:
-	var dirty: Dictionary = {}
 	for coordinate in pending.keys():
 		var entry: Dictionary = pending[coordinate]
 		if not WorkerThreadPool.is_task_completed(entry["task"]):
@@ -50,8 +58,13 @@ func collect(wanted: Dictionary) -> void:
 		if entry["patch"] != patch:
 			continue
 		if wanted.has(coordinate) and entry["result"][0].size() == Chunk.BYTE_COUNT:
-			chunks[coordinate] = {"bytes": entry["result"][0], "wire": entry["result"][1], "body": RID(), "shape": null}
-			_mark(dirty, coordinate)
+			if entry["result"][2]:
+				# Missing and empty neighbor data are geometrically identical.
+				# Empty sky/void needs neither a collision job nor seam rebuild.
+				_publish(coordinate, entry["result"][0], entry["result"][1], PackedVector3Array())
+			else:
+				chunks[coordinate] = {"bytes": entry["result"][0], "wire": entry["result"][1], "body": RID(), "shape": null, "empty": false}
+				_mark(coordinate)
 		elif wanted.has(coordinate):
 			_retry_at[coordinate] = Time.get_ticks_msec() + 1000
 			push_warning("Chunk generation failed: " + str(coordinate))
@@ -60,33 +73,25 @@ func collect(wanted: Dictionary) -> void:
 			_retry_at.erase(coordinate)
 	for coordinate in chunks.keys():
 		if not wanted.has(coordinate):
-			_remove(coordinate)
-			_mark(dirty, coordinate)
-	for coordinate in dirty:
-		if chunks.has(coordinate):
-			_rebuild(coordinate)
+			_unload(coordinate)
+	_collect_meshes(wanted)
 
 
 func replace_city(next: CityOverlay, state: Dictionary) -> Dictionary:
-	var dirty: Dictionary = {}
+	# Only resident/retrying chunks need invalidation. The full overlay may
+	# contain thousands of patches; generation already checks its submitted
+	# patch against the current overlay before accepting a completed task.
 	var changed: Dictionary = {}
 	var previous: Dictionary = city.patches if city != null else {}
-	for coordinate in previous:
-		if previous[coordinate] != next.patches.get(coordinate, {}):
+	for coordinate in chunks.keys():
+		if previous.get(coordinate, {}) != next.patches.get(coordinate, {}):
 			changed[coordinate] = true
-	for coordinate in next.patches:
-		if next.patches[coordinate] != previous.get(coordinate, {}):
-			changed[coordinate] = true
+			_unload(coordinate)
+	for coordinate in _retry_at.keys():
+		if previous.get(coordinate, {}) != next.patches.get(coordinate, {}):
+			_retry_at.erase(coordinate)
 	city = next
 	city_state = state.duplicate(true)
-	for coordinate in changed:
-		_retry_at.erase(coordinate)
-		if chunks.has(coordinate):
-			_remove(coordinate)
-			_mark(dirty, coordinate)
-	for coordinate in dirty:
-		if chunks.has(coordinate):
-			_rebuild(coordinate)
 	return changed
 
 
@@ -103,7 +108,12 @@ func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
 		if _progress["state"] == state and _progress["events"] == events and _progress["open"] == world.exit_open:
 			completed = events.duplicate()
 			exit_open = world.exit_open
-			return {"changed": replace_city(_next, state)}
+			var changed := replace_city(_next, state)
+			_next = null
+			_progress.clear()
+			return {"changed": changed}
+		_next = null
+		_progress.clear()
 	if state == city_state and events == completed and world.exit_open == exit_open:
 		return {}
 	_progress = {"state": state.duplicate(true), "events": events.duplicate(), "open": world.exit_open}
@@ -127,6 +137,12 @@ func surface_at(x: int, z: int) -> int:
 
 
 func shutdown() -> void:
+	if _mesh_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_mesh_task)
+		_mesh_task = -1
+	_mesh_output.clear()
+	_dirty.clear()
+	_mesher = null
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
@@ -150,7 +166,14 @@ func _publish(coordinate: Vector3i, bytes: PackedByteArray, wire: String, faces:
 		PhysicsServer3D.body_add_shape(body, shape.get_rid())
 		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis.IDENTITY, Vector3(coordinate * Chunk.SIDE)))
 		PhysicsServer3D.body_set_space(body, physics.space)
-	chunks[coordinate] = {"bytes": bytes, "wire": wire, "body": body, "shape": shape}
+	chunks[coordinate] = {"bytes": bytes, "wire": wire, "body": body, "shape": shape, "empty": Chunk.is_empty(bytes)}
+
+
+func _unload(coordinate: Vector3i) -> void:
+	var was_empty: bool = chunks[coordinate]["empty"]
+	_remove(coordinate)
+	if not was_empty:
+		_mark(coordinate)
 
 
 func _remove(coordinate: Vector3i) -> void:
@@ -158,6 +181,7 @@ func _remove(coordinate: Vector3i) -> void:
 	if body.is_valid():
 		PhysicsServer3D.free_rid(body)
 	chunks.erase(coordinate)
+	_dirty.erase(coordinate)
 
 
 # Unloaded in-world space is never treated as air. Outside the finite
@@ -169,23 +193,81 @@ func region_known(at: Vector3) -> bool:
 	for y in range(maxi(0, low.y), mini(limit.y, high.y) + 1):
 		for z in range(maxi(0, low.z), mini(limit.z, high.z) + 1):
 			for x in range(maxi(0, low.x), mini(limit.x, high.x) + 1):
-				if not chunks.has(Vector3i(x, y, z)):
+				if not is_ready(Vector3i(x, y, z)):
 					return false
 	return true
 
 
-func _mark(dirty: Dictionary, coordinate: Vector3i) -> void:
-	dirty[coordinate] = true
-	for side in Geometry.DIRECTIONS:
-		dirty[coordinate + side] = true
+func dirty_count() -> int:
+	return _dirty.size()
 
 
-func _rebuild(coordinate: Vector3i) -> void:
-	var entry: Dictionary = chunks[coordinate]
-	var neighbors: Dictionary = {}
+func is_ready(coordinate: Vector3i) -> bool:
+	return chunks.has(coordinate) and not _dirty.has(coordinate)
+
+
+func _mark(coordinate: Vector3i) -> void:
+	_revision += 1
+	if chunks.has(coordinate):
+		_dirty[coordinate] = _revision
 	for side in Geometry.DIRECTIONS:
-		if chunks.has(coordinate + side):
-			neighbors[side] = chunks[coordinate + side]["bytes"]
-	var faces := geometry.faces(entry["bytes"], neighbors)
-	_remove(coordinate)
-	_publish(coordinate, entry["bytes"], entry["wire"], faces)
+		var neighbor: Vector3i = coordinate + side
+		if chunks.has(neighbor) and not chunks[neighbor]["empty"]:
+			_dirty[neighbor] = _revision
+
+
+# Geometry collection (including polygon clipping) runs outside the physics
+# thread. Only immutable voxel data and private cache state reach the worker.
+# Collision resources/RIDs are published on the owning thread, and stale
+# results are discarded if an overlay, neighbor or interest changed.
+func _collect_meshes(wanted: Dictionary) -> void:
+	if _mesh_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_mesh_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_mesh_task)
+		_mesh_task = -1
+	var deadline := Time.get_ticks_usec() + 1800
+	var published := 0
+	while not _mesh_output.is_empty():
+		var entry: Dictionary = _mesh_output.pop_front()
+		var coordinate: Vector3i = entry["coordinate"]
+		if _dirty.get(coordinate, -1) != entry["revision"] or not wanted.has(coordinate):
+			continue
+		var chunk: Dictionary = chunks[coordinate]
+		var body: RID = chunk["body"]
+		if body.is_valid():
+			PhysicsServer3D.free_rid(body)
+		_publish(coordinate, chunk["bytes"], chunk["wire"], entry["faces"])
+		_dirty.erase(coordinate)
+		published += 1
+		if published >= MESH_BATCH or Time.get_ticks_usec() >= deadline:
+			return
+	if _dirty.is_empty():
+		if wanted.is_empty():
+			_mesher = null
+		return
+	if _mesher == null:
+		_mesher = geometry.fork()
+	var coordinates := _dirty.keys()
+	coordinates.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return int(wanted.get(a, 999999)) < int(wanted.get(b, 999999)))
+	var jobs: Array[Dictionary] = []
+	for coordinate: Vector3i in coordinates:
+		if not wanted.has(coordinate):
+			continue
+		var neighbors: Dictionary = {}
+		for side in Geometry.DIRECTIONS:
+			if chunks.has(coordinate + side):
+				neighbors[side] = chunks[coordinate + side]["bytes"]
+		jobs.append({"coordinate": coordinate, "revision": _dirty[coordinate],
+			"bytes": chunks[coordinate]["bytes"], "neighbors": neighbors})
+		if jobs.size() >= MESH_BATCH:
+			break
+	if jobs.is_empty():
+		return
+	var output: Array[Dictionary] = []
+	_mesh_output = output
+	_mesh_task = WorkerThreadPool.add_task(func() -> void:
+		for job in jobs:
+			output.append({"coordinate": job["coordinate"], "revision": job["revision"],
+				"faces": _mesher.faces(job["bytes"], job["neighbors"])}))

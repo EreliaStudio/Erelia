@@ -1,0 +1,53 @@
+name: Runtime performance profiling
+on:
+  workflow_dispatch:
+    inputs:
+      players:
+        description: Simultaneous authenticated clients
+        type: choice
+        options: ['1', '4', '10', '20']
+        default: '10'
+      scenario:
+        description: Terrain and player distribution
+        type: choice
+        options: [generated, clustered, dispersed]
+        default: generated
+      duration:
+        description: Active load duration in seconds
+        type: choice
+        options: ['60', '1800']
+        default: '60'
+permissions:
+  contents: read
+env:
+  GODOT_VERSION: 4.5.1
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Run authenticated load scenario
+        env:
+          PLAYERS: ${{ inputs.players }}
+          SCENARIO: ${{ inputs.scenario }}
+          DURATION: ${{ inputs.duration }}
+        run: |
+          set -euo pipefail
+          args=()
+          case "$SCENARIO" in
+            generated) args+=(--generated) ;;
+            dispersed) args+=(--dispersed) ;;
+            clustered) ;;
+            *) exit 1 ;;
+          esac
+          python3 tests/run_performance.py "$GODOT" --players "$PLAYERS" --seconds "$DURATION" "${args[@]}" | tee performance.log
+      - name: Publish compact numeric evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-performance
+          path: performance.log
+          if-no-files-found: ignore
+          retention-days: 7

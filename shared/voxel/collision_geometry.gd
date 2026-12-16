@@ -55,6 +55,16 @@ func configure(root: String, references: Array, collision: bool = true) -> Strin
 	return ""
 
 
+# Immutable configured polygon tables can be shared across worker-owned
+# collectors. Each collector owns its mutable, bounded clipping cache.
+func fork() -> RefCounted:
+	var result = get_script().new()
+	result._inner = _inner
+	result._outer = _outer
+	result.materials = materials
+	return result
+
+
 # Sparkle Shell::Outer is a polygon on a unit-cell boundary.
 # Shell::Inner is everything else; it is not clipped by adjacent cells.
 static func boundary(vertices: Array) -> Vector3i:
@@ -204,6 +214,10 @@ func _append(groups: Dictionary, parts: Array, point: Vector3, visual: bool) -> 
 # Called on the owning thread; the pair cache is not shared with workers.
 func collect(bytes: PackedByteArray, neighbors: Dictionary = {}, visual: bool = false) -> Dictionary:
 	var groups: Dictionary = {}
+	# Empty sky/void chunks contain no polygons. The native byte count avoids
+	# thousands of interpreted cell/neighbor lookups.
+	if Chunk.is_empty(bytes):
+		return groups
 	for y in range(Chunk.SIDE):
 		for z in range(Chunk.SIDE):
 			for x in range(Chunk.SIDE):
@@ -211,9 +225,14 @@ func collect(bytes: PackedByteArray, neighbors: Dictionary = {}, visual: bool = 
 				var code := Chunk.cell(bytes, point)
 				if code == 0:
 					continue
-				_append(groups, _inner[code], Vector3(point), visual)
+				var origin := Vector3(point)
+				var interior: Array = _inner[code]
+				if not interior.is_empty():
+					_append(groups, interior, origin, visual)
 				for side in _outer[code]:
-					_append(groups, _visible(code, neighbor_code(bytes, neighbors, point, side), side), Vector3(point), visual)
+					var parts := _visible(code, neighbor_code(bytes, neighbors, point, side), side)
+					if not parts.is_empty():
+						_append(groups, parts, origin, visual)
 	return groups
 
 
