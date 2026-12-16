@@ -20,6 +20,8 @@ var _identity := ""
 var _ready_to_move := false
 var _chunks: Dictionary = {}
 var _avatars: Dictionary = {}
+# Latest authoritative targets, separate from interpolated presentation.
+var _targets: Dictionary = {}
 var _position := Vector3.ZERO
 var _jump_pending := false
 var _prediction := Prediction.new()
@@ -160,6 +162,7 @@ func change_world(id: String) -> void:
 	_remote_motion.clear()
 	_extent = Vector3i.ZERO
 	_avatars.clear()
+	_targets.clear()
 	_status.text = "Loading world " + id
 
 
@@ -261,6 +264,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 			for name_key in wanted:
 				if not _avatars.has(name_key):
 					_avatars[name_key] = _avatar(name_key, wanted[name_key])
+			_targets = wanted
 			_update_mode()
 			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunks.size(),
 				maxi(0, _avatars.size() - int(data["ready"])), at.x, at.y, at.z]
