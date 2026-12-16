@@ -25,6 +25,8 @@ var portal_pending := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
 var ordered_interest: Array = []
+var generation_cursor := 0
+var delivery_cursor := 0
 var last_snapshot: Dictionary = {}
 var snapshot_at := 0
 var _interest_center: Variant = null
@@ -59,6 +61,8 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	wanted.clear()
 	sent.clear()
 	ordered_interest.clear()
+	generation_cursor = 0
+	delivery_cursor = 0
 	last_snapshot.clear()
 	snapshot_at = 0
 	_interest_center = null
@@ -84,6 +88,8 @@ func interest(store: Store, radius: Vector3i = RADIUS) -> void:
 				var coordinate := Vector3i(x, y, z)
 				var offset := coordinate - center
 				wanted[coordinate] = absi(offset.x) + absi(offset.y) + absi(offset.z)
+	generation_cursor = 0
+	delivery_cursor = 0
 	ordered_interest = wanted.keys()
 	ordered_interest.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return wanted[a] < wanted[b])
 
