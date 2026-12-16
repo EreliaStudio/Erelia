@@ -6,9 +6,10 @@ The Godot workflow runs independent jobs in parallel on the same commit:
 - Gameplay and network regressions: city overlays, real-client town and portal traversal stories, content authoring, deterministic terrain, construction, persistence and multiplayer.
 - Geometry and physics regressions: voxel occlusion, triangle counts and native collision course. Natural terrace traversal remains part of the headless floating world test.
 - World generation and optional biome exports: whole-world preview and bounded archive geometry, small-world and biome composition metadata, independent seeds and generation settings. No images are rendered by default.
+- Progression layout: world assembly, coastal generation and real dungeon motion. The dungeon motion suite drives the server character controller across generated rooms, four stair orientations and independent four-level shafts, using the native colliders; the coastal suite also walks through both local teleporters of every dungeon.
 - Build and test installed applications: existing packaging, exported client/server/studio applications, installed content and real exported Linux server tests.
 
-The original `validate` check is an aggregate gate. It fails unless all five jobs succeed, including packaging. The Go account gateway workflow remains a separate required validation. Each job has its own bounded timeout. All Godot jobs share the pinned setup action, including checksum verification, SQLite installation and project import. Only the packaging job downloads export templates.
+The original `validate` check is an aggregate gate. It fails unless every required Godot job succeeds, including packaging. The Go account gateway workflow remains a separate required validation. Each job has its own bounded timeout. All Godot jobs share the pinned setup action, including checksum verification, SQLite installation and project import. Only the packaging job downloads export templates.
 
 ## Evidence generation and artifact retention
 

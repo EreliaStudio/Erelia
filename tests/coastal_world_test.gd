@@ -4,6 +4,8 @@ const Example = preload("res://applications/content_studio/world_example.gd")
 const Registry = preload("res://applications/server/world/world_registry.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Session = preload("res://applications/server/session.gd")
+const Store = preload("res://applications/server/world/chunk_store.gd")
+const Observer = preload("res://applications/server/world/exploration_observer.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Drop = preload("res://shared/voxel/dungeon_drop.gd")
 const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
@@ -433,6 +435,67 @@ func _drop_connections() -> bool:
 	return true
 
 
+# Load only the chunks needed by both physical gate approaches. Use the same
+# asynchronous generation, overlay and collider publication as a live observer.
+func _gate_chunks(store: Store, approaches: Array[Vector3]) -> bool:
+	var wanted: Dictionary = {}
+	var limit := Chunk.coordinate(Vector3(store.terrain.dimensions - Vector3i.ONE))
+	for position in approaches:
+		var low := Chunk.coordinate(position - Vector3(0.9, 1.5, 0.9)).clamp(Vector3i.ZERO, limit)
+		var high := Chunk.coordinate(position + Vector3(0.9, 3.1, 0.9)).clamp(Vector3i.ZERO, limit)
+		for y in range(low.y, high.y + 1):
+			for z in range(low.z, high.z + 1):
+				for x in range(low.x, high.x + 1):
+					wanted[Vector3i(x, y, z)] = true
+	var deadline := Time.get_ticks_msec() + 30000
+	while Time.get_ticks_msec() < deadline:
+		var ready := true
+		for coordinate in wanted:
+			if not store.chunks.has(coordinate):
+				ready = false
+				if store.can_request(coordinate):
+					store.request(coordinate)
+		if ready:
+			await physics_frame
+			await physics_frame
+			return true
+		store.collect(wanted)
+		await process_frame
+	return false
+
+
+func _gate_walk(stream: Stream, session: Session, observer: Observer, store: Store,
+		worlds: Registry, trigger: Vector3, arrival: Vector3, send: Callable) -> bool:
+	for i in range(40):
+		await physics_frame
+		var previous := observer.position
+		var direction := Vector2(trigger.x - previous.x, trigger.z - previous.z).normalized()
+		observer.input(direction, false)
+		observer.step(store, 0.05)
+		await stream._portal_entry(session, observer, worlds, previous, Callable(), send)
+		if not observer.ready:
+			if observer.position != arrival or observer.world_id != "world-1" or worlds.is_unlocked("world-2"):
+				return false
+			# Restore the destination using real collision and support. Do not
+			# inject a ready position or skip the arrival spawn check.
+			await physics_frame
+			await physics_frame
+			observer.step(store, 0.05)
+			if not observer.ready or not observer.motion.grounded or observer.position.distance_to(arrival) > 0.05:
+				return false
+			var world = worlds.world(observer.world_id)
+			for idle in range(4):
+				var at := observer.position
+				observer.input(Vector2.ZERO, false)
+				observer.step(store, 0.05)
+				await stream._portal_entry(session, observer, worlds, at, Callable(), send)
+				if not observer.ready or world.portal_table.at(observer.position + Vector3.UP * 0.8) != "" or observer.position.distance_to(arrival) > 0.05:
+					return false
+			return true
+	print("Physical dungeon gate not reached: ", trigger, " actual=", observer.position)
+	return false
+
+
 func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 	var session := Session.new(WebSocketPeer.new())
 	session.account_id = "test"
@@ -440,18 +503,36 @@ func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 	var world := worlds.world("world-1")
 	if not stream.enter(session, world, Chunk.catalog(ROOT)["revision"], send, null, worlds).is_empty():
 		return false
-	var observer = stream._observers[session]
+	var observer: Observer = stream._observers[session]
+	var store: Store = stream._stores["world-1"]
 	for site in sites:
 		if not site.has("interior"):
 			continue
 		var inside: Vector3i = site.gate
-		for source: Vector3i in [site.origin, inside]:
-			var destination: Vector3i = inside if source == site.origin else site.origin
-			var arrival := Vector3(destination) + (Vector3(2.5, 0, 0.5) if destination == inside else Vector3(0.5, 0, -1.5))
-			observer.motion.position = Vector3(source) + Vector3(0.5, 0, 0.5)
-			await stream._portal_entry(session, observer, worlds, observer.position + (Vector3.RIGHT if source == inside else Vector3.FORWARD) * 2, Callable(), send)
-			if observer.position != arrival or world.portal_table.at(arrival) != "" or worlds.is_unlocked("world-2"):
-				return false
+		var outside: Vector3i = site.origin
+		var outward := Vector3(outside) + Vector3(0.5, 0, -1.5)
+		var inward := Vector3(inside) + Vector3(2.5, 0, 0.5)
+		var entrance := Vector3(outside) + Vector3(0.5, 0, 0.5)
+		var exit := Vector3(inside) + Vector3(0.5, 0, 0.5)
+		if not await _gate_chunks(store, [outward, entrance, inward, exit]):
+			print("Gate chunks unavailable: ", site.id)
+			return false
+		# The initial exterior approach is a fixture spawn. The interior
+		# approach must result from the actual registered local transfer.
+		observer.reset("world-1", store.spawn(), store, outward)
+		await physics_frame
+		await physics_frame
+		observer.step(store, 0.05)
+		if not observer.ready or not observer.motion.grounded or observer.position.distance_to(outward) > 0.05:
+			print("Unsafe dungeon entrance approach: ", site.id)
+			return false
+		if not await _gate_walk(stream, session, observer, store, worlds, entrance, inward, send):
+			print("Physical local entrance failed: ", site.id)
+			return false
+		if not await _gate_walk(stream, session, observer, store, worlds, exit, outward, send):
+			print("Physical local exit failed: ", site.id)
+			return false
+		print("DUNGEON_PHYSICAL_ROUND_TRIP_PASSED ", site.id)
 	return true
 
 
