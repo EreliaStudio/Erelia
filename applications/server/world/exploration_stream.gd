@@ -35,6 +35,8 @@ var _layout_tasks: Dictionary = {}
 var _layout_errors: Dictionary = {}
 var _closing := false
 var _observers: Dictionary = {}
+var _world_interests: Dictionary = {}
+var _interest_dirty := true
 var _stream_due := 0
 var _snapshot_due := 0
 var _checkpoint_due := 0
@@ -327,6 +329,7 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 		if spawn.y <= 0:
 			spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
+	_interest_dirty = true
 	var reset := {"world_id": id, "position": _position(observer.position),
 		"epoch": observer.epoch, "tick": _simulation_tick, "size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
 	for link in store.terrain.exterior.links:
@@ -423,7 +426,8 @@ func service(worlds: RefCounted, send: Callable) -> void:
 	if started >= _stream_due:
 		_stream_due = _next_due(_stream_due, started, int(STREAM_INTERVAL * 1000000.0))
 		var deadline := Time.get_ticks_usec() + STREAM_BUDGET_USEC
-		_stream_chunks(worlds, send, deadline)
+		# Reserve part of the shared budget for outbound work.
+		_stream_chunks(worlds, send, deadline - int(STREAM_BUDGET_USEC / 3.0))
 		if Time.get_ticks_usec() < deadline:
 			_send_chunks(send, deadline)
 		worlds.collect_positions()
@@ -463,17 +467,25 @@ func _sync_members(sessions: Array, worlds: RefCounted, send: Callable) -> void:
 
 
 func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
-	var interests: Dictionary = {}
 	var sessions := _observers.keys()
 	for session in sessions:
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
+		# Observer replaces its ordered array only when interest changes.
+		var previous: Array = observer.ordered_interest
 		observer.interest(store, _radius)
-		if not interests.has(observer.world_id):
-			interests[observer.world_id] = {}
-		var union: Dictionary = interests[observer.world_id]
-		for coordinate in observer.wanted:
-			union[coordinate] = mini(int(union.get(coordinate, 999999)), int(observer.wanted[coordinate]))
+		if not is_same(previous, observer.ordered_interest):
+			_interest_dirty = true
+	if _interest_dirty:
+		_world_interests.clear()
+		for session in sessions:
+			var observer: Observer = _observers[session]
+			if not _world_interests.has(observer.world_id):
+				_world_interests[observer.world_id] = {}
+			var union: Dictionary = _world_interests[observer.world_id]
+			for coordinate in observer.wanted:
+				union[coordinate] = mini(int(union.get(coordinate, 999999)), int(observer.wanted[coordinate]))
+		_interest_dirty = false
 	# Rotate world publication. All stores are eventually visited, even when
 	# one collision build alone exceeds the soft deadline.
 	var ids := _stores.keys()
@@ -482,7 +494,7 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 		var id: String = ids[_world_cursor % ids.size()]
 		_world_cursor = (_world_cursor + 1) % ids.size()
 		var store: Store = _stores[id]
-		var wanted: Dictionary = interests.get(id, {})
+		var wanted: Dictionary = _world_interests.get(id, {})
 		var world = worlds.world(id)
 		var update := store.refresh(world, _city_content.get(id, {}))
 		if update.has("changed"):
@@ -733,6 +745,7 @@ func leave(session: RefCounted, worlds: RefCounted) -> void:
 	_checkpoint(session, worlds)
 	_observers[session].close()
 	_observers.erase(session)
+	_interest_dirty = true
 
 
 func ready_count() -> int:
@@ -772,3 +785,5 @@ func shutdown(worlds: RefCounted) -> void:
 		store.shutdown()
 	_stores.clear()
 	_observers.clear()
+	_world_interests.clear()
+	_interest_dirty = true
