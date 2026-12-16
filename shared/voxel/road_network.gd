@@ -152,7 +152,7 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 					_attach(site["access"], _site_width(site), site["id"])
 					if issues.size() == failures:
 						active_accesses.append(site["access"])
-	city.road_snapshot = _snapshot()
+	city.set_road_snapshot(_snapshot())
 	if not unlocked and finish.x >= 0:
 		columns = Visibility.before_exit(routes, columns, finish, active_accesses)
 	city.exterior_roads = columns.duplicate()

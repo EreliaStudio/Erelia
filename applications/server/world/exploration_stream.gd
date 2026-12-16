@@ -96,7 +96,7 @@ func _layout_input(world: RefCounted) -> Dictionary:
 		"city": bool(world.definition.features.get("city", false)),
 		"previous": world.previous_id,
 		"following": world.following_id,
-		"state": world.city_state.duplicate(true),
+		"state": CityState.snapshot(world.city_state),
 		"events": world.completed.duplicate(),
 		"open": world.exit_open,
 	}
@@ -734,7 +734,7 @@ func construction(session: RefCounted, world: RefCounted, params: Dictionary, bu
 	var store: Store = _stores[observer.world_id]
 	if not _city_content.has(observer.world_id) or store.city == null:
 		return {"error": "unknown_city"}
-	if store.city_state != world.city_state:
+	if not is_same(store.city_state, world.city_state) and store.city_state != world.city_state:
 		return {"error": "city_update_pending"}
 	var marker := store.city.nearest(observer.position)
 	if marker.is_empty():

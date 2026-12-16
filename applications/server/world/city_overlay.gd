@@ -50,7 +50,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_columns.clear()
 	_access_columns.clear()
 	exterior_roads.clear()
-	road_snapshot.clear()
+	road_snapshot = {}
 	_pending_enclosure.clear()
 	road_history = state.get("road_history", {})
 	_parcel_levels.clear()
@@ -246,14 +246,20 @@ func _local_roads() -> Dictionary:
 	return result
 
 
+func set_road_snapshot(snapshot: Dictionary) -> void:
+	State.freeze(snapshot)
+	road_snapshot = snapshot
+
+
 func growth_history() -> Dictionary:
-	var result := road_snapshot.duplicate(true)
+	var result := road_snapshot.duplicate()
 	var local: Array = []
 	var local_roads := _local_roads()
 	for point: Vector2i in local_roads:
 		var profile: Dictionary = local_roads[point]
 		local.append([point.x, point.y, int(profile["height"]), int(profile["base"]), int(profile["code"]), profile.get("shape", "")])
 	result["local"] = local
+	State.freeze(result)
 	return result
 
 

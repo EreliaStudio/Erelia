@@ -58,8 +58,9 @@ static func _prisms(renderer: Renderer, base: int) -> bool:
 			if normal != arrays[Mesh.ARRAY_NORMAL][a] or (vertices[a] - Vector3(size) * 0.5).dot(normal) <= 0.0:
 				return false
 			var polygon: Dictionary = renderer.visual._outer[base + rotation][Vector3i(normal)][0]
-			for j in [a, b, c]:
-				if layers[j].x != renderer._layers[polygon["material"]] or vertices[j] != baked["faces"][i + [a, b, c].find(j)]:
+			for corner in range(3):
+				var j := indices[i + corner]
+				if layers[j].x != renderer._layers[polygon["material"]] or vertices[j] != baked["faces"][i + corner]:
 					return false
 				for k in [a, b, c]:
 					var edge: Vector3 = vertices[j] - vertices[k]

@@ -1,5 +1,7 @@
 # Runtime performance
 
+> See [chunk preparation, rendering and streaming](chunk-performance.md) for
+> current meshing, generation, world retirement and profiling details.
 > The [multiplayer consolidation](multiplayer-consolidation.md) supersedes the
 > scheduling and load-harness details below. Earlier measurements are retained
 > as historical evidence.

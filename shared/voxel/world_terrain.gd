@@ -182,22 +182,35 @@ func assemble(root: String, config: Dictionary, previous: String, following: Str
 	return error
 
 
-func _reserved(x: int, z: int) -> bool:
-	if floating and layout.spawn_reserved(x, z):
-		return true
-	var point := Vector2i(x, z)
+# Prefab candidates can start three radii beyond a chunk. Their occupied
+# cells can reach one radius farther. Filter fixed reservations once per
+# job instead of walking every camp and portal for every candidate voxel.
+func _reservations(origin: Vector3i, size: Vector3i, mask: Dictionary) -> Callable:
+	var area := Rect2i(origin.x, origin.z, size.x, size.z).grow(4 * int(prepared["radius"]))
+	var nearby: Array[Rect2i] = []
 	for site in exterior.sites:
-		if site["footprint"].has_point(point):
-			return true
+		var footprint: Rect2i = site["footprint"]
+		if area.intersects(footprint):
+			nearby.append(footprint)
 		var radius := 2 if str(site["id"]).begins_with("air-") else 1
 		var access: Vector2i = site["access"]
-		if Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1)).has_point(point):
-			return true
+		var landing := Rect2i(access - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1))
+		if area.intersects(landing):
+			nearby.append(landing)
 	for portal in portals:
 		var footprint: Rect2i = portal.get("access_area", portal["footprint"])
-		if footprint.has_point(point):
+		if area.intersects(footprint):
+			nearby.append(footprint)
+	if nearby.is_empty() and mask.is_empty():
+		return layout.spawn_reserved if floating else Callable()
+	return func(x: int, z: int) -> bool:
+		var point := Vector2i(x, z)
+		if mask.has(point) or (floating and layout.spawn_reserved(x, z)):
 			return true
-	return false
+		for rect in nearby:
+			if rect.has_point(point):
+				return true
+		return false
 
 
 # The authored dimensions describe only the overworld. Runtime streaming
@@ -254,14 +267,11 @@ func _natural(coordinate: Vector3i, sampler: Callable, mask: Dictionary) -> Pack
 		return Portal.apply(bytes, _portal_patches.get(coordinate, {}))
 	if floating and not sampler.is_valid():
 		sampler = column_sampler()
-	var reserve := _reserved if floating or not portals.is_empty() or not exterior.sites.is_empty() else Callable()
-	if not mask.is_empty():
-		reserve = func(x: int, z: int) -> bool:
-			return mask.has(Vector2i(x, z)) or _reserved(x, z)
-	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)), sampler, reserve, transitions)
+	var reserve := _reservations(origin, size, mask)
+	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)), sampler, reserve, transitions, Generator.ChunkBuffer.new(codes))
 	if result.has("error"):
 		return PackedByteArray()
-	return Portal.apply(Chunk.encode(result["cells"], codes), _portal_patches.get(coordinate, {}))
+	return Portal.apply(result["bytes"], _portal_patches.get(coordinate, {}))
 
 
 # One immutable layout and one local noise context per generation task.

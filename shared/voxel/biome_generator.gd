@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Chunk = preload("res://shared/voxel/chunk.gd")
 const Biome = preload("res://shared/voxel/biome.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 
@@ -158,7 +159,39 @@ static func sample_column(graph: Dictionary, contexts: Dictionary, gx: int, gz: 
 	return {"height": clampi(roundi(elevation), 1, ceiling), "dominant": selected, "weights": weights, "elevation": elevation}
 
 
-static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: int, gz: int, h: int, bottom: int, top: int, floor_limit: int = 0) -> void:
+# Live chunks write each stratum straight to its final byte buffer. Previews
+# retain their editable cells and sampling metadata. Both outputs use the
+# same material selection, passage rules and global prefab arbitration.
+class ChunkBuffer:
+	var bytes := Chunk.empty()
+	var codes: Dictionary
+	var valid := true
+
+	func _init(catalog: Dictionary) -> void:
+		codes = catalog
+
+	func fill(x: int, z: int, first: int, end: int, reference: String) -> void:
+		var code := int(codes.get(reference, 0))
+		if code == 0:
+			valid = false
+			return
+		var offset := 2 * Chunk.index(Vector3i(x, first, z))
+		for y in range(first, end):
+			bytes.encode_u16(offset, code)
+			offset += 2 * Chunk.SIDE * Chunk.SIDE
+
+	func put(point: Vector3i, reference: String, orientation: int) -> void:
+		var code := int(codes.get(reference, 0))
+		if code == 0 and reference != Prefab.AIR:
+			valid = false
+			return
+		bytes.encode_u16(Chunk.index(point) * 2, code + orientation if code != 0 else 0)
+
+
+static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: int, gz: int, h: int, bottom: int, top: int, floor_limit: int, chunk: ChunkBuffer) -> String:
+	if h <= bottom or floor_limit >= top:
+		return ""
+	var surface := ""
 	var y := h - 1
 	var stream: String = context["stream"]
 	var strata: Array = context["data"]["strata"]
@@ -169,15 +202,22 @@ static func _column(cells: Dictionary, context: Dictionary, x: int, z: int, gx: 
 			thickness = mini(int(layer["maximum"]), thickness + floori(_normalized(context["thickness"][index], gx, gz) * (int(layer["maximum"]) - thickness + 1)))
 		elif layer["thickness"] == "infinite":
 			thickness = y + 1
-		var sample := _sample(stream + ":material:" + str(index), gx, gz)
-		if layer["distribution"] == "perlin":
-			sample = _normalized(context["material"][index], gx, gz)
-		var reference := _choice(layer["materials"], sample, "voxel")
-		for height in range(maxi(maxi(bottom, floor_limit), y - thickness + 1), mini(top, y + 1)):
-			cells[Vector3i(x, height - bottom, z)] = {"voxel": reference, "orientation": 0}
+		var first := maxi(maxi(bottom, floor_limit), y - thickness + 1)
+		var end := mini(top, y + 1)
+		if end > first:
+			var sample := _normalized(context["material"][index], gx, gz) if layer["distribution"] == "perlin" else _sample(stream + ":material:" + str(index), gx, gz)
+			var reference := _choice(layer["materials"], sample, "voxel")
+			if end == h:
+				surface = reference
+			if chunk == null:
+				for height in range(first, end):
+					cells[Vector3i(x, height - bottom, z)] = {"voxel": reference, "orientation": 0}
+			else:
+				chunk.fill(x, z, first - bottom, end - bottom, reference)
 		y -= thickness
-		if y < bottom:
+		if y < maxi(bottom, floor_limit):
 			break
+	return surface
 
 
 static func generate(root: String, biome: Dictionary, seed: String, size: Vector3i, origin: Vector2i = Vector2i.ZERO) -> Dictionary:
@@ -190,9 +230,11 @@ static func generate(root: String, biome: Dictionary, seed: String, size: Vector
 
 # Coordinates are global for sampling and arbitration, local in the returned cells.
 # A region can be a whole preview or an individual 16-cubed chunk.
-static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, sampler: Callable = Callable(), reserve: Callable = Callable(), transitions: Dictionary = {}) -> Dictionary:
+static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, sampler: Callable = Callable(), reserve: Callable = Callable(), transitions: Dictionary = {}, chunk: ChunkBuffer = null) -> Dictionary:
 	if size.x <= 0 or size.y <= 0 or size.z <= 0:
 		return {"error": "Region dimensions must be positive."}
+	if chunk != null and (size.x > Chunk.SIDE or size.y > Chunk.SIDE or size.z > Chunk.SIDE):
+		return {"error": "Region exceeds a single chunk."}
 	var graph: Dictionary = prepared["graph"]
 	var contexts := contexts_for(prepared, seed)
 	var cells: Dictionary = {}
@@ -204,17 +246,24 @@ static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, 
 		for z in range(size.z):
 			var gx := origin.x + x
 			var gz := origin.z + z
-			var column := Vector2i(x, z)
 			var sample: Dictionary = sampler.call(gx, gz) if sampler.is_valid() else sample_column(graph, contexts, gx, gz, ceiling)
-			heights[column] = sample["height"]
-			dominant[column] = sample["dominant"]
-			influences[column] = sample["weights"]
+			if chunk == null:
+				var column := Vector2i(x, z)
+				heights[column] = sample["height"]
+				dominant[column] = sample["dominant"]
+				influences[column] = sample["weights"]
 			if sample["height"] <= 0:
 				continue
-			_column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y, int(sample.get("bottom", 0)))
-			if sampler.is_valid() and not transitions.is_empty() and int(sample["height"]) > origin.y and int(sample["height"]) <= origin.y + size.y and not (reserve.is_valid() and reserve.call(gx, gz)):
-				_apply_transition(cells, Vector3i(x, int(sample["height"]) - 1 - origin.y, z), sample, transitions)
-	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells, sampler, reserve)
+			var surface := _column(cells, contexts[sample["dominant"]], x, z, gx, gz, sample["height"], origin.y, origin.y + size.y, int(sample.get("bottom", 0)), chunk)
+			if not surface.is_empty() and sample.has("transition") and not transitions.is_empty() and not (reserve.is_valid() and reserve.call(gx, gz)):
+				var point := Vector3i(x, int(sample["height"]) - 1 - origin.y, z)
+				if chunk == null:
+					_apply_transition(cells, point, sample, transitions)
+				else:
+					chunk.put(point, _transition(surface, sample, transitions), int(sample["orientation"]))
+	var placements := _place_prefabs(prepared, contexts, seed, size, origin, bounds, cells, sampler, reserve, chunk)
+	if chunk != null:
+		return {"bytes": chunk.bytes} if chunk.valid else {"error": "Unknown chunk voxel."}
 	return {"cells": cells, "heights": heights, "placements": placements, "size": size,
 		"origin": Vector2i(origin.x, origin.z), "dominant": dominant, "influences": influences}
 
@@ -223,7 +272,7 @@ static func generate_region(prepared: Dictionary, seed: String, size: Vector3i, 
 # cell. This local arbitration intentionally allows holes instead of recursively
 # depending on arbitrarily distant candidates. A 3-radius halo includes every
 # possible competitor of every candidate touching the requested region.
-static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, cells: Dictionary, sampler: Callable = Callable(), reserve: Callable = Callable()) -> Array[Dictionary]:
+static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: String, size: Vector3i, origin: Vector3i, bounds: AABB, cells: Dictionary, sampler: Callable, reserve: Callable, chunk: ChunkBuffer) -> Array[Dictionary]:
 	var halo: int = prepared["radius"] * 3
 	var first := Vector2i(maxi(int(bounds.position.x), origin.x - halo), maxi(int(bounds.position.z), origin.z - halo))
 	var last := Vector2i(mini(int(bounds.end.x) - 1, origin.x + size.x - 1 + halo), mini(int(bounds.end.z) - 1, origin.z + size.z - 1 + halo))
@@ -298,11 +347,13 @@ static func _place_prefabs(prepared: Dictionary, contexts: Dictionary, seed: Str
 				continue
 			touched = true
 			point -= origin
-			if cell["voxel"] == Prefab.AIR:
+			if chunk != null:
+				chunk.put(point, cell["voxel"], int(cell.get("orientation", 0)))
+			elif cell["voxel"] == Prefab.AIR:
 				cells.erase(point)
 			else:
 				cells[point] = {"voxel": cell["voxel"], "orientation": int(cell["orientation"])}
-		if touched:
+		if touched and chunk == null:
 			placements.append({"prefab": candidate["prefab"], "anchor": candidate["anchor"] - origin,
 				"rotation": candidate["rotation"], "biome": candidate["biome"]})
 	return placements
@@ -348,6 +399,9 @@ static func _apply_transition(cells: Dictionary, point: Vector3i, sample: Dictio
 	if not cells.has(point) or not sample.has("transition"):
 		return
 	var current: Dictionary = cells[point]
-	var choices: Array = transitions.get(current["voxel"], transitions["voxels/stone-block.json"])
-	cells[point] = {"voxel": choices[1] if sample["transition"] == "stair" else choices[0],
-		"orientation": int(sample["orientation"])}
+	cells[point] = {"voxel": _transition(current["voxel"], sample, transitions), "orientation": int(sample["orientation"])}
+
+
+static func _transition(reference: String, sample: Dictionary, transitions: Dictionary) -> String:
+	var choices: Array = transitions.get(reference, transitions["voxels/stone-block.json"])
+	return choices[1] if sample["transition"] == "stair" else choices[0]

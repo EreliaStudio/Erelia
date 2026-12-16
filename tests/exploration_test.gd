@@ -49,7 +49,11 @@ func _run() -> void:
 		root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		root.size = Vector2i(1280, 800)
 	var ticket := await Accounts.ticket(root, 0, "A")
+	if ticket.is_empty():
+		_fail("first authenticated ticket")
+		return
 	var view := ChatView.new()
+	view.left.connect(func(reason: String) -> void: print("EXPLORATION_LEFT ", reason))
 	view.configure("ws://127.0.0.1:8765", ticket)
 	root.add_child(view)
 	var peer := Probe.new(root)
@@ -58,6 +62,9 @@ func _run() -> void:
 		_fail("second authenticated client")
 		return
 	if not await _wait(func() -> bool: return not peer.identity.is_empty() and not view._identity.is_empty(), "welcome"):
+		print("EXPLORATION_WELCOME view=%s peer=%s peer_status=%s error=%s" % [
+			not view._identity.is_empty(), not peer.identity.is_empty(), peer.status,
+			peer.replies.get("1", {}).get("error", {}).get("code", "")])
 		return
 	var bad := peer.request("exploration.enter", {"revision": "0".repeat(64)})
 	if not await _wait(func() -> bool: return peer.answered(bad, "content_mismatch"), "reject incompatible assets"):

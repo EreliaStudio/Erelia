@@ -2,6 +2,7 @@ extends RefCounted
 
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const CityState = preload("res://applications/server/world/city_state.gd")
 const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
 
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
@@ -89,20 +90,24 @@ func collect(wanted: Dictionary, deadline: int = 0) -> void:
 	for coordinate in _retry_at.keys():
 		if not wanted.has(coordinate):
 			_retry_at.erase(coordinate)
-	var unloaded := 0
-	var complete := true
-	for coordinate in chunks.keys():
-		if Time.get_ticks_usec() >= deadline:
-			complete = false
-			break
-		if not wanted.has(coordinate):
-			_unload(coordinate)
-			unloaded += 1
-			if unloaded >= MAX_UNLOAD_PER_COLLECT:
+	# Once there are no outsiders, all later arrivals are checked against
+	# this exact union above. Avoid rescanning hundreds of resident chunks
+	# on every partially filled pass. Removals invalidate the proof.
+	if not is_same(_resident, wanted):
+		var unloaded := 0
+		var complete := true
+		for coordinate in chunks.keys():
+			if Time.get_ticks_usec() >= deadline:
 				complete = false
 				break
-	if complete and wanted.is_read_only() and chunks.size() == wanted.size():
-		_resident = wanted
+			if not wanted.has(coordinate):
+				_unload(coordinate)
+				unloaded += 1
+				if unloaded >= MAX_UNLOAD_PER_COLLECT:
+					complete = false
+					break
+		if complete and wanted.is_read_only():
+			_resident = wanted
 	if Time.get_ticks_usec() < deadline:
 		_collect_meshes(wanted, deadline)
 
@@ -122,7 +127,7 @@ func replace_city(next: CityOverlay, state: Dictionary, prepared_spawn: Dictiona
 			_retry_at.erase(coordinate)
 	city = next
 	spawn_data = prepared_spawn
-	city_state = state.duplicate(true)
+	city_state = CityState.snapshot(state)
 	return changed
 
 
@@ -147,9 +152,9 @@ func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
 		_next = null
 		_next_spawn = {}
 		_progress.clear()
-	if state == city_state and events == completed and world.exit_open == exit_open:
+	if (is_same(state, city_state) or state == city_state) and events == completed and world.exit_open == exit_open:
 		return {}
-	_progress = {"state": state.duplicate(true), "events": events.duplicate(), "open": world.exit_open}
+	_progress = {"state": CityState.snapshot(state), "events": events.duplicate(), "open": world.exit_open}
 	_next = CityOverlay.new()
 	_task = WorkerThreadPool.add_task(func() -> void:
 		if not content.is_empty():

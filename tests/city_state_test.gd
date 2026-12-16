@@ -108,6 +108,26 @@ func _initialize() -> void:
 	if removed.has("error") or State.level(removed["state"], "forge") != 0:
 		_fail("admin destroys selected building")
 		return
+	var draft: Dictionary = admin["state"]
+	draft["road_history"] = {"profiles": [[10, 12, 8, 0, 4, 8]], "routes": [{"centers": [[10, 12]]}]}
+	var saved := State.snapshot(draft)
+	var history: Dictionary = saved["road_history"]
+	draft["road_history"]["profiles"][0][0] = 99
+	draft["buildings"]["forge"]["level"] = 1
+	if not is_same(saved, State.snapshot(saved)) or State.level(saved, "forge") != 2 or history["profiles"][0][0] != 10:
+		_fail("publish a single isolated city snapshot")
+		return
+	if not saved["buildings"]["forge"]["position"].is_read_only() or not history["profiles"][0].is_read_only() or not history["routes"][0]["centers"][0].is_read_only():
+		_fail("freeze nested city and route records")
+		return
+	var edited: Dictionary = State.set_level(saved, rules, hall, bounds, "forge", 1)["state"]
+	var destroyed: Dictionary = State.destroy(saved, rules, "forge")["state"]
+	if State.level(saved, "forge") != 2 or State.level(edited, "forge") != 1 or State.level(destroyed, "forge") != 0:
+		_fail("construction and destruction preserve published buildings")
+		return
+	if not is_same(State.snapshot(edited)["road_history"], history) or not is_same(destroyed["road_history"], history):
+		_fail("carry immutable road data across city edits")
+		return
 	print("CITY_STATE_TEST_PASSED")
 	quit(0)
 

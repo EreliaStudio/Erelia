@@ -45,7 +45,11 @@ func _run() -> void:
 	if not (await _command("admin", "setLevel forge 2 world-1"))["ok"]:
 		_fail("explicit city and administrative level")
 		return
-	var parcel := State.rectangle(worlds.world("world-1").city_state["buildings"]["forge"], Layout.BUILDING_SIZE)
+	var saved := worlds.world("world-1").city_state
+	if not saved.is_read_only() or not saved["road_history"].is_read_only() or not is_same(saved, worlds._state.city_state("world-1")):
+		_fail("publish the committed city without copying roads")
+		return
+	var parcel := State.rectangle(saved["buildings"]["forge"], Layout.BUILDING_SIZE)
 	if not (await _command("admin", "setLevel forge 1"))["ok"]:
 		_fail("downgrade")
 		return
@@ -54,7 +58,7 @@ func _run() -> void:
 		_fail("restart")
 		return
 	var state: Dictionary = restored.world("world-1").city_state
-	if State.level(state, "forge") != 1 or State.rectangle(state["buildings"]["forge"], Layout.BUILDING_SIZE) != parcel:
+	if not state.is_read_only() or State.level(saved, "forge") != 2 or State.level(state, "forge") != 1 or State.rectangle(state["buildings"]["forge"], Layout.BUILDING_SIZE) != parcel:
 		_fail("persisted level and parcel")
 		return
 	if not (await _command("admin", "destroy forge"))["ok"] or State.level(worlds.world("world-1").city_state, "forge") != 0:
