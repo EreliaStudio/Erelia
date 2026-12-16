@@ -34,7 +34,18 @@ func _rates() -> bool:
 	for i in range(Session.REQUEST_LIMIT):
 		if not session.allow_request(Protocol.request("2", "command.execute", {"text": "/ping"})):
 			return false
-	return not session.allow_request({}) # malformed traffic cannot bypass the regular budget
+	if session.allow_request({}):
+		return false # malformed envelope uses the exhausted ordinary budget
+	# Invalid movement payloads must not inherit the privileged input allowance.
+	var invalid := Protocol.request("3", "exploration.input", {"x": 2.0, "z": 0.0, "jump": false})
+	if session.allow_request(invalid):
+		return false
+	invalid = Protocol.request("4", "exploration.input", {"x": 0.0, "z": 0.0, "jump": "yes"})
+	if session.allow_request(invalid):
+		return false
+	# The movement quota remains separate from the ordinary exhausted budget.
+	session.input_count = 0
+	return session.allow_request(movement)
 
 
 func _load(wanted: Dictionary) -> bool:
