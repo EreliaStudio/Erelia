@@ -212,22 +212,46 @@ static func _three_islands() -> String:
 static func _growth() -> String:
 	var config := Config.create("approach-growth", "Portal approach growth")
 	config["size"] = [192, 64, 192]
+	var stages: Array[Dictionary] = [
+		{"name": "cart", "levels": {}, "exit_open": false},
+		{"name": "Hall", "levels": {"guild-hall": 1}, "exit_open": false},
+		{"name": "Forge", "levels": {"guild-hall": 1, "forge": 1}, "exit_open": false},
+		{"name": "exit unlock", "levels": {"guild-hall": 1, "forge": 1}, "exit_open": true}]
 	for seed in ["growth-a", "growth-b"]:
-		var initial := Example.compose(ROOT, config, seed, {}, {"roads": true})
-		var grown := Example.compose(ROOT, config, seed, {"guild-hall": 1, "forge": 1}, {"roads": true, "portal": "Open"})
-		if initial.has("error") or grown.has("error"):
-			return "portal growth fixture: " + str(initial.get("error", grown.get("error", "")))
-		if initial.terrain.portals != grown.terrain.portals or initial.terrain.portal_approach_columns != grown.terrain.portal_approach_columns or initial.terrain.portal_approach_routes != grown.terrain.portal_approach_routes:
-			return "portal layout changes when town grows or exit unlocks"
-		if not initial.roads.columns.is_empty() or not _connected(grown, true):
-			return "grown town lacks a continuous portal road network"
+		var previous: Dictionary = {}
+		for stage in stages:
+			var context := "%s / %s" % [seed, stage["name"]]
+			var exit_open: bool = stage["exit_open"]
+			var scenario := Example.compose(ROOT, config, seed, stage["levels"], {"roads": true, "portal": "Open" if exit_open else "Closed"})
+			if scenario.has("error"):
+				return "portal growth fixture (%s): %s" % [context, scenario["error"]]
+			# The entry road already serves the future Hall approach at the cart stage.
+			# The exit landing and its road must remain hidden until progression unlocks it.
+			if not _connected(scenario, true, exit_open):
+				return "discontinuous portal road network or premature exit access (%s)" % context
+			if not scenario.overlay.hall_footprint.has_area() or Example.Layout.intersects_road(scenario.overlay.hall_footprint, scenario.roads.columns):
+				return "exterior road crosses the reserved Hall footprint (%s)" % context
+			if scenario.overlay.unconnected_lots != 0:
+				return "town parcel lacks street access (%s)" % context
+			if not previous.is_empty():
+				if previous.terrain.portals != scenario.terrain.portals or previous.terrain.portal_approach_columns != scenario.terrain.portal_approach_columns or previous.terrain.portal_approach_routes != scenario.terrain.portal_approach_routes:
+					return "portal layout changes during progression (%s)" % context
+				for point: Vector2i in previous.roads.columns:
+					if scenario.roads.columns.get(point) != previous.roads.columns[point]:
+						return "committed exterior road profile changed at %s (%s)" % [point, context]
+				var prior_access: Dictionary = previous.overlay.exterior_access_profiles()
+				var access: Dictionary = scenario.overlay.exterior_access_profiles()
+				for point: Vector2i in prior_access:
+					if access.get(point) != prior_access[point]:
+						return "committed town access profile changed at %s (%s)" % [point, context]
+			previous = scenario
 		var cityless := Example.compose(ROOT, config, seed, {}, {"city": false, "roads": true, "portal": "Open"})
 		if cityless.has("error") or not _connected(cityless, false):
 			return "cityless portal pair lacks a continuous road"
 	return ""
 
 
-static func _connected(scenario: Dictionary, town: bool) -> bool:
+static func _connected(scenario: Dictionary, town: bool, exit_open: bool = true) -> bool:
 	var roads = scenario.roads
 	if not roads.issues.is_empty() or roads.routes.is_empty():
 		return false
@@ -252,6 +276,11 @@ static func _connected(scenario: Dictionary, town: bool) -> bool:
 			return false
 		pending = remaining
 	for portal in scenario.terrain.portals:
+		if portal["id"] == "forward" and not exit_open:
+			var landing := Rect2i(portal["access"] - Vector2i.ONE * 2, Vector2i.ONE * 5)
+			if reached.has(portal["access"]) or Example.Layout.intersects_road(landing, roads.columns):
+				return false
+			continue
 		if not reached.has(portal["access"]) or not _pad(roads.columns, portal["access"], portal["origin"].y):
 			return false
 	if town:
