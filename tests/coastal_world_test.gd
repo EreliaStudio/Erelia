@@ -509,6 +509,10 @@ func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 	session.account_id = "test"
 	var send := func(_session: RefCounted, _message: Dictionary) -> void: pass
 	var world := worlds.world("world-1")
+	var preparation := await stream.prepare(world, worlds, self)
+	if not preparation.is_empty():
+		push_error("World preparation failed: " + preparation)
+		return false
 	if not stream.enter(session, world, Chunk.catalog(ROOT)["revision"], send, null, worlds).is_empty():
 		return false
 	var observer: Observer = stream._observers[session]
