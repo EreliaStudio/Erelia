@@ -74,6 +74,13 @@ with tempfile.TemporaryDirectory() as work:
         except (OSError, StopIteration, ValueError):
             return None
 
+    def cpu_seconds(pid):
+        try:
+            fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+        except (OSError, ValueError, IndexError):
+            return None
+
     try:
         server = json.loads(subprocess.check_output(account_cmd + ["add-server", "--name", "Performance",
             "--endpoint", "ws://127.0.0.1:8765", "--visibility", "private"], text=True))
@@ -100,12 +107,20 @@ with tempfile.TemporaryDirectory() as work:
                         "--script", "tests/performance_load_test.gd"], "client")
         wait(client, "client", "LOAD_PHASE_START", 170)
         peak_rss = rss_kib(game.pid)
+        client_peak_rss = rss_kib(client.pid)
+        active_start = time.monotonic()
+        cpu_start = cpu_seconds(game.pid)
         deadline = time.monotonic() + args.seconds + 20
         while client.poll() is None and time.monotonic() < deadline:
             rss = rss_kib(game.pid)
             if rss is not None:
                 peak_rss = max(peak_rss or 0, rss)
+            client_rss = rss_kib(client.pid)
+            if client_rss is not None:
+                client_peak_rss = max(client_peak_rss or 0, client_rss)
             time.sleep(0.1)
+        cpu_end = cpu_seconds(game.pid)
+        active_elapsed = time.monotonic() - active_start
         if client.poll() != 0 or "PERFORMANCE_LOAD_PASSED" not in logs["client"].read_text():
             raise RuntimeError("Client load test did not pass")
         time.sleep(3.2)
@@ -132,6 +147,10 @@ with tempfile.TemporaryDirectory() as work:
             "worst_p99_ms": max(m["work_p99_ms"] for m in nominal),
             "worst_max_ms": max(m["work_max_ms"] for m in nominal),
             "initial_rss_kib": initial_rss, "active_peak_rss_kib": peak_rss,
+            "client_peak_rss_kib": client_peak_rss,
+            "server_cpu_percent_one_core": (100 * (cpu_end - cpu_start) / active_elapsed
+                                           if cpu_start is not None and cpu_end is not None else None),
+            "worst_tick_gap_ms": max(m.get("tick_gap_max_ms", 0) for m in nominal),
             "after_rss_kib": rss_kib(game.pid),
             "target_met": all(m["actual_hz"] >= 59 and m["work_p99_ms"] < 10 for m in nominal)
         }))

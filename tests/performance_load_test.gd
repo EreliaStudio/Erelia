@@ -9,6 +9,8 @@ var peers: Array[Dictionary] = []
 var failure := ""
 var count := 0
 var stopping := false
+var rtt_samples: Array[float] = []
+var rtt_timeouts := 0
 
 
 func _initialize() -> void:
@@ -18,6 +20,12 @@ func _initialize() -> void:
 func _record(message: Dictionary, index: int) -> void:
 	var peer := peers[index]
 	if message.get("type") == "response":
+		if not peer["probe_id"].is_empty() and message.get("id") == peer["probe_id"]:
+			# Keep at most the latest 4096 samples for long opt-in runs.
+			if rtt_samples.size() >= 4096:
+				rtt_samples.pop_front()
+			rtt_samples.append(float(Time.get_ticks_usec() - int(peer["probe_at"])) / 1000.0)
+			peer["probe_id"] = ""
 		if not message.get("ok", false):
 			failure = str(message.get("error"))
 		return
@@ -68,7 +76,7 @@ func _run() -> void:
 	for i in range(count):
 		var client := Connection.new()
 		clients.append(client)
-		peers.append({"joined": false, "ready": false, "chunks": {}, "position": Vector3.ZERO, "snapshots": 0})
+		peers.append({"joined": false, "ready": false, "chunks": {}, "position": Vector3.ZERO, "snapshots": 0, "probe_id": "", "probe_at": 0})
 		root.add_child(client)
 		client.received.connect(_record.bind(i))
 		client.status_changed.connect(func(status: String) -> void:
@@ -95,8 +103,19 @@ func _run() -> void:
 	started = Time.get_ticks_msec()
 	var next := started
 	var requests := 0
+	var next_probe := started
 	while Time.get_ticks_msec() - started < duration * 1000 and failure.is_empty():
 		var now := Time.get_ticks_msec()
+		if now >= next_probe:
+			next_probe = now + 1000
+			for i in range(count):
+				var peer := peers[i]
+				if not peer["probe_id"].is_empty():
+					rtt_timeouts += 1
+				peer["probe_at"] = Time.get_ticks_usec()
+				peer["probe_id"] = clients[i].send_request("command.execute", {"text": "/ping"})
+				if peer["probe_id"].is_empty():
+					failure = "probe send"
 		if now >= next:
 			next = now + 16
 			for i in range(count):
@@ -120,7 +139,9 @@ func _run() -> void:
 	if OS.get_environment("TEST_PERF_FLAT") == "1" and moved != count:
 		_fail("all flat-world players must move")
 		return
-	print("LOAD_RESULT ", JSON.stringify({"players": count, "moved": moved, "inputs": requests, "snapshots": snapshots, "duration_ms": Time.get_ticks_msec() - started}))
+	rtt_samples.sort()
+	var rtt_p95 := rtt_samples[clampi(ceili(float(rtt_samples.size()) * 0.95) - 1, 0, rtt_samples.size() - 1)] if not rtt_samples.is_empty() else -1.0
+	print("LOAD_RESULT ", JSON.stringify({"players": count, "moved": moved, "inputs": requests, "snapshots": snapshots, "duration_ms": Time.get_ticks_msec() - started, "rtt_samples": rtt_samples.size(), "rtt_p95_ms": rtt_p95, "rtt_probe_timeouts": rtt_timeouts}))
 	# Disconnect intentionally and give the server time to release chunks and
 	# complete position persistence before the runner samples post-load state.
 	stopping = true

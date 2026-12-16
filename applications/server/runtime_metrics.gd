@@ -9,6 +9,8 @@ var sent_bytes := 0
 var _started := 0
 var _samples: Array[int] = []
 var _overruns := 0
+var _last_tick := 0
+var _max_gap := 0
 var _min_ready := 2147483647
 var _max_ready := 0
 
@@ -18,6 +20,9 @@ func record(started: int, stream: RefCounted) -> void:
 		return
 	if _started == 0:
 		_started = started
+	if _last_tick != 0:
+		_max_gap = maxi(_max_gap, started - _last_tick)
+	_last_tick = started
 	var elapsed := Time.get_ticks_usec() - started
 	_samples.append(elapsed)
 	var ready: int = stream.ready_count()
@@ -39,6 +44,7 @@ func record(started: int, stream: RefCounted) -> void:
 		"work_p99_ms": _percentile(0.99),
 		"work_max_ms": float(_samples.back()) / 1000.0,
 		"overruns": _overruns,
+		"tick_gap_max_ms": float(_max_gap) / 1000.0,
 		"min_ready": _min_ready,
 		"max_ready": _max_ready,
 		"memory_static_bytes": int(Performance.get_monitor(Performance.MEMORY_STATIC)),
@@ -49,6 +55,7 @@ func record(started: int, stream: RefCounted) -> void:
 	_started = Time.get_ticks_usec()
 	_samples.clear()
 	_overruns = 0
+	_max_gap = 0
 	_min_ready = 2147483647
 	_max_ready = 0
 	received_bytes = 0
