@@ -37,32 +37,50 @@ func _material(key: String) -> StandardMaterial3D:
 	return material
 
 
-func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary = {}, include_collision: bool = true) -> Node3D:
-	var node := Node3D.new()
-	node.position = Vector3(coordinate * Chunk.SIDE)
-	var mesh := ArrayMesh.new()
+# Collect plain mesh arrays and collision faces on a worker; no Nodes,
+# textures, GPU meshes or physics resources are created here. The renderer's
+# collectors must only be used by one task at a time.
+func prepare(bytes: PackedByteArray, neighbors: Dictionary = {}, include_collision: bool = true) -> Dictionary:
 	var groups := visual.collect(bytes, neighbors, true)
+	var surfaces: Dictionary = {}
 	for key in groups:
 		var group: Dictionary = groups[key]
 		if group["positions"].is_empty():
 			continue
-		var material := _material(key)
-		if material == null:
-			node.free()
-			return null
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array(group["positions"])
 		arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array(group["normals"])
 		arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array(group["uvs"])
+		surfaces[key] = arrays
+	return {"surfaces": surfaces, "faces": geometry.faces(bytes, neighbors) if include_collision else PackedVector3Array()}
+
+
+func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary = {}, include_collision: bool = true, debug_collision: bool = true) -> Node3D:
+	return publish(coordinate, prepare(bytes, neighbors, include_collision), debug_collision)
+
+
+func publish(coordinate: Vector3i, prepared: Dictionary, debug_collision: bool = true) -> Node3D:
+	var node := Node3D.new()
+	node.position = Vector3(coordinate * Chunk.SIDE)
+	var surfaces: Dictionary = prepared["surfaces"]
+	var mesh := ArrayMesh.new() if not surfaces.is_empty() else null
+	var visual_triangles := 0
+	for key in surfaces:
+		var material := _material(key)
+		if material == null:
+			node.free()
+			return null
+		var arrays: Array = surfaces[key]
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, material)
-	if mesh.get_surface_count() > 0:
+		visual_triangles += int(arrays[Mesh.ARRAY_VERTEX].size() / 3)
+	if mesh != null and mesh.get_surface_count() > 0:
 		var visible_mesh := MeshInstance3D.new()
 		visible_mesh.name = "VisualMesh"
 		visible_mesh.mesh = mesh
 		node.add_child(visible_mesh)
-	var faces := geometry.faces(bytes, neighbors) if include_collision else PackedVector3Array()
+	var faces: PackedVector3Array = prepared["faces"]
 	if not faces.is_empty():
 		var shape := Geometry.shape(faces)
 		var body := StaticBody3D.new()
@@ -73,19 +91,44 @@ func build(coordinate: Vector3i, bytes: PackedByteArray, neighbors: Dictionary =
 		collider.shape = shape
 		body.add_child(collider)
 		node.add_child(body)
-		var debug := MeshInstance3D.new()
-		debug.name = "ColliderMesh"
-		debug.layers = 2
-		debug.mesh = Geometry.debug_mesh(shape.get_faces())
-		node.add_child(debug)
-	node.set_meta("visual_triangles", triangle_count(node))
-	node.set_meta("collision_triangles", triangle_count(node, true))
+		if debug_collision:
+			ensure_debug_mesh(node)
+	node.set_meta("visual_triangles", visual_triangles)
+	node.set_meta("collision_triangles", int(faces.size() / 3))
 	return node
+
+
+# Collider-only rendering is a diagnostic; do not allocate another triangle
+# mesh for every streamed chunk during normal play.
+static func ensure_debug_mesh(node: Node3D) -> void:
+	if node.has_node("ColliderMesh"):
+		return
+	var body := node.get_node_or_null("Collider") as StaticBody3D
+	if body == null:
+		return
+	var collider := body.get_child(0) as CollisionShape3D
+	var debug := MeshInstance3D.new()
+	debug.name = "ColliderMesh"
+	debug.layers = 2
+	debug.mesh = Geometry.debug_mesh(collider.shape.get_faces())
+	node.add_child(debug)
+
+
+static func remove_debug_mesh(node: Node3D) -> void:
+	var debug := node.get_node_or_null("ColliderMesh")
+	if debug != null:
+		node.remove_child(debug)
+		debug.queue_free()
 
 
 # Count the actual mesh surfaces, not the input voxel polygons.
 static func triangle_count(node: Node3D, collider: bool = false) -> int:
 	var instance := node.get_node_or_null("ColliderMesh" if collider else "VisualMesh") as MeshInstance3D
 	if instance == null:
+		if collider:
+			var body := node.get_node_or_null("Collider") as StaticBody3D
+			if body != null:
+				var shape := (body.get_child(0) as CollisionShape3D).shape as ConcavePolygonShape3D
+				return int(shape.get_faces().size() / 3)
 		return 0
 	return int(instance.mesh.get_faces().size() / 3)

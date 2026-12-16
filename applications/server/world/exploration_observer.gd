@@ -18,6 +18,12 @@ var recover_after_edit := false
 var portal_pending := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
+var ordered_interest: Array = []
+var last_snapshot: Dictionary = {}
+var snapshot_at := 0
+var _interest_center: Variant = null
+var _interest_radius := Vector3i.ZERO
+var _interest_limit := Vector3i.ZERO
 var last_safe: Variant
 var _spawn_position := Vector3.ZERO
 var _restoring := false
@@ -41,6 +47,10 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	last_safe = null
 	wanted.clear()
 	sent.clear()
+	ordered_interest.clear()
+	last_snapshot.clear()
+	snapshot_at = 0
+	_interest_center = null
 
 
 func close() -> void:
@@ -51,6 +61,11 @@ func interest(store: Store, radius: Vector3i = RADIUS) -> void:
 	var center := Chunk.coordinate(position)
 	var limit := Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE))
 	center = center.clamp(Vector3i.ZERO, limit)
+	if center == _interest_center and radius == _interest_radius and limit == _interest_limit:
+		return
+	_interest_center = center
+	_interest_radius = radius
+	_interest_limit = limit
 	wanted.clear()
 	for y in range(maxi(0, center.y - radius.y), mini(limit.y, center.y + radius.y) + 1):
 		for z in range(maxi(0, center.z - radius.z), mini(limit.z, center.z + radius.z) + 1):
@@ -58,6 +73,8 @@ func interest(store: Store, radius: Vector3i = RADIUS) -> void:
 				var coordinate := Vector3i(x, y, z)
 				var offset := coordinate - center
 				wanted[coordinate] = absi(offset.x) + absi(offset.y) + absi(offset.z)
+	ordered_interest = wanted.keys()
+	ordered_interest.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return wanted[a] < wanted[b])
 
 
 func _spawn(store: Store) -> void:

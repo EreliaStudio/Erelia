@@ -20,10 +20,17 @@ var _avatars: Dictionary = {}
 var _targets: Dictionary = {}
 var _position := Vector3.ZERO
 var _clock := 0.0
+var _input_elapsed := 0.1
 var _jump_pending := false
 var _last_direction := Vector2.ZERO
 var _chunk_bytes: Dictionary = {}
 var _dirty_chunks: Dictionary = {}
+var _debug_chunks: Dictionary = {}
+var _mesh_revision := 0
+var _mesh_task := -1
+var _mesh_output: Array[Dictionary] = []
+const MESH_BATCH := 3
+var _avatar_mesh := Body.mesh()
 var _yaw := 0.75
 var _pitch := 0.42
 var _distance := 7.0
@@ -137,6 +144,8 @@ func change_world(id: String) -> void:
 	_chunks.clear()
 	_chunk_bytes.clear()
 	_dirty_chunks.clear()
+	_debug_chunks.clear()
+	_input_elapsed = 0.1
 	_last_direction = Vector2.ZERO
 	_avatars.clear()
 	_targets.clear()
@@ -183,7 +192,10 @@ func apply_event(event: String, data: Dictionary) -> void:
 				show_error("Invalid chunk payload.")
 				return
 			_chunk_bytes[coordinate] = bytes
-			_rebuild_around(coordinate)
+			if Chunk.is_empty(bytes):
+				_publish_mesh(coordinate, {"surfaces": {}, "faces": PackedVector3Array()})
+			else:
+				_rebuild_around(coordinate)
 		"exploration.unload":
 			if not _vector(data.get("coordinate")):
 				return
@@ -193,9 +205,12 @@ func apply_event(event: String, data: Dictionary) -> void:
 				_scene.remove_child(node)
 				node.queue_free()
 				_chunks.erase(coordinate)
+			var was_solid := _chunk_bytes.has(coordinate) and not Chunk.is_empty(_chunk_bytes[coordinate])
 			_chunk_bytes.erase(coordinate)
 			_dirty_chunks.erase(coordinate)
-			_rebuild_around(coordinate)
+			_debug_chunks.erase(coordinate)
+			if was_solid:
+				_rebuild_around(coordinate)
 		"exploration.players":
 			if not _vector(data.get("position")) or not data.get("ready") is bool or not data.get("players") is Array:
 				return
@@ -317,7 +332,7 @@ func _avatar(label: String, at: Vector3) -> Node3D:
 	_scene.add_child(node)
 	node.position = at
 	var mesh := MeshInstance3D.new()
-	mesh.mesh = Body.mesh()
+	mesh.mesh = _avatar_mesh
 	mesh.position = Body.CENTER
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color("#4597dd") if label == _identity else Color("#f0a74a")
@@ -325,7 +340,7 @@ func _avatar(label: String, at: Vector3) -> Node3D:
 	node.add_child(mesh)
 	var debug := MeshInstance3D.new()
 	debug.name = "ColliderMesh"
-	debug.mesh = Body.mesh()
+	debug.mesh = _avatar_mesh
 	debug.position = Body.CENTER
 	debug.layers = 2
 	var debug_material := StandardMaterial3D.new()
@@ -359,6 +374,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_close_construction()
 	elif event.keycode == KEY_F7:
 		_colliders_only = not _colliders_only
+		_debug_chunks.clear()
+		for coordinate in _chunks:
+			if _colliders_only:
+				_debug_chunks[coordinate] = true
+			else:
+				Renderer.remove_debug_mesh(_chunks[coordinate])
 	elif event.keycode == KEY_F5:
 		_first_person = not _first_person
 	else:
@@ -397,9 +418,10 @@ func _process(delta: float) -> void:
 	if not _ready_to_move or _connection == null:
 		return
 	_clock += delta
-	if _clock < 0.1:
+	_input_elapsed += delta
+	if _clock < 1.0 / 60.0:
 		return
-	_clock = 0.0
+	_clock = fmod(_clock, 1.0 / 60.0)
 	var direction := Vector2.ZERO
 	if is_visible_in_tree() and _view.has_focus() and not _construction.visible:
 		var forward := Vector2(-sin(_yaw), -cos(_yaw))
@@ -408,10 +430,15 @@ func _process(delta: float) -> void:
 		var r := int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_A))
 		direction = (forward * f + right * r).limit_length(1.0)
 	var jumping := _jump_pending and _view.has_focus() and not _construction.visible
-	if direction != Vector2.ZERO or _last_direction != Vector2.ZERO or jumping:
-		_connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": jumping})
-	_last_direction = direction
-	_jump_pending = false
+	# Send changes/jumps immediately at up to 60 Hz. A held unchanged
+	# direction only needs a heartbeat to renew the server's input timeout.
+	if direction != _last_direction or jumping or (direction != Vector2.ZERO and _input_elapsed >= 0.1):
+		if not _connection.send_request("exploration.input", {"x": direction.x, "z": direction.y, "jump": jumping}).is_empty():
+			_last_direction = direction
+			_input_elapsed = 0.0
+			_jump_pending = false
+	elif not jumping:
+		_jump_pending = false
 
 
 # Camera queries use the exact streamed triangle shapes in the viewport's
@@ -446,38 +473,71 @@ func _physics_process(_delta: float) -> void:
 # responsive during large terrain changes. Every queued mesh uses the newest
 # local bytes and neighbor bytes when it is rebuilt.
 func _rebuild_around(coordinate: Vector3i) -> void:
+	_mesh_revision += 1
 	if _chunk_bytes.has(coordinate):
-		_dirty_chunks[coordinate] = true
+		_dirty_chunks[coordinate] = _mesh_revision
 	for side in Geometry.DIRECTIONS:
-		if _chunk_bytes.has(coordinate + side):
-			_dirty_chunks[coordinate + side] = true
+		if _chunk_bytes.has(coordinate + side) and not Chunk.is_empty(_chunk_bytes[coordinate + side]):
+			_dirty_chunks[coordinate + side] = _mesh_revision
 
 
 func _flush_meshes() -> void:
-	if _dirty_chunks.is_empty():
-		return
+	var deadline := Time.get_ticks_usec() + 4000
+	var count := 0
+	if _mesh_task >= 0 and WorkerThreadPool.is_task_completed(_mesh_task):
+		WorkerThreadPool.wait_for_task_completion(_mesh_task)
+		_mesh_task = -1
+	if _mesh_task < 0:
+		# A payload is immutable once published by its worker. Revisions
+		# reject world resets and stale neighbor snapshots before GPU upload.
+		while not _mesh_output.is_empty():
+			var entry: Dictionary = _mesh_output.pop_front()
+			var coordinate: Vector3i = entry["coordinate"]
+			if not _chunk_bytes.has(coordinate) or _dirty_chunks.get(coordinate, -1) != entry["revision"]:
+				continue
+			_dirty_chunks.erase(coordinate)
+			_publish_mesh(coordinate, entry["prepared"])
+			count += 1
+			if count >= MESH_BATCH or Time.get_ticks_usec() >= deadline:
+				break
+		if _mesh_output.is_empty() and not _dirty_chunks.is_empty():
+			_schedule_meshes()
+	# Debug meshes also respect the frame work budget.
+	for coordinate in _debug_chunks.keys():
+		if count >= MESH_BATCH or (count > 0 and Time.get_ticks_usec() >= deadline):
+			break
+		_debug_chunks.erase(coordinate)
+		if _colliders_only and _chunks.has(coordinate):
+			Renderer.ensure_debug_mesh(_chunks[coordinate])
+			count += 1
+
+
+func _schedule_meshes() -> void:
 	var center := Chunk.coordinate(_position)
 	var ordered := _dirty_chunks.keys()
 	ordered.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
 		return Vector3(a - center).length_squared() < Vector3(b - center).length_squared())
-	var deadline := Time.get_ticks_usec() + 8000
-	var count := 0
-	for coordinate in ordered:
-		if count >= 4 or (count > 0 and Time.get_ticks_usec() >= deadline):
+	var jobs: Array[Dictionary] = []
+	for coordinate: Vector3i in ordered:
+		var neighbors: Dictionary = {}
+		for side in Geometry.DIRECTIONS:
+			if _chunk_bytes.has(coordinate + side):
+				neighbors[side] = _chunk_bytes[coordinate + side]
+		jobs.append({"coordinate": coordinate, "revision": _dirty_chunks[coordinate],
+			"bytes": _chunk_bytes[coordinate], "neighbors": neighbors})
+		if jobs.size() >= MESH_BATCH:
 			break
-		_dirty_chunks.erase(coordinate)
-		_rebuild(coordinate)
-		count += 1
+	var renderer := _renderer
+	var output: Array[Dictionary] = []
+	_mesh_output = output
+	_mesh_task = WorkerThreadPool.add_task(func() -> void:
+		for job in jobs:
+			output.append({"coordinate": job["coordinate"], "revision": job["revision"],
+				"prepared": renderer.prepare(job["bytes"], job["neighbors"])}))
 
 
-func _rebuild(coordinate: Vector3i) -> void:
-	if not _chunk_bytes.has(coordinate):
-		return
-	var neighbors: Dictionary = {}
-	for side in Geometry.DIRECTIONS:
-		if _chunk_bytes.has(coordinate + side):
-			neighbors[side] = _chunk_bytes[coordinate + side]
-	var node := _renderer.build(coordinate, _chunk_bytes[coordinate], neighbors)
+func _publish_mesh(coordinate: Vector3i, prepared: Dictionary) -> void:
+	var node := _renderer.publish(coordinate, prepared, _colliders_only)
 	if node == null:
 		show_error("Missing visual asset.")
 		return
@@ -487,6 +547,14 @@ func _rebuild(coordinate: Vector3i) -> void:
 		previous.queue_free()
 	_scene.add_child(node)
 	_chunks[coordinate] = node
+	_debug_chunks.erase(coordinate)
+
+
+func _exit_tree() -> void:
+	if _mesh_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_mesh_task)
+		_mesh_task = -1
+	_mesh_output.clear()
 
 
 func triangle_counts() -> Vector2i:

@@ -134,6 +134,9 @@ func _run() -> void:
 	if view._exploration._camera.cull_mask != 2 or not view._exploration._colliders_only:
 		_fail("F7 collider-only mode")
 		return
+	# Diagnostic meshes are generated on demand within the frame budget.
+	if not await _wait(func() -> bool: return view._exploration._debug_chunks.is_empty(), "debug mesh queue"):
+		return
 	var found := false
 	for node in view._exploration._chunks.values():
 		var collider := node.get_node_or_null("ColliderMesh") as MeshInstance3D
@@ -152,6 +155,10 @@ func _run() -> void:
 	if view._exploration._camera.cull_mask != 1:
 		_fail("F7 normal rendering")
 		return
+	for node in view._exploration._chunks.values():
+		if node.has_node("ColliderMesh"):
+			_fail("debug mesh retained in normal mode")
+			return
 	key.keycode = KEY_F5
 	view._exploration._unhandled_key_input(key)
 	if not view._exploration._first_person or view._exploration._avatars[view._identity].visible:
