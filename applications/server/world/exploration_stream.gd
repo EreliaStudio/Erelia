@@ -530,9 +530,12 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
 		var requested := false
-		for coordinate: Vector3i in observer.ordered_interest:
+		var count := observer.ordered_interest.size()
+		for _candidate in range(count):
 			if Time.get_ticks_usec() >= deadline:
 				break
+			var coordinate: Vector3i = observer.ordered_interest[observer.generation_cursor]
+			observer.generation_cursor = (observer.generation_cursor + 1) % count
 			if store.can_request(coordinate):
 				store.request(coordinate)
 				in_flight += 1
@@ -565,9 +568,12 @@ func _send_chunks(send: Callable, deadline: int) -> void:
 				unloaded += 1
 				peer_unloaded += 1
 		var budget := MAX_CHUNKS_PER_PEER
-		for coordinate in observer.ordered_interest:
+		var count := observer.ordered_interest.size()
+		for _candidate in range(count):
 			if budget <= 0 or total >= MAX_CHUNKS_PER_PASS or Time.get_ticks_usec() >= deadline:
 				break
+			var coordinate: Vector3i = observer.ordered_interest[observer.delivery_cursor]
+			observer.delivery_cursor = (observer.delivery_cursor + 1) % count
 			if observer.sent.has(coordinate) or not store.is_ready(coordinate):
 				continue
 			var wire: String = store.chunks[coordinate]["wire"]
@@ -577,6 +583,8 @@ func _send_chunks(send: Callable, deadline: int) -> void:
 			# of the socket buffer for movement replies, snapshots and control.
 			if buffered + wire.length() + 256 > CHUNK_BULK_BUFFER_BYTES:
 				_chunk_backpressure += 1
+				# Retry this payload first when the socket drains.
+				observer.delivery_cursor = (observer.delivery_cursor + count - 1) % count
 				break
 			_send(send, session, "exploration.chunk", {"world_id": observer.world_id,
 				"coordinate": Chunk.components(coordinate), "cells": wire})
