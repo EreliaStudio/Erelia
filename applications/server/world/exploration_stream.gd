@@ -444,8 +444,11 @@ static func _next_due(due: int, now: int, interval: int) -> int:
 
 
 func _sync_members(sessions: Array, worlds: RefCounted, send: Callable) -> void:
+	var active: Dictionary = {}
+	for session in sessions:
+		active[session] = true
 	for session in _observers.keys():
-		if not sessions.has(session) or not session.opened or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		if not active.has(session) or not session.opened or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 			leave(session, worlds)
 			continue
 		var member = worlds.player(session.account_id)
