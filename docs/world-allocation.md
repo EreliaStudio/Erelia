@@ -8,10 +8,14 @@ a surface site; its interior is not.
 Each interior is allocated in empty space east of the entire rectangle, in
 the same World and coordinate system. The allocation advances by the actual
 horizontal extent of the occupied seven-voxel units (rooms, corridors, stairs
-and shafts) and leaves 192 empty voxels between the Overworld and the first
-interior, and between successive interiors. This clearance exceeds the
-current gameplay camera's 150-voxel far plane plus its maximum 18-voxel offset.
-Review the clearance if gameplay visibility changes.
+and shafts) and reserves a permanent **15-chunk** border (240 voxels with the current
+16-voxel chunks) around the Overworld and around each interior's complete
+chunk envelope. No other interior may occupy that border. Two reservations
+may share the same empty border: the minimum distance between occupied
+chunk envelopes is 15 whole chunks, not 30. This clearance exceeds the
+current gameplay camera's 150-voxel far plane plus its maximum 18-voxel
+offset. Review the clearance if gameplay visibility changes. Future
+teleport-linked building interiors should follow the same reservation rule.
 
 The runtime streaming extent grows to include the interiors. The authored
 dimensions, island generation, city boundaries, roads, and Overworld archive

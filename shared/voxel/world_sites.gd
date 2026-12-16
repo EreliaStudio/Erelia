@@ -300,9 +300,10 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 		return "Cannot allocate %s: %s" % [site.id, "; ".join(failures)]
 	var area: Rect2i = selected.area
 	var bounds: Rect2i = plan.bounds
-	reserved.append(area)
+	var lock: Rect2i = selected.reservation
+	reserved.append(lock)
 	_interior_edge = area.end.x
-	interior_extent = interior_extent.max(area.end + Vector2i.ONE * Allocation.CLEARANCE)
+	interior_extent = interior_extent.max(lock.end)
 	var offset := area.position + Vector2i.ONE * Room.HALF - bounds.position * Room.SIDE
 	var start := Vector3i(offset.x, selected.height, offset.y)
 	var outside: Vector3i = site.origin
@@ -314,6 +315,7 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var interior_start := _composer.placements.size()
 	_gate(site.id + "-out", gate, start, 3, returning)
 	site["interior"] = area
+	site["interior_reservation"] = lock
 	site["gate"] = start
 	site["floors"] = kit.floors
 	var error := _interior(site, plan, start)

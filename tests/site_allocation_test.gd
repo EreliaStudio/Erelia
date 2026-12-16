@@ -76,7 +76,7 @@ func _fixture(size: Vector2i, sampler: Callable) -> Sites:
 func _height() -> bool:
 	var plan := {"occupied": {Vector3i(0, -1, 0): -1, Vector3i(0, 4, 0): 0}, "bounds": Rect2i(0, 0, 1, 1)}
 	var fitting := Allocation.allocate(plan, 42, 16)
-	return fitting.has("area") and fitting.height == 8 and Allocation.allocate(plan, 41, 16).has("error")
+	return fitting.has("area") and fitting.height == 8 and Allocation.allocate(plan, 41, 16).has("error") and Allocation.CLEARANCE_CHUNKS == 15 and Allocation.CLEARANCE == 240 and Allocation.reservation(Rect2i(1, 2, 17, 15)) == Rect2i(-240, -240, 512, 512)
 
 
 func _missing_sites() -> bool:
@@ -123,10 +123,10 @@ func _isolated() -> bool:
 		if not site.has("interior"):
 			continue
 		var area: Rect2i = site.interior
-		if overworld.grow(Allocation.CLEARANCE).intersects(area):
+		if Allocation.reservation(overworld).intersects(area) or site.interior_reservation != Allocation.reservation(area) or not first.exterior.reserved.has(site.interior_reservation):
 			return false
 		for other in previous:
-			if other.grow(Allocation.CLEARANCE).intersects(area):
+			if Allocation.reservation(other).intersects(area):
 				return false
 		previous.append(area)
 		var coord := Chunk.coordinate(Vector3(site.gate))
