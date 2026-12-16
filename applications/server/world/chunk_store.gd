@@ -288,9 +288,12 @@ func _collect_meshes(wanted: Dictionary, service_deadline: int) -> void:
 			return
 	if Time.get_ticks_usec() >= deadline:
 		return
+	if wanted.is_empty():
+		# No worker is running here and all completed output was drained.
+		# Release the private geometry cache even during gradual chunk eviction.
+		_mesher = null
+		return
 	if _dirty.is_empty():
-		if wanted.is_empty():
-			_mesher = null
 		return
 	if _mesher == null:
 		_mesher = geometry.fork()
