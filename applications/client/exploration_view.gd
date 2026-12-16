@@ -461,6 +461,16 @@ func _region_known(at: Vector3) -> bool:
 	return true
 
 
+func _movement_direction() -> Vector2:
+	if is_visible_in_tree() and _view.has_focus() and not _construction.visible:
+		var forward := Vector2(-sin(_yaw), -cos(_yaw))
+		var right := Vector2(cos(_yaw), -sin(_yaw))
+		var f := int(Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
+		var r := int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_A))
+		return (forward * f + right * r).limit_length(1.0)
+	return Vector2.ZERO
+
+
 func _simulate_local() -> void:
 	if not _snapshot.is_empty():
 		var snapshot := _snapshot
@@ -475,13 +485,7 @@ func _simulate_local() -> void:
 			_prediction_started = false
 			_jump_pending = false
 	if _ready_to_move and _connection != null:
-		var direction := Vector2.ZERO
-		if is_visible_in_tree() and _view.has_focus() and not _construction.visible:
-			var forward := Vector2(-sin(_yaw), -cos(_yaw))
-			var right := Vector2(cos(_yaw), -sin(_yaw))
-			var f := int(Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_W)) - int(Input.is_key_pressed(KEY_S))
-			var r := int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_A))
-			direction = (forward * f + right * r).limit_length(1.0)
+		var direction := _movement_direction()
 		var jumping := _jump_pending and _view.has_focus() and not _construction.visible
 		if not jumping:
 			_jump_pending = false
