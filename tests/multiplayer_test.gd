@@ -132,8 +132,11 @@ func _run() -> void:
 		quit(1)
 		return
 	await _wait(func() -> bool: return _welcome(2) == old and _count(0, 3), "reconnect with stable account")
+	# The next integration test reuses these accounts on the same server.
+	# Finish the WebSocket close handshakes before exiting this process.
 	for client in _clients:
 		client.disconnect_from_server()
+	await _wait(func() -> bool: return _statuses.count("Disconnected") == _clients.size(), "all clients disconnected")
 	if _failed:
 		quit(1)
 	else:

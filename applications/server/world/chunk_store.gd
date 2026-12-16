@@ -2,11 +2,13 @@ extends RefCounted
 
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const CityState = preload("res://applications/server/world/city_state.gd")
 const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
 
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 
 var terrain := Terrain.new()
+var _resident: Dictionary = {}
 var geometry: Geometry
 var physics := World3D.new()
 var chunks: Dictionary = {}
@@ -19,7 +21,7 @@ var _revision := 0
 var _mesher: Geometry
 var _mesh_task := -1
 var _mesh_output: Array[Dictionary] = []
-const MESH_BATCH := 3
+const MESH_BATCH := 6
 const MAX_UNLOAD_PER_COLLECT := 64
 const Roads = preload("res://shared/voxel/road_network.gd")
 var completed: Dictionary = {}
@@ -47,12 +49,25 @@ func request(coordinate: Vector3i) -> void:
 		result[0] = bytes
 		if bytes.size() == Chunk.BYTE_COUNT:
 			result[1] = Chunk.wire(bytes)
-			result[2] = Chunk.is_empty(bytes))
+			result[2] = Chunk.is_empty(bytes), true, "Streamed terrain")
 	pending[coordinate] = {"task": task, "result": result, "patch": patch}
 
 
-func collect(wanted: Dictionary) -> void:
+# The stream replaces its frozen union on every interest change. A mutable
+# dictionary supplied by another caller must always be checked afresh.
+func has_all(wanted: Dictionary) -> bool:
+	return is_same(wanted, _resident) and chunks.size() == wanted.size()
+
+
+func collect(wanted: Dictionary, deadline: int = 0) -> void:
+	if deadline == 0:
+		deadline = Time.get_ticks_usec() + 3500
+	if pending.is_empty() and has_all(wanted):
+		_collect_meshes(wanted, deadline)
+		return
 	for coordinate in pending.keys():
+		if Time.get_ticks_usec() >= deadline:
+			return
 		var entry: Dictionary = pending[coordinate]
 		if not WorkerThreadPool.is_task_completed(entry["task"]):
 			continue
@@ -75,14 +90,26 @@ func collect(wanted: Dictionary) -> void:
 	for coordinate in _retry_at.keys():
 		if not wanted.has(coordinate):
 			_retry_at.erase(coordinate)
-	var unloaded := 0
-	for coordinate in chunks.keys():
-		if not wanted.has(coordinate):
-			_unload(coordinate)
-			unloaded += 1
-			if unloaded >= MAX_UNLOAD_PER_COLLECT:
+	# Once there are no outsiders, all later arrivals are checked against
+	# this exact union above. Avoid rescanning hundreds of resident chunks
+	# on every partially filled pass. Removals invalidate the proof.
+	if not is_same(_resident, wanted):
+		var unloaded := 0
+		var complete := true
+		for coordinate in chunks.keys():
+			if Time.get_ticks_usec() >= deadline:
+				complete = false
 				break
-	_collect_meshes(wanted)
+			if not wanted.has(coordinate):
+				_unload(coordinate)
+				unloaded += 1
+				if unloaded >= MAX_UNLOAD_PER_COLLECT:
+					complete = false
+					break
+		if complete and wanted.is_read_only():
+			_resident = wanted
+	if Time.get_ticks_usec() < deadline:
+		_collect_meshes(wanted, deadline)
 
 
 func replace_city(next: CityOverlay, state: Dictionary, prepared_spawn: Dictionary = {}) -> Dictionary:
@@ -100,7 +127,7 @@ func replace_city(next: CityOverlay, state: Dictionary, prepared_spawn: Dictiona
 			_retry_at.erase(coordinate)
 	city = next
 	spawn_data = prepared_spawn
-	city_state = state.duplicate(true)
+	city_state = CityState.snapshot(state)
 	return changed
 
 
@@ -125,9 +152,9 @@ func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
 		_next = null
 		_next_spawn = {}
 		_progress.clear()
-	if state == city_state and events == completed and world.exit_open == exit_open:
+	if (is_same(state, city_state) or state == city_state) and events == completed and world.exit_open == exit_open:
 		return {}
-	_progress = {"state": state.duplicate(true), "events": events.duplicate(), "open": world.exit_open}
+	_progress = {"state": CityState.snapshot(state), "events": events.duplicate(), "open": world.exit_open}
 	_next = CityOverlay.new()
 	_task = WorkerThreadPool.add_task(func() -> void:
 		if not content.is_empty():
@@ -171,6 +198,21 @@ func surface_at(x: int, z: int) -> int:
 	return city.surface_at(x, z, natural) if city != null else natural
 
 
+func idle() -> bool:
+	return chunks.is_empty() and pending.is_empty() and _task < 0 and _mesh_task < 0 and _mesh_output.is_empty()
+
+
+# Only called after all jobs and physics bodies have drained.
+func detach_layout() -> Array:
+	assert(idle())
+	var data := [terrain, city, city_state, spawn_data]
+	terrain = null
+	city = null
+	city_state = {}
+	spawn_data = {}
+	return data
+
+
 func shutdown() -> void:
 	if _mesh_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_mesh_task)
@@ -184,6 +226,7 @@ func shutdown() -> void:
 	for entry in pending.values():
 		WorkerThreadPool.wait_for_task_completion(entry["task"])
 	pending.clear()
+	_resident = {}
 	for coordinate in chunks.keys():
 		_remove(coordinate)
 	_retry_at.clear()
@@ -205,13 +248,13 @@ func _publish(coordinate: Vector3i, bytes: PackedByteArray, wire: String, faces:
 
 
 func _unload(coordinate: Vector3i) -> void:
-	var was_empty: bool = chunks[coordinate]["empty"]
-	_remove(coordinate)
-	if not was_empty:
+	if not chunks[coordinate]["empty"]:
 		_mark(coordinate)
+	_remove(coordinate)
 
 
 func _remove(coordinate: Vector3i) -> void:
+	_resident = {}
 	var body: RID = chunks[coordinate]["body"]
 	if body.is_valid():
 		PhysicsServer3D.free_rid(body)
@@ -243,11 +286,11 @@ func is_ready(coordinate: Vector3i) -> bool:
 
 func _mark(coordinate: Vector3i) -> void:
 	_revision += 1
-	if chunks.has(coordinate):
-		_dirty[coordinate] = _revision
+	var bytes: PackedByteArray = chunks[coordinate]["bytes"]
+	_dirty[coordinate] = _revision
 	for side in Geometry.DIRECTIONS:
 		var neighbor: Vector3i = coordinate + side
-		if chunks.has(neighbor) and not chunks[neighbor]["empty"]:
+		if chunks.has(neighbor) and not chunks[neighbor]["empty"] and Chunk.touches(bytes, chunks[neighbor]["bytes"], side):
 			_dirty[neighbor] = _revision
 
 
@@ -255,15 +298,16 @@ func _mark(coordinate: Vector3i) -> void:
 # thread. Only immutable voxel data and private cache state reach the worker.
 # Collision resources/RIDs are published on the owning thread, and stale
 # results are discarded if an overlay, neighbor or interest changed.
-func _collect_meshes(wanted: Dictionary) -> void:
+func _collect_meshes(wanted: Dictionary, service_deadline: int) -> void:
 	if _mesh_task >= 0:
 		if not WorkerThreadPool.is_task_completed(_mesh_task):
 			return
 		WorkerThreadPool.wait_for_task_completion(_mesh_task)
 		_mesh_task = -1
-	var deadline := Time.get_ticks_usec() + 1800
-	var published := 0
+	var deadline := mini(service_deadline, Time.get_ticks_usec() + 1800)
 	while not _mesh_output.is_empty():
+		if Time.get_ticks_usec() >= deadline:
+			return
 		var entry: Dictionary = _mesh_output.pop_front()
 		var coordinate: Vector3i = entry["coordinate"]
 		if _dirty.get(coordinate, -1) != entry["revision"] or not wanted.has(coordinate):
@@ -274,22 +318,35 @@ func _collect_meshes(wanted: Dictionary) -> void:
 			PhysicsServer3D.free_rid(body)
 		_publish(coordinate, chunk["bytes"], chunk["wire"], entry["faces"])
 		_dirty.erase(coordinate)
-		published += 1
-		if published >= MESH_BATCH or Time.get_ticks_usec() >= deadline:
-			return
+	if Time.get_ticks_usec() >= deadline:
+		return
+	if wanted.is_empty():
+		# No worker is running here and all completed output was drained.
+		# Release the private geometry cache even during gradual chunk eviction.
+		_mesher = null
+		return
 	if _dirty.is_empty():
-		if wanted.is_empty():
-			_mesher = null
 		return
 	if _mesher == null:
 		_mesher = geometry.fork()
-	var coordinates := _dirty.keys()
-	coordinates.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
-		return int(wanted.get(a, 999999)) < int(wanted.get(b, 999999)))
-	var jobs: Array[Dictionary] = []
-	for coordinate: Vector3i in coordinates:
+	# Bucket only the dirty subset. Priorities are small Manhattan distances.
+	var by_distance := {}
+	for coordinate in _dirty:
 		if not wanted.has(coordinate):
 			continue
+		var distance := int(wanted[coordinate])
+		if not by_distance.has(distance):
+			by_distance[distance] = []
+		by_distance[distance].append(coordinate)
+	var distances := by_distance.keys()
+	distances.sort()
+	var coordinates := []
+	for distance in distances:
+		coordinates.append_array(by_distance[distance])
+		if coordinates.size() >= MESH_BATCH:
+			break
+	var jobs: Array[Dictionary] = []
+	for coordinate: Vector3i in coordinates:
 		var neighbors: Dictionary = {}
 		for side in Geometry.DIRECTIONS:
 			if chunks.has(coordinate + side):
@@ -305,4 +362,4 @@ func _collect_meshes(wanted: Dictionary) -> void:
 	_mesh_task = WorkerThreadPool.add_task(func() -> void:
 		for job in jobs:
 			output.append({"coordinate": job["coordinate"], "revision": job["revision"],
-				"faces": _mesher.faces(job["bytes"], job["neighbors"])}))
+				"faces": _mesher.faces(job["bytes"], job["neighbors"])}), true, "Streamed collisions")

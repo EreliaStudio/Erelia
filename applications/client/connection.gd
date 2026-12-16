@@ -36,7 +36,7 @@ func send_request(method: String, params: Dictionary) -> String:
 		return ""
 	var id := str(_next_id)
 	_next_id += 1
-	if socket.send_text(JSON.stringify(Protocol.request(id, method, params))) != OK:
+	if socket.send_text(JSON.stringify(Protocol.request(id, method, params), "", false)) != OK:
 		return ""
 	return id
 

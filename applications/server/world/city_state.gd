@@ -8,6 +8,45 @@ static func initial() -> Dictionary:
 	return {"version": 2, "buildings": {}}
 
 
+# Published city data is JSON. Godot only locks the outer container, so
+# lock nested road rows and building positions before sharing with workers.
+static func freeze(value: Variant) -> void:
+	if value is Dictionary:
+		if value.is_read_only():
+			return
+		for key in value:
+			freeze(value[key])
+		value.make_read_only()
+	elif value is Array:
+		if value.is_read_only():
+			return
+		for child in value:
+			if child is Array or child is Dictionary:
+				freeze(child)
+		value.make_read_only()
+
+
+# Edits replace road history as a whole. A published road network can
+# contain tens of thousands of rows and never needs to be copied per edit.
+static func _editable(state: Dictionary) -> Dictionary:
+	var history: Variant = state.get("road_history")
+	if not history is Dictionary or not history.is_read_only():
+		return state.duplicate(true)
+	var fields := state.duplicate()
+	fields.erase("road_history")
+	fields = fields.duplicate(true)
+	fields["road_history"] = history
+	return fields
+
+
+static func snapshot(state: Dictionary) -> Dictionary:
+	if state.is_read_only():
+		return state
+	var copy := _editable(state)
+	freeze(copy)
+	return copy
+
+
 # Version one stored the top-left of larger parcels. Shrink around their
 # existing centers without losing completed projects or shifting the Hall.
 static func restore(value: Variant) -> Dictionary:
@@ -89,7 +128,7 @@ static func set_level(state: Dictionary, definition: Dictionary, hall: Rect2i, b
 	if id != Definition.HALL and level(state, Definition.HALL) == 0:
 		return {"error": "hall_not_constructed"}
 	var current := level(state, id)
-	var candidate := state.duplicate(true)
+	var candidate := _editable(state)
 	var buildings: Dictionary = candidate["buildings"]
 	if current == 0:
 		var parcel := hall
@@ -114,7 +153,7 @@ static func destroy(state: Dictionary, definition: Dictionary, id: String) -> Di
 		return {"error": "building_not_constructed"}
 	if id == Definition.HALL and state["buildings"].size() > 1:
 		return {"error": "hall_has_other_buildings"}
-	var candidate := state.duplicate(true)
+	var candidate := _editable(state)
 	candidate["buildings"].erase(id)
 	return {"state": candidate}
 

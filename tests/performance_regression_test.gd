@@ -9,6 +9,7 @@ const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Session = preload("res://applications/server/session.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Config = preload("res://shared/world_config.gd")
+const ChunkChecks = preload("res://tests/chunk_optimization_checks.gd")
 const PredictionChecks = preload("res://tests/movement_prediction_checks.gd")
 
 var store := Store.new()
@@ -103,8 +104,11 @@ func _run() -> void:
 			return
 	var a := Vector3i(3, 0, 3)
 	var b := a + Vector3i.RIGHT
-	if not await _load({a: 0, b: 1}) or not _faces_match(a, {Vector3i.RIGHT: store.chunks[b]["bytes"]}):
-		_fail("initial collision seam")
+	var interest := {a: 0, b: 1}
+	interest.make_read_only()
+	store.collect(interest)
+	if store.has_all(interest) or not await _load(interest) or not store.has_all(interest) or not _faces_match(a, {Vector3i.RIGHT: store.chunks[b]["bytes"]}):
+		_fail("incremental interest fill and initial collision seam")
 		return
 	var x := a.x * Chunk.SIDE + 8
 	var z := a.z * Chunk.SIDE + 8
@@ -114,8 +118,10 @@ func _run() -> void:
 		return
 	# Removing a neighbor reopens its shared boundary. Dirty chunks are not
 	# considered collision-ready until the matching worker result is published.
-	store.collect({a: 0})
-	if store.is_ready(a) or store.chunks.has(b):
+	var reduced := {a: 0}
+	reduced.make_read_only()
+	store.collect(reduced)
+	if store.has_all(interest) or not store.has_all(reduced) or store.is_ready(a) or store.chunks.has(b):
 		_fail("dirty seam cannot be considered ready")
 		return
 	# Re-add the same coordinate while a stale boundary mesh may be in flight.
@@ -127,6 +133,10 @@ func _run() -> void:
 	renderer.references = catalog["references"]
 	if not renderer.configure().is_empty():
 		_fail("renderer setup")
+		return
+	var mesh_error := await ChunkChecks.run(self, renderer, catalog)
+	if not mesh_error.is_empty():
+		_fail(mesh_error)
 		return
 	var node := renderer.build(a, store.chunks[a]["bytes"], {}, true, false)
 	if node == null or node.has_node("ColliderMesh") or Renderer.triangle_count(node, true) <= 0:

@@ -9,6 +9,7 @@ const RISE := 3
 const LONG_TILE := 36
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i(0, -1), Vector2i.LEFT, Vector2i(0, 1)]
 
+var _shared: PlanCache
 var _base: Callable
 var _reserved: Callable
 var _seed: String
@@ -16,7 +17,39 @@ var _plans: Dictionary = {}
 var _long_plans: Dictionary = {}
 
 
-func configure(base: Callable, reserved: Callable, seed: String) -> void:
+# A terrain shares only completed, immutable planning decisions. Noise
+# resources, raw column samples and in-progress searches stay worker-local.
+# Duplicate misses may compute in parallel. Never lock during a search.
+class PlanCache:
+	const CAPACITY := 512
+	var _mutex := Mutex.new()
+	var _entries: Dictionary[Vector3i, Dictionary] = {}
+	var _keys: Array[Vector3i] = []
+	var _next := 0
+
+	func resolve(key: Vector3i, build: Callable) -> Dictionary:
+		_mutex.lock()
+		if _entries.has(key):
+			var found := _entries[key]
+			_mutex.unlock()
+			return found
+		_mutex.unlock()
+		var result: Dictionary = build.call()
+		_mutex.lock()
+		if not _entries.has(key):
+			if _keys.size() < CAPACITY:
+				_keys.append(key)
+			else:
+				_entries.erase(_keys[_next])
+				_keys[_next] = key
+				_next = (_next + 1) % CAPACITY
+			_entries[key] = result
+		_mutex.unlock()
+		return result
+
+
+func configure(base: Callable, reserved: Callable, seed: String, shared: PlanCache = null) -> void:
+	_shared = shared
 	_base = base
 	_reserved = reserved
 	_seed = seed
@@ -32,11 +65,13 @@ func sample(x: int, z: int) -> Dictionary:
 	var tile := Vector2i(floori(float(x) / TILE), floori(float(z) / TILE))
 	var macro := Vector2i(floori(float(x) / LONG_TILE), floori(float(z) / LONG_TILE))
 	if not _long_plans.has(macro):
-		_long_plans[macro] = _plan_long(macro)
+		_long_plans[macro] = _plan_long(macro) if _shared == null else _shared.resolve(
+			Vector3i(macro.x, LONG_TILE, macro.y), _plan_long.bind(macro))
 	var changes: Dictionary = _long_plans[macro]
 	if not changes.has(point):
 		if not _plans.has(tile):
-			_plans[tile] = _plan(tile, changes)
+			_plans[tile] = _plan(tile, changes) if _shared == null else _shared.resolve(
+				Vector3i(tile.x, TILE, tile.y), _plan.bind(tile, changes))
 		changes = _plans[tile]
 	if not changes.has(point):
 		return original

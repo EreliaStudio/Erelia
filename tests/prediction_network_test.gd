@@ -234,6 +234,27 @@ func _run() -> void:
 		peers[i]["origin"] = origin
 		peers[i]["measuring"] = true
 	print("LOAD_READY_MS ", Time.get_ticks_msec() - ready_started)
+	var primary := views[0]
+	var triangles := primary.triangle_counts()
+	var surfaces := 0
+	var vertices := 0
+	for node: Node3D in primary._chunks.values():
+		var instance := node.get_node_or_null("VisualMesh") as MeshInstance3D
+		if instance == null:
+			continue
+		var mesh := instance.mesh as ArrayMesh
+		surfaces += mesh.get_surface_count()
+		for surface in range(mesh.get_surface_count()):
+			vertices += mesh.surface_get_array_len(surface)
+	var scene := {"chunks": primary._chunk_bytes.size(), "surfaces": surfaces, "vertices": vertices,
+		"visual_triangles": triangles.x, "collision_triangles": triangles.y}
+	if DisplayServer.get_name() != "headless":
+		var viewport := primary._viewport
+		scene["draw_calls"] = viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_DRAW_CALLS_IN_FRAME)
+		scene["primitives"] = viewport.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)
+		scene["adapter"] = RenderingServer.get_video_adapter_name()
+		scene["viewport"] = str(viewport.size)
+	print("LOAD_SCENE ", JSON.stringify(scene))
 	print("LOAD_PHASE_START")
 	var start := Time.get_ticks_usec()
 	var remote_max_step := 0.0
@@ -335,6 +356,7 @@ func _run() -> void:
 		player_results.append({"peer": i, "travel": peer["travel"], "displacement": peer["displacement"],
 			"snapshots": peer["snapshots"], "input_to_prediction_ms": peer["first_motion_ms"], "input_to_ack_ms": peer["first_ack_ms"],
 			"max_correction": prediction.max_correction, "corrections": prediction.corrections, "peak_pending": prediction.peak_pending,
+			"replayed": prediction.get("replayed"), "reused": prediction.get("reused"),
 			"ack": prediction.acknowledged, "sequence": prediction.sequence, "settled_divergence": divergence,
 			"chunk_crossings": peer["chunk_crossings"], "upward_samples": peer["upward_samples"], "reconnects": peer["reconnects"]})
 		if peer["reconnecting"] or (peer["reconnects"] > 0 and peer["travel"] - peer["travel_at_reconnect"] < MIN_ACTIVE_TRAVEL) or not active or peer["first_motion_ms"] < 0 or peer["first_ack_ms"] < 0 or peer["first_motion_ms"] >= peer["first_ack_ms"] or divergence > MAX_SETTLED_DIVERGENCE or not prediction.pending.is_empty() or prediction.peak_pending > Movement.MAX_PENDING:

@@ -120,6 +120,32 @@ static func _convergence(store: Store, at: Vector3, observer: Observer, predicti
 	prediction.reconcile(_snapshot(observer), observer.position, store.region_known)
 	if not prediction.pending.is_empty() or prediction.sequence != 0 or prediction.epoch != observer.epoch:
 		return "prediction failed to clear old commands on discontinuity"
+	# An exact snapshot can retain a simulated suffix. A publication,
+	# authority correction or vertical-only change must invalidate it.
+	var snapshot := _snapshot(observer)
+	command = prediction.command(Vector2.RIGHT, false)
+	prediction.record(command, store.region_known, 10)
+	if not Movement.valid(command):
+		return "prediction metadata escaped into a movement command"
+	var predicted := prediction.motion.position
+	var initial := prediction.replayed
+	prediction.reconcile(snapshot, observer.position, store.region_known, 10)
+	if prediction.reused != 1 or prediction.replayed != initial or prediction.motion.position != predicted:
+		return "identical authority replayed an unchanged suffix"
+	prediction.reconcile(snapshot, observer.position, store.region_known, 11)
+	if prediction.replayed != initial + 1 or prediction.motion.position != predicted:
+		return "collision publication failed to invalidate prediction"
+	snapshot["vertical"] = 1.0
+	prediction.reconcile(snapshot, observer.position, store.region_known, 11)
+	if prediction.replayed != initial + 2 or prediction.motion.vertical <= 0.0:
+		return "velocity correction did not replay"
+	prediction.reconcile(snapshot, observer.position + Vector3.RIGHT, store.region_known, 11)
+	if prediction.replayed != initial + 3 or prediction.motion.position.x < predicted.x + 0.9:
+		return "server position did not replace cached prediction"
+	observer.reset_inputs()
+	prediction.reconcile(_snapshot(observer), observer.position, store.region_known, 11)
+	if not prediction._starts.is_empty():
+		return "stale prediction metadata survived a reset"
 	for i in range(Movement.MAX_PENDING):
 		command = prediction.command(Vector2.ZERO, false)
 		prediction.record(command, func(_position: Vector3) -> bool: return false)

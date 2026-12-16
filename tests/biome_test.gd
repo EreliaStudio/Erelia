@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Studio = preload("res://applications/content_studio/studio.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
 const Biome = preload("res://shared/voxel/biome.gd")
 const Generator = preload("res://shared/voxel/biome_generator.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
@@ -132,12 +133,18 @@ func _run() -> void:
 	var world_size := Vector3i(32, 32, 32)
 	var bounds := AABB(Vector3.ZERO, Vector3(world_size))
 	var complete := Generator.generate_region(prepared, "seams", world_size, Vector3i.ZERO, bounds)
+	var codes: Dictionary = Chunk.catalog(workspace)["codes"]
 	var count := 0
 	for x in range(2):
 		for y in range(2):
 			for z in range(2):
 				var origin := Vector3i(x, y, z) * 16
 				var part := Generator.generate_region(prepared, "seams", Vector3i(16, 16, 16), origin, bounds)
+				var packed := Generator.generate_region(prepared, "seams", Vector3i(16, 16, 16), origin, bounds,
+					Callable(), Callable(), {}, Generator.ChunkBuffer.new(codes))
+				if packed.get("bytes") != Chunk.encode(part["cells"], codes):
+					_fail("packed output differs from authored strata or cross-chunk prefab carving")
+					return
 				count += part["cells"].size()
 				for cell in part["cells"]:
 					if complete["cells"].get(cell + origin) != part["cells"][cell]:

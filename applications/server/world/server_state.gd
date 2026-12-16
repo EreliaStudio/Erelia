@@ -160,6 +160,7 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 		if value.get("version") != state["version"] and not db.query_with_bindings("UPDATE city_states SET data=? WHERE world_id=?;", [JSON.stringify(state), row["world_id"]]):
 			db.query("ROLLBACK;")
 			return ERR_CANT_CREATE
+		CityState.freeze(state)
 		_cities[row["world_id"]] = state
 	if not _validate_plan(db) or not _validate_floor_configs(db, unlocked, migrating):
 		db.query("ROLLBACK;")
@@ -245,7 +246,9 @@ func unlock_after_grand_dungeon(source: String, world_id: String) -> Error:
 # One result slot per task; only read after the worker has completed.
 func _run(operation: Callable) -> Dictionary:
 	var slot: Array[Dictionary] = [{}]
-	var task := WorkerThreadPool.add_task(_execute.bind(operation, slot))
+	# Small hosts can have a single low-priority worker. Never queue a
+	# pending player join or travel behind a full procedural layout.
+	var task := WorkerThreadPool.add_task(_execute.bind(operation, slot), true, "Player state")
 	var tree := Engine.get_main_loop() as SceneTree
 	while not WorkerThreadPool.is_task_completed(task):
 		await tree.process_frame
@@ -325,7 +328,7 @@ func collect_positions() -> void:
 		var value: Dictionary = _position_queue[account_id]
 		_position_queue.erase(account_id)
 		var slot: Array[Dictionary] = [{}]
-		var task := WorkerThreadPool.add_task(_execute.bind(_save_position.bind(account_id, value["world_id"], value["position"]), slot))
+		var task := WorkerThreadPool.add_task(_execute.bind(_save_position.bind(account_id, value["world_id"], value["position"]), slot), true, "Position checkpoint")
 		_position_tasks[account_id] = {"task": task, "slot": slot}
 
 
@@ -355,17 +358,21 @@ func _save_position(db: Object, account_id: String, world_id: String, position: 
 
 
 func city_state(world_id: String) -> Dictionary:
-	return _cities.get(world_id, {}).duplicate(true)
+	return _cities.get(world_id, {})
 
 
 func save_city(world_id: String, candidate: Dictionary) -> Error:
-	var result := await _run(_save_city.bind(world_id, JSON.stringify(candidate)))
+	# Capture mutable fields before yielding. Serialize the immutable snapshot
+	# on the existing database worker, and only publish after a successful write.
+	var snapshot := CityState.snapshot(candidate)
+	var result := await _run(_save_city.bind(world_id, snapshot))
 	if result["error"] == OK:
-		_cities[world_id] = candidate.duplicate(true)
+		_cities[world_id] = snapshot
 	return result["error"]
 
 
-func _save_city(db: Object, world_id: String, encoded: String) -> Dictionary:
+func _save_city(db: Object, world_id: String, snapshot: Dictionary) -> Dictionary:
+	var encoded := JSON.stringify(snapshot)
 	var success: bool = db.query_with_bindings("INSERT INTO city_states(world_id,data) VALUES (?,?) ON CONFLICT(world_id) DO UPDATE SET data=excluded.data;", [world_id, encoded])
 	return {"error": OK if success else ERR_CANT_CREATE}
 

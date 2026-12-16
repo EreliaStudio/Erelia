@@ -333,7 +333,7 @@ static func archive_sites(terrain: Terrain, region: Rect2i, sample_region: Rect2
 		return result
 	var prepared := terrain.prepared
 	var contexts := Generator.contexts_for(prepared, terrain.seed)
-	var reserve: Callable = terrain._reserved
+	var reserve := terrain.reservation_filter(region)
 	var sampler := terrain.column_sampler(false)
 	for id in prepared["graph"]["order"]:
 		var context: Dictionary = contexts[id]

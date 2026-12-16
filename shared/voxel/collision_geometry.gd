@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Chunk = preload("res://shared/voxel/chunk.gd")
+const CubeMesher = preload("res://shared/voxel/cube_mesher.gd")
 const Shape = preload("res://shared/voxel/shape.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
 const JsonFile = preload("res://shared/content_json.gd")
@@ -8,6 +9,8 @@ const Builder = preload("res://shared/voxel/mesh_builder.gd")
 const DIRECTIONS := [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.DOWN, Vector3i.UP, Vector3i.FORWARD, Vector3i.BACK]
 const EPSILON := 0.00001
 
+var _cubes := PackedByteArray()
+var _templates: Dictionary = {}
 var _inner: Dictionary = {}
 var _outer: Dictionary = {}
 var _cache: Dictionary = {}
@@ -15,6 +18,9 @@ var materials: Dictionary = {}
 
 
 func configure(root: String, references: Array, collision: bool = true) -> String:
+	_templates.clear()
+	_cubes.resize(1 + references.size() * 8)
+	_cubes.fill(0)
 	_inner.clear()
 	_outer.clear()
 	_cache.clear()
@@ -52,6 +58,7 @@ func configure(root: String, references: Array, collision: bool = true) -> Strin
 					outer[side].append(entry)
 			_inner[code] = inner
 			_outer[code] = outer
+			_register_cube(code, geometry, inner, outer)
 	return ""
 
 
@@ -59,6 +66,8 @@ func configure(root: String, references: Array, collision: bool = true) -> Strin
 # collectors. Each collector owns its mutable, bounded clipping cache.
 func fork() -> RefCounted:
 	var result = get_script().new()
+	result._cubes = _cubes
+	result._templates = _templates
 	result._inner = _inner
 	result._outer = _outer
 	result.materials = materials
@@ -144,6 +153,7 @@ static func subtract(source: Array, blocker: Array, side: Vector3i) -> Array:
 static func _triangulate(polygon: Dictionary) -> Dictionary:
 	var points := PackedVector3Array()
 	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
 	var vertices: Array = polygon["vertices"]
 	for i in range(1, vertices.size() - 1):
 		var a: Vector3 = vertices[0]["position"]
@@ -151,11 +161,15 @@ static func _triangulate(polygon: Dictionary) -> Dictionary:
 		var c: Vector3 = vertices[i + 1]["position"]
 		if (b - a).cross(c - a).length_squared() <= EPSILON * EPSILON:
 			continue
-		for j in [0, i + 1, i]:
-			points.append(vertices[j]["position"])
-			var uv: Vector2 = vertices[j]["uv"]
+		indices.append(0)
+		indices.append(i + 1)
+		indices.append(i)
+	if not indices.is_empty():
+		for vertex in vertices:
+			points.append(vertex["position"])
+			var uv: Vector2 = vertex["uv"]
 			uvs.append(Vector2(uv.x, 1.0 - uv.y))
-	return {"points": points, "uvs": uvs, "normal": polygon["normal"], "material": polygon["material"]}
+	return {"points": points, "indices": indices, "uvs": uvs, "normal": polygon["normal"], "material": polygon["material"]}
 
 
 func _visible(code: int, blocker: int, side: Vector3i) -> Array:
@@ -196,49 +210,131 @@ static func neighbor_code(bytes: PackedByteArray, neighbors: Dictionary, point: 
 	return Chunk.cell(neighbors[side], other - side * Chunk.SIDE)
 
 
-func _append(groups: Dictionary, parts: Array, point: Vector3, visual: bool) -> void:
+class Surface:
+	var positions := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var layers := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+
+class Bake:
+	var groups: Dictionary[String, Surface] = {}
+	var faces := PackedVector3Array()
+	var layers: Dictionary = {}
+
+	func surface(key: String) -> Surface:
+		var group := "" if layers.has(key) else key
+		if not groups.has(group):
+			groups[group] = Surface.new()
+		return groups[group]
+
+
+# Only use the fast path when the same geometry is valid for both
+# controllers. Never infer occlusion or collision from asset filenames.
+func _register_cube(code: int, geometry: Dictionary, inner: Array, outer: Dictionary) -> void:
+	if not inner.is_empty() or outer.size() != 6 or not is_same(geometry["shape"], geometry["collision_shape"]):
+		return
+	for binding: Dictionary in geometry["bindings"].values():
+		if binding["opacity"] != 1.0:
+			return
+	var quads: Array[Dictionary] = []
+	for side: Vector3i in DIRECTIONS:
+		if outer[side].size() != 1:
+			return
+		var polygon: Dictionary = outer[side][0]
+		var axes := CubeMesher.uv_axes(polygon, side)
+		if axes.x < 0 or axes.y < 0:
+			return
+		var part := _triangulate(polygon)
+		part["axes"] = axes
+		quads.append(part)
+	_cubes[code] = 1
+	_templates[code] = quads
+
+
+func _quad(batch: Bake, code: int, face: int, point: Vector3, size: Vector3, visual: bool, collision: bool) -> void:
+	var part: Dictionary = _templates[code][face]
+	var points: PackedVector3Array = part["points"]
+	var indices: PackedInt32Array = part["indices"]
+	if collision:
+		for index in indices:
+			batch.faces.append(point + points[index] * size)
+	if not visual:
+		return
+	var key: String = part["material"]
+	var surface := batch.surface(key)
+	var axes: Vector2i = part["axes"]
+	var repeat := Vector2(size[axes.x], size[axes.y])
+	var uvs: PackedVector2Array = part["uvs"]
+	var offset := surface.positions.size()
+	var layer := int(batch.layers.get(key, -1))
+	for j in range(4):
+		surface.positions.append(point + points[j] * size)
+		surface.normals.append(part["normal"])
+		surface.uvs.append(uvs[j] * repeat)
+		if layer >= 0:
+			surface.layers.append(Vector2(layer, 0))
+	for j in indices:
+		surface.indices.append(offset + j)
+
+
+func _append(batch: Bake, parts: Array, point: Vector3, visual: bool) -> void:
 	for part in parts:
-		var key: String = part["material"] if visual else ""
-		if not groups.has(key):
-			groups[key] = {"positions": [], "normals": [], "uvs": []}
-		var group: Dictionary = groups[key]
-		for vertex in part["points"]:
-			group["positions"].append(point + vertex)
-			if visual:
-				group["normals"].append(part["normal"])
-		if visual:
-			for uv in part["uvs"]:
-				group["uvs"].append(uv)
+		var points: PackedVector3Array = part["points"]
+		var indices: PackedInt32Array = part["indices"]
+		if not visual:
+			for index in indices:
+				batch.faces.append(point + points[index])
+			continue
+		var key: String = part["material"]
+		var surface := batch.surface(key)
+		var layer := int(batch.layers.get(key, -1))
+		var offset := surface.positions.size()
+		for index in indices:
+			surface.indices.append(offset + index)
+		for vertex in points:
+			surface.positions.append(point + vertex)
+			surface.normals.append(part["normal"])
+			if layer >= 0:
+				surface.layers.append(Vector2(layer, 0))
+		surface.uvs.append_array(part["uvs"])
 
 
-# Called on the owning thread; the pair cache is not shared with workers.
-func collect(bytes: PackedByteArray, neighbors: Dictionary = {}, visual: bool = false) -> Dictionary:
-	var groups: Dictionary = {}
-	# Empty sky/void chunks contain no polygons. The native byte count avoids
-	# thousands of interpreted cell/neighbor lookups.
+func _details(batch: Bake, scan: CubeMesher, bytes: PackedByteArray, neighbors: Dictionary, visual: bool) -> void:
+	for point in scan.details:
+		var code := Chunk.cell(bytes, point)
+		_append(batch, _inner[code], Vector3(point), visual)
+		for side in _outer[code]:
+			var parts := _visible(code, neighbor_code(bytes, neighbors, point, side), side)
+			_append(batch, parts, Vector3(point), visual)
+	for edge in scan.clipped:
+		var point := Vector3i(edge.x, edge.y, edge.z)
+		var side: Vector3i = DIRECTIONS[edge.w]
+		var parts := _visible(Chunk.cell(bytes, point), neighbor_code(bytes, neighbors, point, side), side)
+		_append(batch, parts, Vector3(point), visual)
+
+
+# Scan once for both visual and physical meshes. Only partial faces and
+# non-cubes need separate clipping against authored collision shapes.
+func bake(bytes: PackedByteArray, neighbors: Dictionary, visual: bool, collider: RefCounted, layers: Dictionary = {}) -> Bake:
+	var batch := Bake.new()
 	if Chunk.is_empty(bytes):
-		return groups
-	for y in range(Chunk.SIDE):
-		for z in range(Chunk.SIDE):
-			for x in range(Chunk.SIDE):
-				var point := Vector3i(x, y, z)
-				var code := Chunk.cell(bytes, point)
-				if code == 0:
-					continue
-				var origin := Vector3(point)
-				var interior: Array = _inner[code]
-				if not interior.is_empty():
-					_append(groups, interior, origin, visual)
-				for side in _outer[code]:
-					var parts := _visible(code, neighbor_code(bytes, neighbors, point, side), side)
-					if not parts.is_empty():
-						_append(groups, parts, origin, visual)
-	return groups
+		return batch
+	batch.layers = layers
+	var scan := CubeMesher.new()
+	var emit := func(code: int, face: int, origin: Vector3, size: Vector3) -> void:
+		_quad(batch, code, face, origin, size, visual, collider != null)
+	scan.scan(bytes, neighbors, _cubes, DIRECTIONS, emit)
+	if visual:
+		_details(batch, scan, bytes, neighbors, true)
+	if collider != null:
+		collider._details(batch, scan, bytes, neighbors, false)
+	return batch
 
 
 func faces(bytes: PackedByteArray, neighbors: Dictionary = {}) -> PackedVector3Array:
-	var groups := collect(bytes, neighbors)
-	return PackedVector3Array(groups.get("", {}).get("positions", []))
+	return bake(bytes, neighbors, false, self).faces
 
 
 static func shape(triangles: PackedVector3Array) -> ConcavePolygonShape3D:

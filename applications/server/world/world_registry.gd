@@ -199,5 +199,5 @@ func save_city(world_id: String, candidate: Dictionary) -> Error:
 	var error := await _state.save_city(world_id, candidate)
 	_city_pending.erase(world_id)
 	if error == OK:
-		_worlds[world_id].city_state = candidate
+		_worlds[world_id].city_state = _state.city_state(world_id)
 	return error

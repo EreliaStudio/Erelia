@@ -49,16 +49,29 @@ func _run() -> void:
 		root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		root.size = Vector2i(1280, 800)
 	var ticket := await Accounts.ticket(root, 0, "A")
+	if ticket.is_empty():
+		_fail("first authenticated ticket")
+		return
 	var view := ChatView.new()
+	view.left.connect(func(reason: String) -> void: print("EXPLORATION_LEFT ", reason))
 	view.configure("ws://127.0.0.1:8765", ticket)
 	root.add_child(view)
+	# Exercise late authentication while procedural layout jobs are queued.
+	# Two simultaneous joins can otherwise both finish before any generation.
+	if not await _wait(func() -> bool: return not view._identity.is_empty() and not view._exploration_id.is_empty(), "first welcome and exploration request"):
+		return
+	var join_started := Time.get_ticks_msec()
 	var peer := Probe.new(root)
 	peer.client.received.connect(_record)
 	if not await peer.join(root, 1, "A"):
 		_fail("second authenticated client")
 		return
-	if not await _wait(func() -> bool: return not peer.identity.is_empty() and not view._identity.is_empty(), "welcome"):
+	if not await _wait(func() -> bool: return not peer.identity.is_empty(), "welcome during layout preparation"):
+		print("EXPLORATION_WELCOME view=%s peer=%s peer_status=%s error=%s" % [
+			not view._identity.is_empty(), not peer.identity.is_empty(), peer.status,
+			peer.replies.get("1", {}).get("error", {}).get("code", "")])
 		return
+	print("JOIN_DURING_LAYOUT_MS ", Time.get_ticks_msec() - join_started)
 	var bad := peer.request("exploration.enter", {"revision": "0".repeat(64)})
 	if not await _wait(func() -> bool: return peer.answered(bad, "content_mismatch"), "reject incompatible assets"):
 		return

@@ -25,6 +25,10 @@ var portal_pending := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
 var ordered_interest: Array = []
+var _offsets: Array[Vector3i] = []
+var retiring: Array[Vector3i] = []
+var generation_cursor := 0
+var delivery_cursor := 0
 var last_snapshot: Dictionary = {}
 var snapshot_at := 0
 var _interest_center: Variant = null
@@ -59,6 +63,9 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	wanted.clear()
 	sent.clear()
 	ordered_interest.clear()
+	retiring.clear()
+	generation_cursor = 0
+	delivery_cursor = 0
 	last_snapshot.clear()
 	snapshot_at = 0
 	_interest_center = null
@@ -74,18 +81,37 @@ func interest(store: Store, radius: Vector3i = RADIUS) -> void:
 	center = center.clamp(Vector3i.ZERO, limit)
 	if center == _interest_center and radius == _interest_radius and limit == _interest_limit:
 		return
+	# The offset order depends on the radius alone. Build distance buckets
+	# once, then translate and clip without sorting every time a player moves.
+	if _offsets.is_empty() or radius != _interest_radius:
+		_offsets.clear()
+		var buckets := {}
+		for y in range(-radius.y, radius.y + 1):
+			for z in range(-radius.z, radius.z + 1):
+				for x in range(-radius.x, radius.x + 1):
+					var distance := absi(x) + absi(y) + absi(z)
+					if not buckets.has(distance):
+						buckets[distance] = []
+					buckets[distance].append(Vector3i(x, y, z))
+		for distance in range(radius.x + radius.y + radius.z + 1):
+			_offsets.append_array(buckets[distance])
 	_interest_center = center
 	_interest_radius = radius
 	_interest_limit = limit
 	wanted.clear()
-	for y in range(maxi(0, center.y - radius.y), mini(limit.y, center.y + radius.y) + 1):
-		for z in range(maxi(0, center.z - radius.z), mini(limit.z, center.z + radius.z) + 1):
-			for x in range(maxi(0, center.x - radius.x), mini(limit.x, center.x + radius.x) + 1):
-				var coordinate := Vector3i(x, y, z)
-				var offset := coordinate - center
-				wanted[coordinate] = absi(offset.x) + absi(offset.y) + absi(offset.z)
-	ordered_interest = wanted.keys()
-	ordered_interest.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return wanted[a] < wanted[b])
+	ordered_interest = []
+	for offset in _offsets:
+		var coordinate := center + offset
+		if coordinate != coordinate.clamp(Vector3i.ZERO, limit):
+			continue
+		wanted[coordinate] = absi(offset.x) + absi(offset.y) + absi(offset.z)
+		ordered_interest.append(coordinate)
+	retiring.clear()
+	for coordinate: Vector3i in sent:
+		if not wanted.has(coordinate):
+			retiring.append(coordinate)
+	generation_cursor = 0
+	delivery_cursor = 0
 
 
 func _spawn(store: Store) -> void:
