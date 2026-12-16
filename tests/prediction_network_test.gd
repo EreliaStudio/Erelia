@@ -4,24 +4,35 @@ const Connection = preload("res://applications/client/connection.gd")
 const Fixtures = preload("res://tests/account_fixtures.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Movement = preload("res://shared/movement_input.gd")
+const MAX_SAMPLE_COUNT := 4096
+const MIN_ACTIVE_TRAVEL := 1.0
+const MIN_DISPLACEMENT := 0.35
+const MAX_SETTLED_DIVERGENCE := 0.25
+const MAX_REMOTE_STEP := 0.55
+const MAX_REMOTE_STEP_CHANGE_P95 := 0.15
 
 
 class DrivenView extends "res://applications/client/exploration_view.gd":
 	var test_direction := Vector2.ZERO
+	var test_jump := false
+
+	func _movement_jump() -> bool:
+		var value := test_jump
+		test_jump = false
+		return value
 
 	func _movement_direction() -> Vector2:
 		return test_direction
 
 
-var view := DrivenView.new()
+var views: Array[DrivenView] = []
 var clients: Array[Connection] = []
 var peers: Array[Dictionary] = []
 var failure := ""
 var stopping := false
-var identity := ""
-var ping_id := ""
-var ping_at := 0
-var ping_ms := -1.0
+var rtt_samples: Array[float] = []
+var rtt_timeouts := 0
+var _write_indices: Dictionary = {}
 
 
 func _initialize() -> void:
@@ -30,36 +41,54 @@ func _initialize() -> void:
 
 func _record(message: Dictionary, index: int) -> void:
 	var peer := peers[index]
+	var view := views[index]
 	if message.get("type") == "response":
-		if message.get("id") == ping_id and index == 0:
-			ping_ms = float(Time.get_ticks_usec() - ping_at) / 1000.0
+		if message.get("id") == peer["ping_id"]:
+			_sample(rtt_samples, float(Time.get_ticks_usec() - int(peer["ping_at"])) / 1000.0)
+			peer["ping_id"] = ""
 		if not message.get("ok", false):
-			failure = str(message.get("error"))
+			failure = "peer %d: %s" % [index, str(message.get("error"))]
 		return
 	var data: Dictionary = message["data"]
 	var event: String = message["event"]
 	match event:
 		"session.welcome":
 			peer["joined"] = true
-			if index == 0:
-				identity = data["name"]
+			peer["identity"] = data["name"]
 		"world.changed":
-			if index == 0:
-				view.change_world(data["world_id"])
+			view.change_world(data["world_id"])
 		"exploration.players":
+			var previous_ready: bool = peer["ready"]
 			peer["ready"] = data["ready"]
-			peer["position"] = Vector3(data["position"][0], data["position"][1], data["position"][2])
+			var position := Vector3(data["position"][0], data["position"][1], data["position"][2])
+			if peer["measuring"] and previous_ready and peer["ready"] and peer["epoch"] == data["epoch"]:
+				if Chunk.coordinate(position) != Chunk.coordinate(peer["position"]):
+					peer["chunk_crossings"] += 1
+				if position.y > float(peer["last_height"]) + 0.03:
+					peer["upward_samples"] += 1
+				peer["travel"] += position.distance_to(peer["position"])
+				peer["displacement"] = maxf(peer["displacement"], position.distance_to(peer["origin"]))
+				peer["snapshots"] += 1
+			peer["epoch"] = data["epoch"]
+			peer["last_height"] = position.y
+			peer["position"] = position
 		"exploration.reset":
 			peer["ready"] = false
 			peer["chunks"].clear()
+			var center := Chunk.coordinate(Vector3(data["position"][0], data["position"][1], data["position"][2]))
+			var radius := Chunk.point(data["radius"])
+			var limit := Chunk.coordinate(Vector3(Chunk.point(data["size"]) - Vector3i.ONE))
+			var low := (center - radius).clamp(Vector3i.ZERO, limit)
+			var high := (center + radius).clamp(Vector3i.ZERO, limit)
+			var dimensions := high - low + Vector3i.ONE
+			peer["expected_chunks"] = dimensions.x * dimensions.y * dimensions.z
 		"exploration.chunk":
 			peer["chunks"][Chunk.point(data["coordinate"])] = true
 		"exploration.unload":
 			peer["chunks"].erase(Chunk.point(data["coordinate"]))
 		"exploration.error":
 			failure = str(data)
-	if index == 0:
-		view.apply_event(event, data)
+	view.apply_event(event, data)
 
 
 func _wait(condition: Callable, timeout_ms: int) -> bool:
@@ -69,35 +98,98 @@ func _wait(condition: Callable, timeout_ms: int) -> bool:
 	return failure.is_empty() and condition.call()
 
 
+func _peer_ready(i: int) -> bool:
+	var peer := peers[i]
+	var view := views[i]
+	return peer["ready"] and peer["chunks"].size() >= peer["expected_chunks"] and view._dirty_chunks.is_empty() and view._ready_to_move and view._region_known(view._position)
+
+
 func _ready_roster() -> bool:
-	for peer in peers:
-		if not peer["ready"] or peer["chunks"].size() < 12:
+	for i in range(peers.size()):
+		if not _peer_ready(i):
 			return false
-	return view._ready_to_move and view._region_known(view._position)
+	return true
+
+
+# Long runs retain a bounded rolling sample without front-removal copies.
+func _sample(samples: Array[float], value: float, key: String = "rtt") -> void:
+	if samples.size() < MAX_SAMPLE_COUNT:
+		samples.append(value)
+	else:
+		var cursor := int(_write_indices.get(key, 0))
+		samples[cursor] = value
+		_write_indices[key] = (cursor + 1) % MAX_SAMPLE_COUNT
+
+
+func _reconnect(index: int, endpoint: String) -> void:
+	var peer := peers[index]
+	var view := views[index]
+	var client := clients[index]
+	peer["reconnecting"] = true
+	peer["measuring"] = false
+	view.test_direction = Vector2.ZERO
+	view.change_world("")
+	peer["joined"] = false
+	peer["ready"] = false
+	peer["ping_id"] = ""
+	client.disconnect_from_server()
+	if not await _wait(func() -> bool: return not client._active, 5000):
+		failure = "peer %d disconnect did not finish" % index
+		return
+	await create_timer(0.25).timeout
+	if not await Fixtures.join(root, client, index, "A", endpoint) or not await _wait(func() -> bool: return peer["joined"], 15000):
+		failure = "peer %d reconnect authentication failed" % index
+		return
+	view.enter(peer["identity"])
+	if not await _wait(func() -> bool: return _peer_ready(index), 45000):
+		failure = "peer %d reconnect streaming failed" % index
+		return
+	peer["reconnects"] += 1
+	peer["measuring"] = true
+	peer["reconnecting"] = false
+	peer["travel_at_reconnect"] = peer["travel"]
+
+
+func _percentile(samples: Array[float], fraction: float) -> float:
+	if samples.is_empty():
+		return -1.0
+	samples.sort()
+	return samples[clampi(ceili(float(samples.size()) * fraction) - 1, 0, samples.size() - 1)]
 
 
 func _run() -> void:
 	var count := int(OS.get_environment("TEST_PERF_PLAYERS"))
 	var duration := int(OS.get_environment("TEST_PERF_SECONDS"))
-	var endpoint := "ws://127.0.0.1:" + OS.get_environment("TEST_LATENCY_PORT")
+	var lifecycle := OS.get_environment("TEST_PERF_LIFECYCLE") == "1"
+	var port := OS.get_environment("TEST_LATENCY_PORT")
+	var endpoint := "ws://127.0.0.1:" + (port if not port.is_empty() else "8765")
 	root.size = Vector2i(1280, 720)
-	root.add_child(view)
-	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for i in range(count):
+		var view := DrivenView.new()
 		var client := Connection.new()
+		views.append(view)
 		clients.append(client)
-		peers.append({"joined": false, "ready": false, "chunks": {}, "position": Vector3.ZERO})
+		peers.append({"joined": false, "identity": "", "ready": false, "chunks": {}, "expected_chunks": 0, "position": Vector3.ZERO,
+			"origin": Vector3.ZERO, "measuring": false, "travel": 0.0, "displacement": 0.0, "snapshots": 0,
+			"first_motion_ms": -1.0, "first_ack_ms": -1.0, "ping_id": "", "ping_at": 0,
+			"epoch": "", "chunk_crossings": 0, "upward_samples": 0, "last_height": 0.0,
+			"reconnecting": false, "reconnects": 0, "travel_at_reconnect": 0.0})
+		root.add_child(view)
+		view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		if i != 0:
+			# Every client uses the real view, independent collision space,
+			# chunk publication and prediction; only the primary view renders.
+			view.hide()
+			view._viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		root.add_child(client)
 		client.received.connect(_record.bind(i))
 		client.status_changed.connect(func(status: String) -> void:
-			if not stopping and status == "Disconnected":
-				failure = "unexpected disconnect")
-		if i == 0:
-			view.configure(client)
+			if not stopping and status == "Disconnected" and not peers[i]["reconnecting"]:
+				failure = "unexpected disconnect of peer %d" % i)
+		view.configure(client)
 		if not await Fixtures.join(root, client, i, "A", endpoint):
 			_fail("join")
 			return
-	var catalog := Chunk.catalog("res://content")
 	if not await _wait(func() -> bool:
 		for peer in peers:
 			if not peer["joined"]:
@@ -105,85 +197,162 @@ func _run() -> void:
 		return true, 15000):
 		_fail("authenticate")
 		return
-	view.enter(identity)
-	for i in range(1, count):
-		clients[i].send_request("exploration.enter", {"revision": catalog["revision"]})
+	var ready_started := Time.get_ticks_msec()
+	for i in range(count):
+		views[i].enter(peers[i]["identity"])
 	if not await _wait(_ready_roster, 150000):
-		_fail("streamed and ready")
+		_fail("streamed and ready on every client")
 		return
-	# Let the camera and interpolation buffer receive initial samples.
 	await create_timer(0.5).timeout
-	print("LOAD_PHASE_START")
-	var origin := view._position
-	var direction := Vector2.ZERO
-	for candidate in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-		if view._prediction.motion.cast(origin, Vector3(candidate.x, 0, candidate.y) * 0.4) == null:
-			direction = candidate
-			break
-	if direction == Vector2.ZERO:
-		_fail("no clear initial input direction")
+	if not await _wait(_ready_roster, 15000):
+		_fail("stable local collision before response measurement")
 		return
+	var directions: Array[Vector2] = []
+	var dispersed := OS.get_environment("TEST_PERF_DISPERSED") == "1"
+	if dispersed:
+		for i in range(count):
+			for j in range(i):
+				if views[i]._position.distance_to(views[j]._position) < Chunk.SIDE * 2:
+					_fail("dispersed players did not restore separated positions")
+					return
+	for i in range(count):
+		var view := views[i]
+		var origin := view._position
+		var direction := Vector2.ZERO
+		# Check both directions of the alternating path; do not make a
+		# generated-world test succeed by pushing against a wall indefinitely.
+		for n in range(8):
+			var candidate := Vector2.from_angle(float(n + i) * TAU / 8.0)
+			var offset := Vector3(candidate.x, 0, candidate.y) * 0.4
+			if view._prediction.motion.cast(origin, offset) == null and view._prediction.motion.cast(origin, -offset) == null:
+				direction = candidate
+				break
+		if direction == Vector2.ZERO:
+			_fail("no clear initial input direction for peer %d" % i)
+			return
+		directions.append(direction)
+		peers[i]["origin"] = origin
+		peers[i]["measuring"] = true
+	print("LOAD_READY_MS ", Time.get_ticks_msec() - ready_started)
+	print("LOAD_PHASE_START")
 	var start := Time.get_ticks_usec()
-	var first_motion_ms := -1.0
-	var first_ack_ms := -1.0
 	var remote_max_step := 0.0
 	var remote_frames := 0
+	var remote_moving_frames := 0
 	var previous_remote: Dictionary = {}
-	var step_changes: Array[float] = []
 	var previous_step: Dictionary = {}
-	var next_input := 0
-	ping_at = start
-	ping_id = clients[0].send_request("command.execute", {"text": "/ping"})
+	var step_changes: Array[float] = []
+	var frame_ms: Array[float] = []
+	var last_frame := start
+	var next_probe := start
+	var next_jump := start + 3000000
+	var next_reconnect := start + 10000000
+	var reconnect_index := 0
+	var next_activity_check := start + 30000000
+	var last_travel: Dictionary = {}
 	while Time.get_ticks_usec() - start < duration * 1000000 and failure.is_empty():
-		var elapsed := Time.get_ticks_usec() - start
-		# Alternate direction on a known local patch so the test does not
-		# deliberately traverse a progression portal.
-		view.test_direction = direction if int(elapsed / 600000) % 2 == 0 else -direction
-		if elapsed >= next_input:
-			next_input = elapsed + 100000
-			for i in range(1, count):
-				var peer_direction := Vector2.from_angle(float(i) * TAU / float(count))
-				if int(elapsed / 500000) % 2 != 0:
-					peer_direction = -peer_direction
-				clients[i].send_request("exploration.input", {"x": peer_direction.x, "z": peer_direction.y, "jump": false})
-		await process_frame
-		if first_motion_ms < 0 and view._position.distance_to(origin) > 0.01:
-			first_motion_ms = float(Time.get_ticks_usec() - start) / 1000.0
-		if first_ack_ms < 0 and view._prediction.acknowledged > 0:
-			first_ack_ms = float(Time.get_ticks_usec() - start) / 1000.0
-		for name_key in view._remote_motion:
-			if not view._avatars.has(name_key):
+		var now := Time.get_ticks_usec()
+		var elapsed := now - start
+		if now >= next_probe:
+			next_probe = now + 1000000
+			for i in range(count):
+				if peers[i]["reconnecting"]:
+					continue
+				if not peers[i]["ping_id"].is_empty():
+					rtt_timeouts += 1
+				peers[i]["ping_at"] = now
+				peers[i]["ping_id"] = clients[i].send_request("command.execute", {"text": "/ping"})
+		if lifecycle and now >= next_reconnect and elapsed < (duration - 8) * 1000000:
+			var busy := false
+			for peer in peers:
+				busy = busy or peer["reconnecting"]
+			if not busy:
+				_reconnect(reconnect_index % count, endpoint)
+				reconnect_index += 1
+				next_reconnect = now + 20000000
+		if lifecycle and now >= next_jump:
+			next_jump = now + 4000000
+			for i in range(count):
+				if not peers[i]["reconnecting"]:
+					views[i].test_jump = true
+		if lifecycle and now >= next_activity_check:
+			next_activity_check = now + 30000000
+			for i in range(count):
+				if not peers[i]["reconnecting"] and float(peers[i]["travel"]) - float(last_travel.get(i, 0.0)) < MIN_ACTIVE_TRAVEL:
+					failure = "peer %d stopped moving during endurance" % i
+				last_travel[i] = peers[i]["travel"]
+		for i in range(count):
+			if peers[i]["reconnecting"]:
 				continue
-			var at: Vector3 = view._avatars[name_key].position
-			if previous_remote.has(name_key):
-				var step := at.distance_to(previous_remote[name_key])
-				remote_max_step = maxf(remote_max_step, step)
-				if previous_step.has(name_key):
-					if step_changes.size() >= 4096:
-						step_changes.pop_front()
-					step_changes.append(absf(step - float(previous_step[name_key])))
-				previous_step[name_key] = step
-				remote_frames += 1
-			previous_remote[name_key] = at
-	view.test_direction = Vector2.ZERO
-	for i in range(1, count):
-		clients[i].send_request("exploration.input", {"x": 0.0, "z": 0.0, "jump": false})
+			var interval := 5000000 if lifecycle else 600000
+			views[i].test_direction = directions[i] if int(elapsed / interval) % 2 == 0 else -directions[i]
+		await process_frame
+		now = Time.get_ticks_usec()
+		_sample(frame_ms, float(now - last_frame) / 1000.0, "frame")
+		last_frame = now
+		var active_pairs: Dictionary = {}
+		for i in range(count):
+			var view := views[i]
+			var peer := peers[i]
+			if peer["reconnecting"]:
+				continue
+			if peer["first_motion_ms"] < 0 and view._position.distance_to(peer["origin"]) > 0.01:
+				peer["first_motion_ms"] = float(now - start) / 1000.0
+			if peer["first_ack_ms"] < 0 and view._prediction.acknowledged > 0:
+				peer["first_ack_ms"] = float(now - start) / 1000.0
+			# Measure actual displayed positions for every relevant remote pair.
+			for name_key in view._remote_motion:
+				if not view._avatars.has(name_key):
+					continue
+				var pair := "%d:%s:%s" % [i, name_key, view._remote_motion[name_key].epoch]
+				active_pairs[pair] = true
+				var at: Vector3 = view._avatars[name_key].position
+				if previous_remote.has(pair):
+					var step := at.distance_to(previous_remote[pair])
+					remote_max_step = maxf(remote_max_step, step)
+					if previous_step.has(pair):
+						_sample(step_changes, absf(step - float(previous_step[pair])), "remote")
+					previous_step[pair] = step
+					remote_frames += 1
+					remote_moving_frames += int(step > 0.001)
+				previous_remote[pair] = at
+		for pair in previous_remote.keys():
+			if not active_pairs.has(pair):
+				previous_remote.erase(pair)
+				previous_step.erase(pair)
+	for view in views:
+		view.test_direction = Vector2.ZERO
 	await create_timer(1.0).timeout
-	var authoritative: Vector3 = peers[0]["position"]
-	var divergence := view._position.distance_to(authoritative)
-	var prediction := view._prediction
-	step_changes.sort()
-	var step_jitter := step_changes[clampi(ceili(float(step_changes.size()) * 0.95) - 1, 0, step_changes.size() - 1)] if not step_changes.is_empty() else 0.0
-	print("PREDICTION_NETWORK_RESULT ", JSON.stringify({"players": count,
-		"input_to_prediction_ms": first_motion_ms, "input_to_ack_ms": first_ack_ms, "ping_ms": ping_ms,
-		"max_correction": prediction.max_correction, "corrections": prediction.corrections,
-		"peak_pending": prediction.peak_pending, "remote_frames": remote_frames, "remote_max_frame_step": remote_max_step,
-		"remote_frame_step_change_p95": step_jitter, "settled_divergence": divergence, "duration_seconds": duration}))
-	if not failure.is_empty() or first_motion_ms < 0 or first_ack_ms < 0 or first_motion_ms >= first_ack_ms or ping_ms < 0 or divergence > 0.25 or prediction.peak_pending > Movement.MAX_PENDING:
-		_fail("prediction response, acknowledgement or convergence")
+	var player_results: Array[Dictionary] = []
+	var moved := 0
+	for i in range(count):
+		var peer := peers[i]
+		var view := views[i]
+		var prediction := view._prediction
+		var divergence := view._position.distance_to(peer["position"])
+		var active: bool = peer["travel"] >= MIN_ACTIVE_TRAVEL and peer["displacement"] >= MIN_DISPLACEMENT and peer["snapshots"] >= 3
+		moved += int(active)
+		player_results.append({"peer": i, "travel": peer["travel"], "displacement": peer["displacement"],
+			"snapshots": peer["snapshots"], "input_to_prediction_ms": peer["first_motion_ms"], "input_to_ack_ms": peer["first_ack_ms"],
+			"max_correction": prediction.max_correction, "corrections": prediction.corrections, "peak_pending": prediction.peak_pending,
+			"ack": prediction.acknowledged, "sequence": prediction.sequence, "settled_divergence": divergence,
+			"chunk_crossings": peer["chunk_crossings"], "upward_samples": peer["upward_samples"], "reconnects": peer["reconnects"]})
+		if peer["reconnecting"] or (peer["reconnects"] > 0 and peer["travel"] - peer["travel_at_reconnect"] < MIN_ACTIVE_TRAVEL) or not active or peer["first_motion_ms"] < 0 or peer["first_ack_ms"] < 0 or peer["first_motion_ms"] >= peer["first_ack_ms"] or divergence > MAX_SETTLED_DIVERGENCE or not prediction.pending.is_empty() or prediction.peak_pending > Movement.MAX_PENDING:
+			failure = "peer %d did not move, acknowledge, predict or converge" % i
+	if lifecycle and reconnect_index == 0:
+		failure = "lifecycle run did not reconnect any player"
+	var step_jitter := _percentile(step_changes, 0.95)
+	print("PREDICTION_NETWORK_RESULT ", JSON.stringify({"players": count, "moved": moved, "player_results": player_results,
+		"rtt_p95_ms": _percentile(rtt_samples, 0.95), "rtt_samples": rtt_samples.size(), "rtt_probe_timeouts": rtt_timeouts,
+		"remote_frames": remote_frames, "remote_moving_frames": remote_moving_frames, "remote_max_frame_step": remote_max_step, "lifecycle": lifecycle, "reconnects_started": reconnect_index,
+		"remote_frame_step_change_p95": step_jitter, "frame_p50_ms": _percentile(frame_ms, 0.5), "frame_p95_ms": _percentile(frame_ms, 0.95),
+		"frame_p99_ms": _percentile(frame_ms, 0.99), "frame_max_ms": frame_ms.max(),
+		"duration_seconds": duration}))
+	if not failure.is_empty() or moved != count or rtt_samples.is_empty() or rtt_timeouts > 0:
+		_fail("all players must actively predict and converge")
 		return
-	if count > 1 and remote_frames == 0:
-		_fail("no interpolated remote player")
+	if count > 1 and not dispersed and (remote_moving_frames == 0 or step_jitter < 0 or step_jitter > MAX_REMOTE_STEP_CHANGE_P95 or remote_max_step > MAX_REMOTE_STEP):
+		_fail("remote interpolation motion or step variance threshold")
 		return
 	stopping = true
 	for client in clients:

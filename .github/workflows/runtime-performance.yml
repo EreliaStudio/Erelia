@@ -10,13 +10,34 @@ on:
       scenario:
         description: Terrain and player distribution
         type: choice
-        options: [generated, clustered, dispersed]
-        default: generated
+        options: [generated, generated-dispersed, reference-city, reference-dispersed, clustered, dispersed]
+        default: reference-city
       duration:
-        description: Active load duration in seconds
+        description: Active load duration in seconds (1800 enables lifecycle)
         type: choice
         options: ['60', '1800']
         default: '60'
+      rtt_ms:
+        description: Configured TCP proxy round-trip delay
+        type: choice
+        options: ['0', '20', '50', '100', '200']
+        default: '50'
+      jitter_ms:
+        description: Seeded per-direction jitter (0–100 ms)
+        type: number
+        default: 5
+      congestion_ms:
+        description: Periodic ordered queueing burst (0–250 ms)
+        type: number
+        default: 0
+      compare_main:
+        description: Repeat the same short workload on pre-consolidation main
+        type: boolean
+        default: false
+      strict:
+        description: Fail if nominal ten-player timing targets are missed (shared runner is not reference hardware)
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -33,21 +54,74 @@ jobs:
           PLAYERS: ${{ inputs.players }}
           SCENARIO: ${{ inputs.scenario }}
           DURATION: ${{ inputs.duration }}
+          RTT: ${{ inputs.rtt_ms }}
+          JITTER: ${{ inputs.jitter_ms }}
+          CONGESTION: ${{ inputs.congestion_ms }}
+          STRICT: ${{ inputs.strict }}
         run: |
           set -euo pipefail
           args=()
           case "$SCENARIO" in
             generated) args+=(--generated) ;;
+            generated-dispersed) args+=(--generated --dispersed) ;;
+            reference-city) args+=(--generated --built-city) ;;
+            reference-dispersed) args+=(--generated --built-city --dispersed) ;;
             dispersed) args+=(--dispersed) ;;
             clustered) ;;
             *) exit 1 ;;
           esac
-          python3 tests/run_performance.py "$GODOT" --players "$PLAYERS" --seconds "$DURATION" "${args[@]}" | tee performance.log
+          if [[ "$DURATION" == 1800 ]]; then args+=(--lifecycle); fi
+          if [[ "$STRICT" == true ]]; then args+=(--strict); fi
+          python3 tests/run_performance.py "$GODOT" --players "$PLAYERS" --seconds "$DURATION" \
+            --prediction-rtt-ms "$RTT" --jitter-ms "$JITTER" --congestion-ms "$CONGESTION" "${args[@]}" 2>&1 | tee performance.log
       - name: Publish compact numeric evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: runtime-performance
           path: performance.log
+          if-no-files-found: ignore
+          retention-days: 7
+      # Repeat on the same runner, sequentially, to avoid load and host skew.
+      # The long lifecycle scenario includes new jump/test seams and is not a
+      # valid apples-to-apples comparison with the historical implementation.
+      - uses: actions/checkout@v4
+        if: always() && inputs.compare_main && inputs.duration == '60'
+        with:
+          ref: 5d1da9b1372b4b6f6e74c52cd8c8b491770720b0
+          path: baseline
+      - name: Run the strengthened harness against unchanged baseline code
+        if: always() && inputs.compare_main && inputs.duration == '60'
+        env:
+          PLAYERS: ${{ inputs.players }}
+          SCENARIO: ${{ inputs.scenario }}
+          RTT: ${{ inputs.rtt_ms }}
+          JITTER: ${{ inputs.jitter_ms }}
+          CONGESTION: ${{ inputs.congestion_ms }}
+        run: |
+          set -euo pipefail
+          cp -a addons baseline/
+          cp tests/{run_performance.py,prediction_network_test.gd,performance_world_fixture.gd,latency_proxy.py} baseline/tests/
+          args=()
+          case "$SCENARIO" in
+            generated) args+=(--generated) ;;
+            generated-dispersed) args+=(--generated --dispersed) ;;
+            reference-city) args+=(--generated --built-city) ;;
+            reference-dispersed) args+=(--generated --built-city --dispersed) ;;
+            dispersed) args+=(--dispersed) ;;
+            clustered) ;;
+            *) exit 1 ;;
+          esac
+          cd baseline
+          "$GODOT" --headless --editor --max-fps 30 --quit-after 600 > baseline-import.log 2>&1
+          if grep -E 'SCRIPT ERROR|Parse Error' baseline-import.log; then exit 1; fi
+          python3 tests/run_performance.py "$GODOT" --players "$PLAYERS" --seconds 60 \
+            --prediction-rtt-ms "$RTT" --jitter-ms "$JITTER" --congestion-ms "$CONGESTION" "${args[@]}" 2>&1 | tee ../baseline.log
+      - name: Publish compact baseline evidence
+        if: always() && inputs.compare_main && inputs.duration == '60'
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-performance-baseline
+          path: baseline.log
           if-no-files-found: ignore
           retention-days: 7

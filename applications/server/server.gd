@@ -14,9 +14,12 @@ const Metrics = preload("res://applications/server/runtime_metrics.gd")
 const MAX_CONNECTIONS := 64
 const LOCAL_HEARTBEAT_TIMEOUT_MS := 20000
 const HANDSHAKE_TIMEOUT_MS := 15000
+const SESSION_POLL_BUDGET_USEC := 4000
+const MAX_DEFERRED_PER_POLL := 4
 
 var _listener := TCPServer.new()
 var _sessions: Array[Session] = []
+var _poll_cursor := 0
 var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _local_owner := ""
@@ -127,8 +130,15 @@ func _process(_delta: float) -> void:
 		socket.outbound_buffer_size = 65536
 		if socket.accept_stream(stream) == OK:
 			_sessions.append(Session.new(socket))
-	for session in _sessions.duplicate():
+	var roster := _sessions.duplicate()
+	var deadline := Time.get_ticks_usec() + SESSION_POLL_BUDGET_USEC
+	for i in range(roster.size()):
+		var session: Session = roster[_poll_cursor % roster.size()]
+		_poll_cursor = (_poll_cursor + 1) % roster.size()
 		_poll_session(session)
+		if Time.get_ticks_usec() >= deadline:
+			break
+	_exploration.service(_worlds, _send)
 
 
 func _poll_local_control() -> void:
@@ -147,11 +157,11 @@ func _poll_local_control() -> void:
 		_listener.stop()
 
 
-func _physics_process(delta: float) -> void:
+func _physics_process(_delta: float) -> void:
 	if not _shutdown_requested:
 		var started := Time.get_ticks_usec() if _metrics.enabled else 0
-		_exploration.update(delta, _sessions, _worlds, _send, _travel_portal)
-		_metrics.record(started, _exploration)
+		_exploration.simulate(_sessions, _worlds, _send, _travel_portal)
+		_metrics.record(started, _exploration, _sessions)
 
 
 func _exit_tree() -> void:
@@ -182,6 +192,8 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	var world_id: String = member.world_id
 	var world := _worlds.world(world_id)
 	var preparation := await _exploration.prepare(world, _worlds, get_tree())
+	if preparation.is_empty() and not await _exploration.await_entry_slot(session, get_tree()):
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	if _session_for(account_id) != session or _worlds.player(account_id) == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	if _worlds.player(account_id).world_id != world_id:
@@ -254,15 +266,17 @@ func _poll_session(session: Session) -> void:
 				socket.close(1008, "Authentication timeout")
 				return
 			var budget := 20
-			while session.opened and not session.request_pending and not session.deferred_requests.is_empty() and budget > 0:
+			var deferred_budget := MAX_DEFERRED_PER_POLL
+			while session.opened and not session.request_pending and not session.deferred_requests.is_empty() and deferred_budget > 0:
 				_dispatch(session, session.deferred_requests.pop_front())
 				budget -= 1
+				deferred_budget -= 1
 			for index in range(mini(socket.get_available_packet_count(), budget)):
-				if session.request_pending and not session.preparing_exploration:
-					break
 				var packet := socket.get_packet()
 				if _metrics.enabled:
 					_metrics.received_bytes += packet.size()
+					session.metrics_rx += packet.size()
+					session.metrics_rx_messages += 1
 				var oversized := packet.size() > Protocol.MAX_PACKET_BYTES
 				var message := Protocol.decode(packet) if not oversized and socket.was_string_packet() else {}
 				if not session.allow_request(message):
@@ -272,10 +286,13 @@ func _poll_session(session: Session) -> void:
 					_send(session, Protocol.failure("", "packet_too_large", "Packet exceeds limit."))
 					continue
 				if session.opened:
-					if session.request_pending:
-						# Ping is read-only and must remain responsive during world preparation.
+					if session.request_pending or not session.deferred_requests.is_empty():
+						# Authenticated movement must not wait behind disk or layout RPCs.
+						# The observer still rejects unavailable, stale or relocating input.
 						if Protocol.valid_request(message) and message.get("method") == "command.execute" and message.get("params") == {"text": "/ping"}:
 							_dispatch_ping(session, message)
+						elif not session.preparing_exploration and Session._valid_movement_request(message):
+							_send(session, _exploration_input(session.account_id, message["id"], message["params"]))
 						elif session.deferred_requests.size() >= 64:
 							socket.close(1008, "Too many pending requests")
 							break
@@ -447,7 +464,10 @@ func _send(session: Session, message: Dictionary) -> void:
 		if session.socket.send_text(payload) != OK:
 			session.socket.close(1008, "Output buffer full")
 		elif _metrics.enabled:
-			_metrics.sent_bytes += payload.to_utf8_buffer().size()
+			var size := payload.to_utf8_buffer().size()
+			_metrics.sent_bytes += size
+			session.metrics_tx += size
+			session.metrics_tx_messages += 1
 
 
 func _broadcast(message: Dictionary) -> void:

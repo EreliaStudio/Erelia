@@ -18,19 +18,43 @@ const TICK := Movement.TICK
 const STREAM_INTERVAL := 1.0 / 20.0
 const SNAPSHOT_INTERVAL := 1.0 / 30.0
 const SNAPSHOT_HEARTBEAT_MS := 250
+const MAX_LAYOUT_TASKS := 2
+const CHUNK_BULK_BUFFER_BYTES := 24000
+const MAX_CHUNKS_PER_PASS := 12
+const MAX_CHUNKS_PER_PEER := 3
+const STREAM_BUDGET_USEC := 3500
 
 var _root := ""
 var _catalog: Dictionary = {}
 var _geometry := Geometry.new()
 var _radius := Observer.RADIUS
-var _checkpoint_clock := 0.0
 var _stores: Dictionary = {}
 var _layout_tasks: Dictionary = {}
 var _layout_errors: Dictionary = {}
 var _closing := false
 var _observers: Dictionary = {}
-var _stream_clock := 0.0
-var _snapshot_clock := 0.0
+var _stream_due := 0
+var _snapshot_due := 0
+var _checkpoint_due := 0
+var _generation_cursor := 0
+var _send_cursor := 0
+var _world_cursor := 0
+var _spawn_cursor := 0
+var _entry_waiters: Array[RefCounted] = []
+var _last_entry_frame := -1
+var _reset_max_ms := 0.0
+var _peak_input_queue := 0
+var _peak_outbound_bytes := 0
+var _chunk_backpressure := 0
+var _sent_chunks := 0
+var _peak_generation_pending := 0
+var _peak_layout_pending := 0
+var _layout_max_ms := 0.0
+var _service_max_ms := 0.0
+var _spawn_step_max_ms := 0.0
+var _motion_step_max_ms := 0.0
+var _sync_max_ms := 0.0
+var _metrics_enabled := OS.get_environment("ERELIA_PERF_METRICS") == "1"
 var _simulation_tick := 0
 var _city_content: Dictionary = {}
 
@@ -107,7 +131,7 @@ func _build_layout(snapshot: Dictionary) -> Dictionary:
 			overlay = CityOverlay.new()
 			overlay.spawn = terrain.spawn()
 		Store.Roads.new().build(terrain, overlay, snapshot["events"], snapshot["open"])
-	return {"terrain": terrain, "overlay": overlay, "content": content}
+	return {"terrain": terrain, "overlay": overlay, "content": content, "spawn": Store.prepare_spawn(terrain, overlay)}
 
 
 func _publish_layout(snapshot: Dictionary, result: Dictionary) -> Dictionary:
@@ -118,8 +142,9 @@ func _publish_layout(snapshot: Dictionary, result: Dictionary) -> Dictionary:
 		var store := Store.new()
 		store.geometry = _geometry
 		store.terrain = result["terrain"]
+		store.spawn_data = result["spawn"]
 		if result["overlay"] != null:
-			store.replace_city(result["overlay"], snapshot["state"])
+			store.replace_city(result["overlay"], snapshot["state"], result["spawn"])
 			store.completed = snapshot["events"].duplicate()
 			store.exit_open = snapshot["open"]
 		if snapshot["city"]:
@@ -159,19 +184,24 @@ func _prepare_store(world: RefCounted, tree: SceneTree) -> String:
 		if _stores.has(id):
 			return ""
 		if not _layout_tasks.has(id):
+			if _layout_tasks.size() >= MAX_LAYOUT_TASKS:
+				await tree.process_frame
+				continue
 			var snapshot := _layout_input(world)
 			if _layout_errors.has(id) and _layout_errors[id]["snapshot"] == snapshot:
 				return str(_layout_errors[id]["error"])
 			var output: Array[Dictionary] = [{}]
 			var task := WorkerThreadPool.add_task(func() -> void:
 				output[0] = _build_layout(snapshot))
-			_layout_tasks[id] = {"task": task, "snapshot": snapshot, "output": output}
+			_layout_tasks[id] = {"task": task, "snapshot": snapshot, "output": output, "started": Time.get_ticks_usec()}
+			_peak_layout_pending = maxi(_peak_layout_pending, _layout_tasks.size())
 		var pending: Dictionary = _layout_tasks[id]
 		if not WorkerThreadPool.is_task_completed(pending["task"]):
 			await tree.process_frame
 			continue
 		WorkerThreadPool.wait_for_task_completion(pending["task"])
 		_layout_tasks.erase(id)
+		_layout_max_ms = maxf(_layout_max_ms, float(Time.get_ticks_usec() - int(pending["started"])) / 1000.0)
 		var snapshot := _layout_input(world)
 		if pending["snapshot"] != snapshot:
 			continue
@@ -189,17 +219,15 @@ func _prepare_store(world: RefCounted, tree: SceneTree) -> String:
 func _connect_portals(world: RefCounted, worlds: RefCounted) -> String:
 	if world.portals_linked:
 		return ""
-	var source := _store(world)
-	if source.has("error"):
-		return str(source["error"])
-	var store: Store = source["store"]
+	var store: Store = _stores.get(world.definition.id)
+	if store == null:
+		return "Source World was not prepared."
 	var table := PortalTable.new()
 	for portal in store.terrain.portals:
 		var destination_id: String = portal["destination"]
-		var destination := _store(worlds.world(destination_id))
-		if destination.has("error"):
-			return str(destination["error"])
-		var target: Store = destination["store"]
+		var target: Store = _stores.get(destination_id)
+		if target == null:
+			return "Destination World was not prepared."
 		var reciprocal: Dictionary = {}
 		for candidate in target.terrain.portals:
 			if candidate["destination"] == world.definition.id:
@@ -243,6 +271,22 @@ func matches_content(revision: String) -> bool:
 	return not _catalog.has("error") and revision == _catalog.get("revision")
 
 
+# At most one authenticated initial observer publication per rendered frame.
+# World layout preparation can coalesce dozens of waiters; releasing them in
+# one frame otherwise concentrates physics-body creation and reset payloads.
+func await_entry_slot(session: RefCounted, tree: SceneTree) -> bool:
+	_entry_waiters.append(session)
+	while not _closing and session.socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		var frame := Engine.get_process_frames()
+		if _entry_waiters.front() == session and frame != _last_entry_frame:
+			_entry_waiters.pop_front()
+			_last_entry_frame = frame
+			return true
+		await tree.process_frame
+	_entry_waiters.erase(session)
+	return false
+
+
 func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null) -> String:
 	if not matches_content(revision):
 		return "content_mismatch"
@@ -264,6 +308,7 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 
 
 func _reset(session: RefCounted, observer: Observer, store: Store, id: String, send: Callable, saved: Variant = null) -> void:
+	var started := Time.get_ticks_usec() if _metrics_enabled else 0
 	var spawn := store.spawn()
 	var occupied := 0
 	for other in _observers:
@@ -273,9 +318,12 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 	# superimpose every capsule at exactly the same position.
 	spawn.x = clampf(spawn.x + 2.0 * (occupied % 4), 0.5, store.terrain.dimensions.x - 0.5)
 	spawn.z = clampf(spawn.z + 2.0 * int(occupied / 4), 0.5, store.terrain.dimensions.z - 0.5)
-	spawn.y = store.surface_at(floori(spawn.x), floori(spawn.z))
-	if spawn.y <= 0 or (store.terrain.floating and not store.terrain.layout.spawn_reserved(floori(spawn.x), floori(spawn.z))):
+	if store.terrain.floating and not store.terrain.layout.spawn_reserved(floori(spawn.x), floori(spawn.z)):
 		spawn = store.spawn()
+	else:
+		spawn.y = store.surface_at(floori(spawn.x), floori(spawn.z))
+		if spawn.y <= 0:
+			spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
 	var reset := {"world_id": id, "position": _position(observer.position),
 		"epoch": observer.epoch, "tick": _simulation_tick, "size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
@@ -298,6 +346,8 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 			placements.append({"id": portal["id"], "destination": portal["destination"],
 				"arrival": _position(portal["arrival"]), "entry": _position(center / count)})
 	_send(send, session, "exploration.portals", {"world_id": id, "portals": placements})
+	if _metrics_enabled:
+		_reset_max_ms = maxf(_reset_max_ms, float(Time.get_ticks_usec() - started) / 1000.0)
 
 
 func input(session: RefCounted, params: Dictionary) -> String:
@@ -324,33 +374,65 @@ func _send(send: Callable, session: RefCounted, event: String, data: Dictionary)
 
 # Godot's fixed 60 Hz physics callback drives authoritative motion. Streaming
 # and snapshots have independent cadences and never multiply with catch-up.
-func update(delta: float, sessions: Array, worlds: RefCounted, send: Callable, transfer: Callable = Callable()) -> void:
+func simulate(sessions: Array, worlds: RefCounted, send: Callable, transfer: Callable = Callable()) -> void:
 	_simulation_tick += 1
+	var sync_started := Time.get_ticks_usec() if _metrics_enabled else 0
 	_sync_members(sessions, worlds, send)
-	for session in _observers:
+	if _metrics_enabled:
+		_sync_max_ms = maxf(_sync_max_ms, float(Time.get_ticks_usec() - sync_started) / 1000.0)
+	# Spawn search can invoke relatively expensive capsule sweeps. Give one
+	# unready observer a turn per tick, separately from every ready player.
+	var roster := _observers.keys()
+	var spawn_session: RefCounted
+	for _i in range(roster.size()):
+		var candidate: RefCounted = roster[_spawn_cursor % roster.size()]
+		_spawn_cursor = (_spawn_cursor + 1) % roster.size()
+		var waiting: Observer = _observers[candidate]
+		if not waiting.ready and not waiting.portal_pending:
+			spawn_session = candidate
+			break
+	for session in roster:
 		var observer: Observer = _observers[session]
-		if observer.portal_pending:
+		if observer.portal_pending or (not observer.ready and session != spawn_session):
 			continue
+		_peak_input_queue = maxi(_peak_input_queue, observer.pending_count())
 		var previous := observer.position
 		var was_ready := observer.ready
+		var started := Time.get_ticks_usec() if _metrics_enabled else 0
 		observer.step(_stores[observer.world_id], TICK)
+		if _metrics_enabled:
+			var elapsed_ms := float(Time.get_ticks_usec() - started) / 1000.0
+			if was_ready:
+				_motion_step_max_ms = maxf(_motion_step_max_ms, elapsed_ms)
+			else:
+				_spawn_step_max_ms = maxf(_spawn_step_max_ms, elapsed_ms)
 		if transfer.is_valid() and was_ready and observer.ready and previous.distance_to(observer.position) <= 1.5:
 			_portal_entry(session, observer, worlds, previous, transfer, send)
-	_stream_clock += delta
-	_snapshot_clock += delta
-	_checkpoint_clock += delta
-	if _stream_clock + 0.000001 >= STREAM_INTERVAL:
-		_stream_clock = maxf(0.0, _stream_clock - STREAM_INTERVAL)
-		_stream_chunks(worlds, send)
-		_send_chunks(send)
+
+
+# Service work is on the main thread (physics publication is not thread-safe),
+# but is never multiplied by a physics catch-up burst. Use wall time and skip
+# obsolete publication intervals instead of carrying accumulated debt.
+func service(worlds: RefCounted, send: Callable) -> void:
+	var started := Time.get_ticks_usec()
+	if started >= _snapshot_due:
+		_snapshot_due = _next_due(_snapshot_due, started, int(SNAPSHOT_INTERVAL * 1000000.0))
+		_publish_players(send)
+	if started >= _stream_due:
+		_stream_due = _next_due(_stream_due, started, int(STREAM_INTERVAL * 1000000.0))
+		_stream_chunks(worlds, send, started + STREAM_BUDGET_USEC)
+		_send_chunks(send, Time.get_ticks_usec() + STREAM_BUDGET_USEC)
 		worlds.collect_positions()
-	if _checkpoint_clock >= 5.0:
-		_checkpoint_clock = 0.0
+	if started >= _checkpoint_due:
+		_checkpoint_due = started + 5000000
 		for session in _observers:
 			_checkpoint(session, worlds)
-	if _snapshot_clock + 0.000001 >= SNAPSHOT_INTERVAL:
-		_snapshot_clock = maxf(0.0, _snapshot_clock - SNAPSHOT_INTERVAL)
-		_publish_players(send)
+	_service_max_ms = maxf(_service_max_ms, float(Time.get_ticks_usec() - started) / 1000.0)
+
+
+static func _next_due(due: int, now: int, interval: int) -> int:
+	# Keep phase without catch-up; work at most once per process callback.
+	return now + interval if due == 0 else due + (int((now - due) / interval) + 1) * interval
 
 
 func _sync_members(sessions: Array, worlds: RefCounted, send: Callable) -> void:
@@ -376,9 +458,10 @@ func _sync_members(sessions: Array, worlds: RefCounted, send: Callable) -> void:
 			_reset(session, observer, _stores[member.world_id], member.world_id, send, member.saved_position)
 
 
-func _stream_chunks(worlds: RefCounted, send: Callable) -> void:
+func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 	var interests: Dictionary = {}
-	for session in _observers:
+	var sessions := _observers.keys()
+	for session in sessions:
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
 		observer.interest(store, _radius)
@@ -387,16 +470,20 @@ func _stream_chunks(worlds: RefCounted, send: Callable) -> void:
 		var union: Dictionary = interests[observer.world_id]
 		for coordinate in observer.wanted:
 			union[coordinate] = mini(int(union.get(coordinate, 999999)), int(observer.wanted[coordinate]))
-	var in_flight := 0
-	var candidates: Array[Dictionary] = []
-	for id in _stores:
+	# Rotate world publication. All stores are eventually visited, even when
+	# one collision build alone exceeds the soft deadline.
+	var ids := _stores.keys()
+	var collected := 0
+	while collected < ids.size():
+		var id: String = ids[_world_cursor % ids.size()]
+		_world_cursor = (_world_cursor + 1) % ids.size()
 		var store: Store = _stores[id]
 		var wanted: Dictionary = interests.get(id, {})
 		var world = worlds.world(id)
 		var update := store.refresh(world, _city_content.get(id, {}))
 		if update.has("changed"):
 			var changed: Dictionary = update["changed"]
-			for session in _observers:
+			for session in sessions:
 				var observer: Observer = _observers[session]
 				if observer.world_id != id:
 					continue
@@ -407,42 +494,69 @@ func _stream_chunks(worlds: RefCounted, send: Callable) -> void:
 				observer.recover_after_edit = true
 				_publish_city(session, store, id, send)
 		store.collect(wanted)
-		in_flight += store.pending.size()
-	if in_flight >= MAX_IN_FLIGHT:
-		return
-	for id in interests:
-		var store: Store = _stores[id]
-		var wanted: Dictionary = interests[id]
-		for coordinate in wanted:
-			if store.can_request(coordinate):
-				candidates.append({"world": id, "coordinate": coordinate, "priority": wanted[coordinate]})
-	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["priority"] < b["priority"])
-	for candidate in candidates:
-		if in_flight >= MAX_IN_FLIGHT:
+		collected += 1
+		if Time.get_ticks_usec() >= deadline:
 			break
-		_stores[candidate["world"]].request(candidate["coordinate"])
-		in_flight += 1
-
-
-func _send_chunks(send: Callable) -> void:
-	for session in _observers:
+	var in_flight := 0
+	for store: Store in _stores.values():
+		in_flight += store.pending.size()
+	if sessions.is_empty():
+		return
+	# At most one job per observer turn, with a persistent rotating cursor.
+	# A player with a permanently empty candidate list never blocks another.
+	var misses := 0
+	while in_flight < MAX_IN_FLIGHT and misses < sessions.size():
+		var session = sessions[_generation_cursor % sessions.size()]
+		_generation_cursor = (_generation_cursor + 1) % sessions.size()
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
-		# Stream only desired chunks. No client can request arbitrary coordinates.
+		var requested := false
+		for coordinate: Vector3i in observer.ordered_interest:
+			if store.can_request(coordinate):
+				store.request(coordinate)
+				in_flight += 1
+				requested = true
+				break
+		misses = 0 if requested else misses + 1
+	_peak_generation_pending = maxi(_peak_generation_pending, in_flight)
+
+
+func _send_chunks(send: Callable, deadline: int) -> void:
+	var sessions := _observers.keys()
+	var total := 0
+	for _i in range(sessions.size()):
+		var session = sessions[_send_cursor % sessions.size()]
+		_send_cursor = (_send_cursor + 1) % sessions.size()
+		var observer: Observer = _observers[session]
+		var store: Store = _stores[observer.world_id]
+		# Retire old interest before publishing new terrain. Reliable ordering
+		# ensures unload precedes any subsequent replacement payload.
 		for coordinate in observer.sent.keys():
 			if not observer.wanted.has(coordinate):
 				_send(send, session, "exploration.unload", {"world_id": observer.world_id, "coordinate": Chunk.components(coordinate)})
 				observer.sent.erase(coordinate)
-		var budget := 3
+		var budget := MAX_CHUNKS_PER_PEER
 		for coordinate in observer.ordered_interest:
-			if budget <= 0 or session.socket.get_current_outbound_buffered_amount() > 32000:
+			if budget <= 0 or total >= MAX_CHUNKS_PER_PASS:
 				break
 			if observer.sent.has(coordinate) or not store.is_ready(coordinate):
 				continue
+			var wire: String = store.chunks[coordinate]["wire"]
+			var buffered: int = session.socket.get_current_outbound_buffered_amount()
+			_peak_outbound_bytes = maxi(_peak_outbound_bytes, buffered)
+			# Include payload and envelope before enqueueing. Reserve the rest
+			# of the socket buffer for movement replies, snapshots and control.
+			if buffered + wire.length() + 256 > CHUNK_BULK_BUFFER_BYTES:
+				_chunk_backpressure += 1
+				break
 			_send(send, session, "exploration.chunk", {"world_id": observer.world_id,
-				"coordinate": Chunk.components(coordinate), "cells": store.chunks[coordinate]["wire"]})
+				"coordinate": Chunk.components(coordinate), "cells": wire})
 			observer.sent[coordinate] = true
 			budget -= 1
+			total += 1
+			_sent_chunks += 1
+		if total >= MAX_CHUNKS_PER_PASS or Time.get_ticks_usec() >= deadline:
+			break
 
 
 func _publish_city(session: RefCounted, store: Store, id: String, send: Callable) -> void:
@@ -624,7 +738,12 @@ func runtime_stats() -> Dictionary:
 		dirty += store.dirty_count()
 	return {"observers": _observers.size(), "ready": ready_count(), "worlds": _stores.size(),
 		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
-		"layout_pending": _layout_tasks.size()}
+		"layout_pending": _layout_tasks.size(), "peak_layout_pending": _peak_layout_pending,
+		"layout_max_ms": _layout_max_ms, "service_max_ms": _service_max_ms,
+		"reset_max_ms": _reset_max_ms, "spawn_step_max_ms": _spawn_step_max_ms, "motion_step_max_ms": _motion_step_max_ms, "sync_max_ms": _sync_max_ms,
+		"peak_input_queue": _peak_input_queue, "peak_generation_pending": _peak_generation_pending,
+		"peak_outbound_bytes": _peak_outbound_bytes, "chunk_backpressure": _chunk_backpressure,
+		"chunks_sent_total": _sent_chunks}
 
 
 func shutdown(worlds: RefCounted) -> void:
