@@ -49,7 +49,7 @@ func request(coordinate: Vector3i) -> void:
 		result[0] = bytes
 		if bytes.size() == Chunk.BYTE_COUNT:
 			result[1] = Chunk.wire(bytes)
-			result[2] = Chunk.is_empty(bytes))
+			result[2] = Chunk.is_empty(bytes), true, "Streamed terrain")
 	pending[coordinate] = {"task": task, "result": result, "patch": patch}
 
 
@@ -362,4 +362,4 @@ func _collect_meshes(wanted: Dictionary, service_deadline: int) -> void:
 	_mesh_task = WorkerThreadPool.add_task(func() -> void:
 		for job in jobs:
 			output.append({"coordinate": job["coordinate"], "revision": job["revision"],
-				"faces": _mesher.faces(job["bytes"], job["neighbors"])}))
+				"faces": _mesher.faces(job["bytes"], job["neighbors"])}), true, "Streamed collisions")

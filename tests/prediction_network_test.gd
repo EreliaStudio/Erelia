@@ -356,7 +356,7 @@ func _run() -> void:
 		player_results.append({"peer": i, "travel": peer["travel"], "displacement": peer["displacement"],
 			"snapshots": peer["snapshots"], "input_to_prediction_ms": peer["first_motion_ms"], "input_to_ack_ms": peer["first_ack_ms"],
 			"max_correction": prediction.max_correction, "corrections": prediction.corrections, "peak_pending": prediction.peak_pending,
-			"replayed": prediction.replayed, "reused": prediction.reused,
+			"replayed": prediction.get("replayed"), "reused": prediction.get("reused"),
 			"ack": prediction.acknowledged, "sequence": prediction.sequence, "settled_divergence": divergence,
 			"chunk_crossings": peer["chunk_crossings"], "upward_samples": peer["upward_samples"], "reconnects": peer["reconnects"]})
 		if peer["reconnecting"] or (peer["reconnects"] > 0 and peer["travel"] - peer["travel_at_reconnect"] < MIN_ACTIVE_TRAVEL) or not active or peer["first_motion_ms"] < 0 or peer["first_ack_ms"] < 0 or peer["first_motion_ms"] >= peer["first_ack_ms"] or divergence > MAX_SETTLED_DIVERGENCE or not prediction.pending.is_empty() or prediction.peak_pending > Movement.MAX_PENDING:

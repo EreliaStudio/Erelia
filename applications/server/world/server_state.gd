@@ -246,7 +246,9 @@ func unlock_after_grand_dungeon(source: String, world_id: String) -> Error:
 # One result slot per task; only read after the worker has completed.
 func _run(operation: Callable) -> Dictionary:
 	var slot: Array[Dictionary] = [{}]
-	var task := WorkerThreadPool.add_task(_execute.bind(operation, slot))
+	# Small hosts can have a single low-priority worker. Never queue a
+	# pending player join or travel behind a full procedural layout.
+	var task := WorkerThreadPool.add_task(_execute.bind(operation, slot), true, "Player state")
 	var tree := Engine.get_main_loop() as SceneTree
 	while not WorkerThreadPool.is_task_completed(task):
 		await tree.process_frame
@@ -326,7 +328,7 @@ func collect_positions() -> void:
 		var value: Dictionary = _position_queue[account_id]
 		_position_queue.erase(account_id)
 		var slot: Array[Dictionary] = [{}]
-		var task := WorkerThreadPool.add_task(_execute.bind(_save_position.bind(account_id, value["world_id"], value["position"]), slot))
+		var task := WorkerThreadPool.add_task(_execute.bind(_save_position.bind(account_id, value["world_id"], value["position"]), slot), true, "Position checkpoint")
 		_position_tasks[account_id] = {"task": task, "slot": slot}
 
 

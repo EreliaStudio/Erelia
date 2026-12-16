@@ -185,8 +185,7 @@ func assemble(root: String, config: Dictionary, previous: String, following: Str
 # Prefab candidates can start three radii beyond a chunk. Their occupied
 # cells can reach one radius farther. Filter fixed reservations once per
 # job instead of walking every camp and portal for every candidate voxel.
-func _reservations(origin: Vector3i, size: Vector3i, mask: Dictionary) -> Callable:
-	var area := Rect2i(origin.x, origin.z, size.x, size.z).grow(4 * int(prepared["radius"]))
+func reservation_filter(area: Rect2i, mask: Dictionary = {}) -> Callable:
 	var nearby: Array[Rect2i] = []
 	for site in exterior.sites:
 		var footprint: Rect2i = site["footprint"]
@@ -267,7 +266,8 @@ func _natural(coordinate: Vector3i, sampler: Callable, mask: Dictionary) -> Pack
 		return Portal.apply(bytes, _portal_patches.get(coordinate, {}))
 	if floating and not sampler.is_valid():
 		sampler = column_sampler()
-	var reserve := _reservations(origin, size, mask)
+	var area := Rect2i(origin.x, origin.z, size.x, size.z).grow(4 * int(prepared["radius"]))
+	var reserve := reservation_filter(area, mask)
 	var result := Generator.generate_region(prepared, seed, size, origin, AABB(Vector3.ZERO, Vector3(dimensions)), sampler, reserve, transitions, Generator.ChunkBuffer.new(codes))
 	if result.has("error"):
 		return PackedByteArray()

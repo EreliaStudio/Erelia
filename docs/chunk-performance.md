@@ -48,6 +48,10 @@ runs. Use the same camera and a settled scene when comparing counts.
   and replace road history. Serialization runs on the database worker. Only
   successful writes replace published state. Layout workers receive separate
   copies of mutable progress flags.
+- Keep layout planning on background workers. Player state, position saves,
+  terrain requests and collision batches use the high priority queue. This
+  allows joins and live streaming to progress on machines where a single
+  background worker is occupied by a layout.
 - Retain active worlds and reciprocal portal destinations. Fully drained,
   unprotected terrain becomes eligible for release after 60 seconds. World
   membership, progression, portal links and persisted data stay in the registry.
@@ -58,9 +62,8 @@ runs. Use the same camera and a settled scene when comparing counts.
 
 Use the project's normal editor import and SQLite setup. Copy the benchmark
 script unchanged into the baseline checkout for the first command. For the
-graphical comparison, instrument both revisions with the same scene counters
-from `tests/prediction_network_test.gd`. The older prediction controller
-does not expose the new reuse counter.
+graphical comparison, copy `tests/prediction_network_test.gd` into that
+checkout as well. The older controller reports null for unavailable counters.
 
 ```sh
 godot --headless --script tests/chunk_benchmark.gd
