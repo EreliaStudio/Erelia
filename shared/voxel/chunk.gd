@@ -5,6 +5,10 @@ const SIDE := 16
 const CELL_COUNT := SIDE * SIDE * SIDE
 const BYTE_COUNT := CELL_COUNT * 2
 const MAX_VOXELS := 8191
+# Depth, horizontal and vertical strides for X, Y and Z facing slices.
+const DEPTH := [1, SIDE * SIDE, SIDE]
+const ACROSS := [SIDE, 1, 1]
+const DOWN := [SIDE * SIDE, SIDE, SIDE * SIDE]
 
 
 static func catalog(root: String) -> Dictionary:
@@ -71,6 +75,24 @@ static func cell(bytes: PackedByteArray, local: Vector3i) -> int:
 	return bytes.decode_u16(index(local) * 2)
 
 
+# A change across a seam can only clip a polygon when both cells exist.
+# Stop at the first contact. The exact shape test remains in the mesher.
+static func touches(bytes: PackedByteArray, other: PackedByteArray, side: Vector3i) -> bool:
+	var axis := side.abs().max_axis_index()
+	var last: int = (SIDE - 1) * DEPTH[axis]
+	var a := last if side[axis] > 0 else 0
+	var b := last - a
+	var right: int = ACROSS[axis]
+	var down: int = DOWN[axis]
+	for v in range(SIDE):
+		var start := v * down
+		for u in range(SIDE):
+			var i := start + u * right
+			if bytes.decode_u16((a + i) * 2) != 0 and other.decode_u16((b + i) * 2) != 0:
+				return true
+	return false
+
+
 static func wire(bytes: PackedByteArray) -> String:
 	return Marshalls.raw_to_base64(bytes.compress(FileAccess.COMPRESSION_DEFLATE))
 
@@ -84,6 +106,8 @@ static func decode(value: String, count: int) -> PackedByteArray:
 	var bytes := compressed.decompress(BYTE_COUNT, FileAccess.COMPRESSION_DEFLATE)
 	if bytes.size() != BYTE_COUNT:
 		return PackedByteArray()
+	if is_empty(bytes) and count >= 0:
+		return bytes
 	for offset in range(0, BYTE_COUNT, 2):
 		if bytes.decode_u16(offset) > count * 8:
 			return PackedByteArray()

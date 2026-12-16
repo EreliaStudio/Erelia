@@ -78,8 +78,13 @@ func _run() -> void:
 		_fail("land, void and global relief")
 		return
 	var bounds := AABB(Vector3.ZERO, Vector3(terrain.dimensions))
+	# The reference generation must not read any shared passage decisions.
+	# Independent chunk workers below use the bounded per-terrain cache.
+	var cache := terrain._passages
+	terrain._passages = null
 	var full := Generator.generate_region(terrain.prepared, terrain.seed, terrain.dimensions, Vector3i.ZERO, bounds,
 		terrain.column_sampler(), terrain.layout.spawn_reserved, terrain.transitions)
+	terrain._passages = cache
 	var chunks: Dictionary = {}
 	var transitions := 0
 	var prefab_cells := 0

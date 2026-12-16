@@ -8,6 +8,9 @@ var epoch := ""
 var sequence := 0
 var acknowledged := 0
 var pending: Array[Dictionary] = []
+# Keep simulation state separate from the protocol dictionaries.
+var _starts: Array[Dictionary] = []
+var reused := 0
 var correction := Vector3.ZERO
 var corrections := 0
 var reconciliations := 0
@@ -21,6 +24,7 @@ func reset(next_epoch: String, at: Vector3) -> void:
 	sequence = 0
 	acknowledged = 0
 	pending.clear()
+	_starts.clear()
 	motion.position = at
 	motion.vertical = 0.0
 	motion.grounded = false
@@ -33,9 +37,14 @@ func command(direction: Vector2, jumping: bool) -> Dictionary:
 	return {"epoch": epoch, "sequence": sequence + 1, "x": direction.x, "z": direction.y, "jump": jumping}
 
 
-func record(input: Dictionary, known: Callable) -> void:
+func _start(revision: int) -> Dictionary:
+	return {"position": motion.position, "vertical": motion.vertical, "grounded": motion.grounded, "revision": revision}
+
+
+func record(input: Dictionary, known: Callable, revision: int = -1) -> void:
 	sequence = int(input["sequence"])
 	pending.append(input)
+	_starts.append(_start(revision))
 	peak_pending = maxi(peak_pending, pending.size())
 	_advance(input, known)
 	if correction != Vector3.ZERO and (not known.call(motion.position + correction) or motion.blocked(motion.position, correction)):
@@ -55,7 +64,7 @@ func _advance(input: Dictionary, known: Callable) -> void:
 		motion.grounded = grounded
 
 
-func reconcile(snapshot: Dictionary, at: Vector3, known: Callable) -> void:
+func reconcile(snapshot: Dictionary, at: Vector3, known: Callable, revision: int = -1) -> void:
 	var changed: bool = snapshot["epoch"] != epoch
 	if changed:
 		reset(snapshot["epoch"], at)
@@ -66,16 +75,30 @@ func reconcile(snapshot: Dictionary, at: Vector3, known: Callable) -> void:
 	acknowledged = ack
 	while not pending.is_empty() and int(pending[0]["sequence"]) <= acknowledged:
 		pending.pop_front()
-	motion.position = at
-	motion.vertical = float(snapshot["vertical"])
-	motion.grounded = snapshot["grounded"]
-	if not snapshot["ready"]:
-		pending.clear()
-		correction = Vector3.ZERO
-		return
-	for input in pending:
-		_advance(input, known)
-		replayed += 1
+		_starts.pop_front()
+	# The remaining commands already ran from this exact state if neither
+	# the collision space nor its known region has changed since that step.
+	# Any difference, including an airborne velocity change, requires replay.
+	var matches := false
+	if revision >= 0 and not pending.is_empty() and snapshot["ready"]:
+		var first := _starts[0]
+		matches = first["revision"] == revision and first["position"] == at \
+			and first["vertical"] == float(snapshot["vertical"]) and first["grounded"] == snapshot["grounded"]
+	if matches:
+		reused += pending.size()
+	else:
+		motion.position = at
+		motion.vertical = float(snapshot["vertical"])
+		motion.grounded = snapshot["grounded"]
+		if not snapshot["ready"]:
+			pending.clear()
+			_starts.clear()
+			correction = Vector3.ZERO
+			return
+		for i in range(pending.size()):
+			_starts[i] = _start(revision)
+			_advance(pending[i], known)
+			replayed += 1
 	var error := before - motion.position
 	if not changed:
 		reconciliations += 1
@@ -85,7 +108,7 @@ func reconcile(snapshot: Dictionary, at: Vector3, known: Callable) -> void:
 	# Presentation-only smoothing must not place the capsule through a wall
 	# or interpolate across a teleport / unknown terrain.
 	correction = Vector3.ZERO
-	if not changed and error.length() <= 0.25 and known.call(motion.position) and known.call(before):
+	if not changed and error != Vector3.ZERO and error.length() <= 0.25 and known.call(motion.position) and known.call(before):
 		if not motion.blocked(motion.position, error):
 			correction = error
 

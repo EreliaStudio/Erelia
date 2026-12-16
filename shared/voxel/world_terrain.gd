@@ -18,6 +18,7 @@ var codes: Dictionary
 var flat := true
 var floating := false
 var layout := Islands.new()
+var _passages: Passages.PlanCache
 var transitions: Dictionary = {}
 const Sites = preload("res://shared/voxel/world_sites.gd")
 var exterior := Sites.new()
@@ -46,6 +47,7 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	codes = catalog["codes"]
 	flat = config["generator"] == "flat"
 	floating = config["generator"] == "floating"
+	_passages = Passages.PlanCache.new() if floating else null
 	if floating:
 		layout.configure(dimensions, config["islands"], seed)
 		transitions = {"voxels/grass-block.json": ["voxels/grass-slope.json", "voxels/stone-stair.json"],
@@ -282,7 +284,7 @@ func column_sampler(include_passages: bool = true) -> Callable:
 				cache[point] = layout.sample(prepared["graph"], contexts, noise, x, z)
 			return cache[point]
 		var passages := Passages.new()
-		passages.configure(base, layout.spawn_reserved, seed)
+		passages.configure(base, layout.spawn_reserved, seed, _passages)
 		# Capture the RefCounted planner, not just its method Callable.
 		return func(x: int, z: int) -> Dictionary:
 			return passages.sample(x, z)

@@ -460,7 +460,7 @@ func _broadcast_presence(world_id: String) -> void:
 
 func _send(session: Session, message: Dictionary) -> void:
 	if session.socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		var payload := JSON.stringify(message)
+		var payload := JSON.stringify(message, "", false)
 		if session.socket.send_text(payload) != OK:
 			session.socket.close(1008, "Output buffer full")
 		elif _metrics.enabled:

@@ -19,6 +19,9 @@ var _world_id := ""
 var _identity := ""
 var _ready_to_move := false
 var _chunks: Dictionary = {}
+# Published sky and fully enclosed chunks need no scene nodes.
+var _blank: Dictionary = {}
+var _triangles := Vector2i.ZERO
 var _avatars: Dictionary = {}
 # Latest authoritative targets, separate from interpolated presentation.
 var _targets: Dictionary = {}
@@ -35,6 +38,7 @@ var _chunk_bytes: Dictionary = {}
 var _dirty_chunks: Dictionary = {}
 var _debug_chunks: Dictionary = {}
 var _mesh_revision := 0
+var _collision_revision := 0
 var _mesh_task := -1
 var _mesh_output: Array[Dictionary] = []
 const MESH_BATCH := 3
@@ -45,6 +49,8 @@ var _distance := 7.0
 var _colliders_only := false
 var _first_person := false
 var _camera_probe := SphereShape3D.new()
+var _camera_query := PhysicsShapeQueryParameters3D.new()
+var _camera_ray := PhysicsRayQueryParameters3D.new()
 var _camera_from := Vector3.ZERO
 var _camera_to := Vector3.ZERO
 var _look_from := Vector3.ZERO
@@ -84,6 +90,9 @@ func _ready() -> void:
 		if not error.is_empty():
 			_catalog["error"] = error
 	_camera_probe.radius = 0.18
+	_camera_query.shape = _camera_probe
+	_camera_query.collision_mask = 1
+	_camera_ray.collision_mask = 1
 	_view.size_flags_horizontal = SIZE_EXPAND_FILL
 	_view.size_flags_vertical = SIZE_EXPAND_FILL
 	_view.stretch = true
@@ -156,7 +165,10 @@ func change_world(id: String) -> void:
 	for node in _avatars.values():
 		_scene.remove_child(node)
 		node.queue_free()
+	_collision_revision += 1
 	_chunks.clear()
+	_blank.clear()
+	_triangles = Vector2i.ZERO
 	_chunk_bytes.clear()
 	_dirty_chunks.clear()
 	_debug_chunks.clear()
@@ -217,26 +229,21 @@ func apply_event(event: String, data: Dictionary) -> void:
 			if bytes.is_empty():
 				show_error("Invalid chunk payload.")
 				return
+			_collision_revision += 1
 			_chunk_bytes[coordinate] = bytes
 			if Chunk.is_empty(bytes):
-				_publish_mesh(coordinate, {"surfaces": {}, "faces": PackedVector3Array()})
+				_blank[coordinate] = true
 			else:
 				_rebuild_around(coordinate)
 		"exploration.unload":
 			if not _vector(data.get("coordinate")):
 				return
 			var coordinate := Chunk.point(data["coordinate"])
-			if _chunks.has(coordinate):
-				var node: Node3D = _chunks[coordinate]
-				_scene.remove_child(node)
-				node.queue_free()
-				_chunks.erase(coordinate)
-			var was_solid := _chunk_bytes.has(coordinate) and not Chunk.is_empty(_chunk_bytes[coordinate])
+			if _chunk_bytes.has(coordinate) and not Chunk.is_empty(_chunk_bytes[coordinate]):
+				_rebuild_around(coordinate)
+			_retire_mesh(coordinate)
 			_chunk_bytes.erase(coordinate)
 			_dirty_chunks.erase(coordinate)
-			_debug_chunks.erase(coordinate)
-			if was_solid:
-				_rebuild_around(coordinate)
 		"exploration.players":
 			if not _vector(data.get("position")) or not data.get("ready") is bool or not data.get("players") is Array:
 				return
@@ -273,7 +280,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 					_avatars[name_key] = _avatar(name_key, wanted[name_key])
 			_targets = wanted
 			_update_mode()
-			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunks.size(),
+			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunk_bytes.size(),
 				maxi(0, _avatars.size() - int(data["ready"])), at.x, at.y, at.z]
 
 func _create_city_hud() -> void:
@@ -477,7 +484,7 @@ func _region_known(at: Vector3) -> bool:
 		for z in range(maxi(0, low.z), mini(limit.z, high.z) + 1):
 			for x in range(maxi(0, low.x), mini(limit.x, high.x) + 1):
 				var coordinate := Vector3i(x, y, z)
-				if not _chunks.has(coordinate) or _dirty_chunks.has(coordinate):
+				if _dirty_chunks.has(coordinate) or (not _chunks.has(coordinate) and not _blank.has(coordinate)):
 					return false
 	return true
 
@@ -505,7 +512,7 @@ func _simulate_local() -> void:
 			_prediction_started = false
 			_last_direction = Vector2.ZERO
 			_jump_pending = false
-		_prediction.reconcile(snapshot, at, _region_known)
+		_prediction.reconcile(snapshot, at, _region_known, _collision_revision)
 		_ready_to_move = snapshot["ready"]
 		if not _ready_to_move:
 			_prediction_started = false
@@ -521,7 +528,7 @@ func _simulate_local() -> void:
 		if _prediction_started and (direction != Vector2.ZERO or _last_direction != Vector2.ZERO or jumping or not _prediction.motion.grounded):
 			var command := _prediction.command(direction, jumping)
 			if not command.is_empty() and not _connection.send_request("exploration.input", command).is_empty():
-				_prediction.record(command, _region_known)
+				_prediction.record(command, _region_known, _collision_revision)
 				_last_direction = direction
 				_jump_pending = false
 	_position = _prediction.motion.position
@@ -540,16 +547,15 @@ func _physics_process(_delta: float) -> void:
 		_set_camera_sample(target, target - offset)
 		return
 	var desired := offset * _distance
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = _camera_probe
+	var query := _camera_query
 	query.transform = Transform3D(Basis.IDENTITY, target)
 	query.motion = desired
-	query.collision_mask = 1
 	var state := _viewport.world_3d.direct_space_state
 	var fractions := state.cast_motion(query)
 	var fraction := fractions[0] if fractions.size() == 2 else 1.0
-	var ray := PhysicsRayQueryParameters3D.create(target, target + desired, 1)
-	var hit := state.intersect_ray(ray)
+	_camera_ray.from = target
+	_camera_ray.to = target + desired
+	var hit := state.intersect_ray(_camera_ray)
 	if not hit.is_empty():
 		fraction = minf(fraction, maxf(0.0, (target.distance_to(hit["position"]) - 0.2) / _distance))
 	_set_camera_sample(target + desired * maxf(0.02, fraction - 0.01), target)
@@ -561,11 +567,9 @@ func _physics_process(_delta: float) -> void:
 func _set_camera_sample(at: Vector3, looking_at: Vector3) -> void:
 	var continuous := _camera_valid and _camera_epoch == _prediction.epoch and _look_to.distance_to(looking_at) <= 0.5 and _camera_to.distance_to(at) <= 0.5
 	if continuous and not _camera_to.is_equal_approx(at):
-		var query := PhysicsShapeQueryParameters3D.new()
-		query.shape = _camera_probe
+		var query := _camera_query
 		query.transform = Transform3D(Basis.IDENTITY, _camera_to)
 		query.motion = at - _camera_to
-		query.collision_mask = 1
 		var fractions := _viewport.world_3d.direct_space_state.cast_motion(query)
 		continuous = fractions.size() == 2 and fractions[0] >= 0.999
 	_camera_from = _camera_to if continuous else at
@@ -581,10 +585,10 @@ func _set_camera_sample(at: Vector3, looking_at: Vector3) -> void:
 # local bytes and neighbor bytes when it is rebuilt.
 func _rebuild_around(coordinate: Vector3i) -> void:
 	_mesh_revision += 1
-	if _chunk_bytes.has(coordinate):
-		_dirty_chunks[coordinate] = _mesh_revision
+	var bytes: PackedByteArray = _chunk_bytes[coordinate]
+	_dirty_chunks[coordinate] = _mesh_revision
 	for side in Geometry.DIRECTIONS:
-		if _chunk_bytes.has(coordinate + side) and not Chunk.is_empty(_chunk_bytes[coordinate + side]):
+		if _chunk_bytes.has(coordinate + side) and Chunk.touches(bytes, _chunk_bytes[coordinate + side], side):
 			_dirty_chunks[coordinate + side] = _mesh_revision
 
 
@@ -622,8 +626,9 @@ func _flush_meshes() -> void:
 func _schedule_meshes() -> void:
 	var center := Chunk.coordinate(_position)
 	var ordered := _dirty_chunks.keys()
-	ordered.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
-		return Vector3(a - center).length_squared() < Vector3(b - center).length_squared())
+	if ordered.size() > MESH_BATCH:
+		ordered.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+			return (a - center).length_squared() < (b - center).length_squared())
 	var jobs: Array[Dictionary] = []
 	for coordinate: Vector3i in ordered:
 		var neighbors: Dictionary = {}
@@ -643,18 +648,38 @@ func _schedule_meshes() -> void:
 				"prepared": renderer.prepare(job["bytes"], job["neighbors"])}))
 
 
+func _retire_mesh(coordinate: Vector3i) -> void:
+	_collision_revision += 1
+	_blank.erase(coordinate)
+	_debug_chunks.erase(coordinate)
+	if not _chunks.has(coordinate):
+		return
+	var previous: Node3D = _chunks[coordinate]
+	_triangles -= _counts(previous)
+	_scene.remove_child(previous)
+	previous.queue_free()
+	_chunks.erase(coordinate)
+
+
 func _publish_mesh(coordinate: Vector3i, prepared: Dictionary) -> void:
-	var node := _renderer.publish(coordinate, prepared, _colliders_only)
+	if prepared["surfaces"].is_empty() and prepared["faces"].is_empty():
+		_retire_mesh(coordinate)
+		_blank[coordinate] = true
+		return
+	var node := _renderer.publish(coordinate, prepared, false)
 	if node == null:
 		show_error("Missing visual asset.")
 		return
-	if _chunks.has(coordinate):
-		var previous: Node3D = _chunks[coordinate]
-		_scene.remove_child(previous)
-		previous.queue_free()
+	_retire_mesh(coordinate)
 	_scene.add_child(node)
 	_chunks[coordinate] = node
-	_debug_chunks.erase(coordinate)
+	_triangles += _counts(node)
+	if _colliders_only:
+		_debug_chunks[coordinate] = true
+
+
+static func _counts(node: Node3D) -> Vector2i:
+	return Vector2i(node.get_meta("visual_triangles", 0), node.get_meta("collision_triangles", 0))
 
 
 func _exit_tree() -> void:
@@ -666,11 +691,7 @@ func _exit_tree() -> void:
 
 
 func triangle_counts() -> Vector2i:
-	var counts := Vector2i.ZERO
-	for node in _chunks.values():
-		counts.x += int(node.get_meta("visual_triangles", 0))
-		counts.y += int(node.get_meta("collision_triangles", 0))
-	return counts
+	return _triangles
 
 
 func _update_triangle_status() -> void:

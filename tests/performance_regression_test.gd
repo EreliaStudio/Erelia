@@ -9,6 +9,7 @@ const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Session = preload("res://applications/server/session.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Config = preload("res://shared/world_config.gd")
+const ChunkChecks = preload("res://tests/chunk_optimization_checks.gd")
 const PredictionChecks = preload("res://tests/movement_prediction_checks.gd")
 
 var store := Store.new()
@@ -127,6 +128,10 @@ func _run() -> void:
 	renderer.references = catalog["references"]
 	if not renderer.configure().is_empty():
 		_fail("renderer setup")
+		return
+	var mesh_error := await ChunkChecks.run(self, renderer, catalog)
+	if not mesh_error.is_empty():
+		_fail(mesh_error)
 		return
 	var node := renderer.build(a, store.chunks[a]["bytes"], {}, true, false)
 	if node == null or node.has_node("ColliderMesh") or Renderer.triangle_count(node, true) <= 0:

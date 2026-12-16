@@ -87,6 +87,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	hall_footprint = hall
 	spawn = initial
 	if not hall.has_area():
+		_sample = Callable()
 		return
 	if state.get("buildings", {}).has(Definition.HALL):
 		hall = State.rectangle(state["buildings"][Definition.HALL], Layout.HALL_SIZE)
@@ -184,6 +185,9 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	_compile_columns()
 	if not defer_walls:
 		finish_walls({})
+	if _pending_enclosure.is_empty():
+		# Raw terrain samples belong to the planner, not the resident town.
+		_sample = Callable()
 
 
 # Compute the first Hall's actual access, never the currently saved town.
@@ -326,6 +330,7 @@ func finish_walls(roads: Dictionary) -> void:
 			push_warning("Town wall has %d uncovered perimeter columns (%d reserved road columns); roads remain unobstructed." % [gaps.size(), unframed])
 	_pending_enclosure.clear()
 	_compile_columns()
+	_sample = Callable()
 
 
 func _wall_plan(outline: Dictionary, routes: Array[Dictionary], corridors: Dictionary) -> Dictionary:

@@ -39,7 +39,7 @@ func _occlusion() -> bool:
 	var bytes := Chunk.empty()
 	bytes = _put(bytes, Vector3i(0, 0, 0), "grass-block")
 	bytes = _put(bytes, Vector3i(1, 0, 0), "grass-block")
-	if _geometry.faces(bytes).size() != 60:
+	if _geometry.faces(bytes).size() != 36:
 		return false
 	bytes = _put(bytes, Vector3i(1, 0, 0), "stone-slab")
 	if not is_equal_approx(_area_on_x(_geometry.faces(bytes), 1.0), 0.5):
@@ -308,7 +308,7 @@ func _triangle_tests() -> bool:
 		if not _check_mesh(renderer, "stair_%d" % orientation, _put(Chunk.empty(), Vector3i.ZERO, "wood-stair", orientation), 20):
 			return false
 	var pair := _put(one.duplicate(), Vector3i.RIGHT, "grass-block")
-	if not _check_mesh(renderer, "two_cubes", pair, 20):
+	if not _check_mesh(renderer, "two_cubes", pair, 12):
 		return false
 	for orientation in [0, 4]:
 		var slab := _put(one.duplicate(), Vector3i.RIGHT, "stone-slab", orientation)
@@ -326,9 +326,9 @@ func _triangle_tests() -> bool:
 		for z in range(16):
 			for x in range(16):
 				solid = _put(solid, Vector3i(x, y, z), "grass-block")
-	if not _check_mesh(renderer, "solid_chunk", solid, 3072):
+	if not _check_mesh(renderer, "solid_chunk", solid, 12):
 		return false
-	if not _check_mesh(renderer, "solid_chunk_neighbor", solid, 2560, {Vector3i.RIGHT: solid}):
+	if not _check_mesh(renderer, "solid_chunk_neighbor", solid, 10, {Vector3i.RIGHT: solid}):
 		return false
 	var surrounded: Dictionary = {}
 	for side in Geometry.DIRECTIONS:

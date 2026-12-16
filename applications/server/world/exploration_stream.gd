@@ -25,6 +25,7 @@ const MAX_CHUNKS_PER_PEER := 3
 const MAX_UNLOADS_PER_PASS := 24
 const MAX_UNLOADS_PER_PEER := 6
 const STREAM_BUDGET_USEC := 3500
+const IDLE_USEC := 60000000
 
 var _root := ""
 var _catalog: Dictionary = {}
@@ -34,6 +35,9 @@ var _stores: Dictionary = {}
 var _layout_tasks: Dictionary = {}
 var _layout_errors: Dictionary = {}
 var _closing := false
+var _preparing := 0
+var _retire_task := -1
+var _idle_since := {}
 var _observers: Dictionary = {}
 var _world_interests: Dictionary = {}
 var _interest_dirty := true
@@ -167,17 +171,30 @@ func _store(world: RefCounted) -> Dictionary:
 	return _publish_layout(snapshot, _build_layout(snapshot))
 
 
+# Start the current layout and its reciprocal targets together. Each
+# waiter still uses the shared per-world job and global two-worker limit.
 func prepare(world: RefCounted, worlds: RefCounted, tree: SceneTree) -> String:
-	var error := await _prepare_store(world, tree)
-	if not error.is_empty():
-		return error
+	_preparing += 1
+	var targets: Array[RefCounted] = [world]
 	for destination: String in [world.previous_id, world.following_id]:
-		if destination.is_empty():
-			continue
-		error = await _prepare_store(worlds.world(destination), tree)
-		if not error.is_empty():
-			return error
+		if not destination.is_empty():
+			targets.append(worlds.world(destination))
+	var results := {}
+	for index in range(targets.size()):
+		_prepare_target(targets[index], tree, results, index)
+	while results.size() < targets.size() and not _closing:
+		await tree.process_frame
+	_preparing -= 1
+	if _closing:
+		return "Server is shutting down."
+	for index in range(targets.size()):
+		if not results[index].is_empty():
+			return results[index]
 	return ""
+
+
+func _prepare_target(world: RefCounted, tree: SceneTree, results: Dictionary, index: int) -> void:
+	results[index] = await _prepare_store(world, tree)
 
 
 # Coalesce simultaneous requests for the same World. Polling a worker
@@ -411,7 +428,7 @@ func simulate(sessions: Array, worlds: RefCounted, send: Callable, transfer: Cal
 				_motion_step_max_ms = maxf(_motion_step_max_ms, elapsed_ms)
 			else:
 				_spawn_step_max_ms = maxf(_spawn_step_max_ms, elapsed_ms)
-		if transfer.is_valid() and was_ready and observer.ready and previous.distance_to(observer.position) <= 1.5:
+		if transfer.is_valid() and was_ready and observer.ready and previous != observer.position and previous.distance_squared_to(observer.position) <= 2.25:
 			_portal_entry(session, observer, worlds, previous, transfer, send)
 
 
@@ -433,9 +450,57 @@ func service(worlds: RefCounted, send: Callable) -> void:
 		worlds.collect_positions()
 	if started >= _checkpoint_due:
 		_checkpoint_due = started + 5000000
+		_retire_idle(worlds, started)
 		for session in _observers:
 			_checkpoint(session, worlds)
 	_service_max_ms = maxf(_service_max_ms, float(Time.get_ticks_usec() - started) / 1000.0)
+
+
+# Keep the current World and both reciprocal destinations warm. The
+# registry retains authoritative progress, membership and portal tables.
+# Retirement only drops reproducible terrain data, never save data.
+func _retire_idle(worlds: RefCounted, now: int) -> void:
+	if _retire_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_retire_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_retire_task)
+		_retire_task = -1
+	if _preparing > 0 or not _entry_waiters.is_empty():
+		return
+	var protected := {}
+	for observer: Observer in _observers.values():
+		if observer.portal_pending:
+			return
+		protected[observer.world_id] = true
+	for id in _stores:
+		var world = worlds.world(id)
+		if not world.members.is_empty():
+			protected[id] = true
+	# Compute the complete set before starting an idle timer. A prepared
+	# neighbor without players does not itself pin its next neighbor.
+	var keep := protected.duplicate()
+	for id in protected:
+		var world = worlds.world(id)
+		keep[world.previous_id] = true
+		keep[world.following_id] = true
+	for id in _stores.keys():
+		var store: Store = _stores[id]
+		if keep.has(id) or not store.idle():
+			_idle_since.erase(id)
+			continue
+		if not _idle_since.has(id):
+			_idle_since[id] = now
+		elif now - int(_idle_since[id]) >= IDLE_USEC:
+			var data := store.detach_layout()
+			data.append(_city_content.get(id))
+			_city_content.erase(id)
+			_world_interests.erase(id)
+			_idle_since.erase(id)
+			_stores.erase(id)
+			# The physics space stays on this thread. Release potentially
+			# large dictionaries away from the simulation, one World at a time.
+			_retire_task = WorkerThreadPool.add_task(func() -> void: data.clear())
+			return
 
 
 static func _next_due(due: int, now: int, interval: int) -> int:
@@ -488,6 +553,8 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 			var union: Dictionary = _world_interests[observer.world_id]
 			for coordinate in observer.wanted:
 				union[coordinate] = mini(int(union.get(coordinate, 999999)), int(observer.wanted[coordinate]))
+		for union: Dictionary in _world_interests.values():
+			union.make_read_only()
 		_interest_dirty = false
 	# Rotate world publication. All stores are eventually visited, even when
 	# one collision build alone exceeds the soft deadline.
@@ -529,6 +596,9 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 		_generation_cursor = (_generation_cursor + 1) % sessions.size()
 		var observer: Observer = _observers[session]
 		var store: Store = _stores[observer.world_id]
+		if store.has_all(_world_interests[observer.world_id]):
+			misses += 1
+			continue
 		var requested := false
 		var count := observer.ordered_interest.size()
 		for _candidate in range(count):
@@ -559,14 +629,18 @@ func _send_chunks(send: Callable, deadline: int) -> void:
 		# Retire old interest before publishing new terrain. Reliable ordering
 		# ensures unload precedes any subsequent replacement payload.
 		var peer_unloaded := 0
-		for coordinate in observer.sent.keys():
+		while not observer.retiring.is_empty():
 			if unloaded >= MAX_UNLOADS_PER_PASS or peer_unloaded >= MAX_UNLOADS_PER_PEER or Time.get_ticks_usec() >= deadline:
 				break
-			if not observer.wanted.has(coordinate):
+			var coordinate: Vector3i = observer.retiring.pop_back()
+			if observer.sent.has(coordinate) and not observer.wanted.has(coordinate):
 				_send(send, session, "exploration.unload", {"world_id": observer.world_id, "coordinate": Chunk.components(coordinate)})
 				observer.sent.erase(coordinate)
 				unloaded += 1
 				peer_unloaded += 1
+		# Do not grow the peer's resident set when retirements are backlogged.
+		if not observer.retiring.is_empty() or observer.sent.size() == observer.wanted.size():
+			continue
 		var budget := MAX_CHUNKS_PER_PEER
 		var count := observer.ordered_interest.size()
 		for _candidate in range(count):
@@ -786,6 +860,11 @@ func runtime_stats() -> Dictionary:
 
 func shutdown(worlds: RefCounted) -> void:
 	_closing = true
+	if _retire_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_retire_task)
+		_retire_task = -1
+	_idle_since.clear()
+	_city_content.clear()
 	for pending in _layout_tasks.values():
 		WorkerThreadPool.wait_for_task_completion(pending["task"])
 	_layout_tasks.clear()
