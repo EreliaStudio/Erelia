@@ -20,11 +20,15 @@ var _mesher: Geometry
 var _mesh_task := -1
 var _mesh_output: Array[Dictionary] = []
 const MESH_BATCH := 3
+const MAX_UNLOAD_PER_COLLECT := 64
 const Roads = preload("res://shared/voxel/road_network.gd")
 var completed: Dictionary = {}
 var exit_open := false
 var _task := -1
 var _next: CityOverlay
+var _next_spawn: Dictionary = {}
+var spawn_data: Dictionary = {}
+const SPAWN_CACHE_RADIUS := 12
 var _progress: Dictionary = {}
 var city: CityOverlay
 var city_state: Dictionary = {}
@@ -71,13 +75,17 @@ func collect(wanted: Dictionary) -> void:
 	for coordinate in _retry_at.keys():
 		if not wanted.has(coordinate):
 			_retry_at.erase(coordinate)
+	var unloaded := 0
 	for coordinate in chunks.keys():
 		if not wanted.has(coordinate):
 			_unload(coordinate)
+			unloaded += 1
+			if unloaded >= MAX_UNLOAD_PER_COLLECT:
+				break
 	_collect_meshes(wanted)
 
 
-func replace_city(next: CityOverlay, state: Dictionary) -> Dictionary:
+func replace_city(next: CityOverlay, state: Dictionary, prepared_spawn: Dictionary = {}) -> Dictionary:
 	# Only resident/retrying chunks need invalidation. The full overlay may
 	# contain thousands of patches; generation already checks its submitted
 	# patch against the current overlay before accepting a completed task.
@@ -91,6 +99,7 @@ func replace_city(next: CityOverlay, state: Dictionary) -> Dictionary:
 		if previous.get(coordinate, {}) != next.patches.get(coordinate, {}):
 			_retry_at.erase(coordinate)
 	city = next
+	spawn_data = prepared_spawn
 	city_state = state.duplicate(true)
 	return changed
 
@@ -108,11 +117,13 @@ func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
 		if _progress["state"] == state and _progress["events"] == events and _progress["open"] == world.exit_open:
 			completed = events.duplicate()
 			exit_open = world.exit_open
-			var changed := replace_city(_next, state)
+			var changed := replace_city(_next, state, _next_spawn)
 			_next = null
+			_next_spawn = {}
 			_progress.clear()
 			return {"changed": changed}
 		_next = null
+		_next_spawn = {}
 		_progress.clear()
 	if state == city_state and events == completed and world.exit_open == exit_open:
 		return {}
@@ -123,15 +134,39 @@ func refresh(world: RefCounted, content: Dictionary) -> Dictionary:
 			_next.compose(terrain, content, _progress["state"], true, true)
 		else:
 			_next.spawn = terrain.spawn()
-		Roads.new().build(terrain, _next, _progress["events"], _progress["open"]))
+		Roads.new().build(terrain, _next, _progress["events"], _progress["open"])
+		_next_spawn = prepare_spawn(terrain, _next))
 	return {}
 
 
+# Spawn searches are the only live-server callers that need procedural
+# surface heights. A single column_sampler builds the expensive natural
+# passage plans on the layout worker. The bounded snapshot covers every
+# deterministic roster offset for up to twenty players and the nominal fallback radius.
+static func prepare_spawn(source: Terrain, overlay: CityOverlay) -> Dictionary:
+	var at := overlay.spawn if overlay != null else source.spawn()
+	var heights: Dictionary = {}
+	var sampler := source.column_sampler()
+	for z in range(floori(at.z) - SPAWN_CACHE_RADIUS, floori(at.z) + SPAWN_CACHE_RADIUS + 1):
+		for x in range(floori(at.x) - SPAWN_CACHE_RADIUS, floori(at.x) + SPAWN_CACHE_RADIUS + 1):
+			var natural := 0
+			if x >= 0 and z >= 0 and x < source.dimensions.x and z < source.dimensions.z:
+				natural = int(sampler.call(x, z)["height"])
+			heights[Vector2i(x, z)] = overlay.surface_at(x, z, natural) if overlay != null else natural
+	return {"position": at, "heights": heights}
+
+
 func spawn() -> Vector3:
+	if not spawn_data.is_empty():
+		return spawn_data["position"]
 	return city.spawn if city != null else terrain.spawn()
 
 
 func surface_at(x: int, z: int) -> int:
+	if not spawn_data.is_empty():
+		var point := Vector2i(x, z)
+		if spawn_data["heights"].has(point):
+			return int(spawn_data["heights"][point])
 	var natural := terrain.surface_at(x, z)
 	return city.surface_at(x, z, natural) if city != null else natural
 

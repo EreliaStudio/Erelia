@@ -45,6 +45,12 @@ var _distance := 7.0
 var _colliders_only := false
 var _first_person := false
 var _camera_probe := SphereShape3D.new()
+var _camera_from := Vector3.ZERO
+var _camera_to := Vector3.ZERO
+var _look_from := Vector3.ZERO
+var _look_to := Vector3.ZERO
+var _camera_epoch := ""
+var _camera_valid := false
 var _mode := Label.new()
 var _triangle_status := Label.new()
 var _triangle_clock := 0.0
@@ -154,6 +160,7 @@ func change_world(id: String) -> void:
 	_chunk_bytes.clear()
 	_dirty_chunks.clear()
 	_debug_chunks.clear()
+	_camera_valid = false
 	_prediction.reset("", Vector3.ZERO)
 	_prediction_started = false
 	_last_direction = Vector2.ZERO
@@ -443,6 +450,12 @@ func _process(delta: float) -> void:
 	if _triangle_clock >= 0.25:
 		_triangle_clock = 0.0
 		_update_triangle_status()
+	if _camera_valid and is_physics_processing():
+		var fraction := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+		_camera.position = _camera_from.lerp(_camera_to, fraction)
+		var target := _look_from.lerp(_look_to, fraction)
+		if not _camera.position.is_equal_approx(target):
+			_camera.look_at(target)
 	var now := Time.get_ticks_usec()
 	for name_key in _avatars:
 		var node: Node3D = _avatars[name_key]
@@ -479,6 +492,10 @@ func _movement_direction() -> Vector2:
 	return Vector2.ZERO
 
 
+func _movement_jump() -> bool:
+	return _jump_pending and _view.has_focus() and not _construction.visible
+
+
 func _simulate_local() -> void:
 	if not _snapshot.is_empty():
 		var snapshot := _snapshot
@@ -495,7 +512,7 @@ func _simulate_local() -> void:
 			_jump_pending = false
 	if _ready_to_move and _connection != null:
 		var direction := _movement_direction()
-		var jumping := _jump_pending and _view.has_focus() and not _construction.visible
+		var jumping := _movement_jump()
 		if not jumping:
 			_jump_pending = false
 		_prediction_started = _prediction_started or direction != Vector2.ZERO or jumping
@@ -514,11 +531,13 @@ func _simulate_local() -> void:
 # physics space. No decorated voxel mesh or AABB participates.
 func _physics_process(_delta: float) -> void:
 	_simulate_local()
+	if not is_visible_in_tree():
+		_camera_valid = false
+		return
 	var target := _position + _prediction.correction + Vector3(0, 1.58, 0)
 	var offset := Vector3(sin(_yaw) * cos(_pitch), sin(_pitch), cos(_yaw) * cos(_pitch))
 	if _first_person:
-		_camera.position = target
-		_camera.look_at(target - offset)
+		_set_camera_sample(target, target - offset)
 		return
 	var desired := offset * _distance
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -533,8 +552,28 @@ func _physics_process(_delta: float) -> void:
 	var hit := state.intersect_ray(ray)
 	if not hit.is_empty():
 		fraction = minf(fraction, maxf(0.0, (target.distance_to(hit["position"]) - 0.2) / _distance))
-	_camera.position = target + desired * maxf(0.02, fraction - 0.01)
-	_camera.look_at(target)
+	_set_camera_sample(target + desired * maxf(0.02, fraction - 0.01), target)
+
+
+# Physics computes safe endpoints; the render callback interpolates them.
+# Snap on relocation, large corrections or a potentially obstructed camera
+# path. Do not query the physics space from the render callback.
+func _set_camera_sample(at: Vector3, looking_at: Vector3) -> void:
+	var continuous := _camera_valid and _camera_epoch == _prediction.epoch and _look_to.distance_to(looking_at) <= 0.5 and _camera_to.distance_to(at) <= 0.5
+	if continuous and not _camera_to.is_equal_approx(at):
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = _camera_probe
+		query.transform = Transform3D(Basis.IDENTITY, _camera_to)
+		query.motion = at - _camera_to
+		query.collision_mask = 1
+		var fractions := _viewport.world_3d.direct_space_state.cast_motion(query)
+		continuous = fractions.size() == 2 and fractions[0] >= 0.999
+	_camera_from = _camera_to if continuous else at
+	_look_from = _look_to if continuous else looking_at
+	_camera_to = at
+	_look_to = looking_at
+	_camera_epoch = _prediction.epoch
+	_camera_valid = true
 
 
 # Coalesce neighboring chunk updates and keep the network and input loop

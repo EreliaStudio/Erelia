@@ -93,7 +93,10 @@ static func _convergence(store: Store, at: Vector3, observer: Observer, predicti
 			if command.is_empty():
 				return "unexpected input backpressure"
 			prediction.record(command, store.region_known)
-			outbound.append({"due": tick + 3 + int(tick % 5 == 0), "input": command})
+			# Exercise gaps in a sequenced stream: later acknowledgements must
+			# retire inputs lost or rejected before the next accepted command.
+			if tick not in [8, 9]:
+				outbound.append({"due": tick + 3 + int(tick % 5 == 0), "input": command})
 			if tick == 0 and (prediction.motion.position.distance_to(start) < 0.01 or observer.position != start):
 				return "prediction did not respond before server delivery"
 		while not outbound.is_empty() and int(outbound[0]["due"]) <= tick:

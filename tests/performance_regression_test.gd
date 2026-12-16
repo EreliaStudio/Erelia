@@ -3,6 +3,7 @@ extends SceneTree
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
+const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Session = preload("res://applications/server/session.gd")
@@ -20,33 +21,39 @@ func _initialize() -> void:
 func _rates() -> bool:
 	var session := Session.new(WebSocketPeer.new())
 	var movement := Protocol.request("1", "exploration.input", {"x": 0, "z": 0, "jump": false})
+	var start := session.created_at
 	for i in range(20):
-		if not session.allow_request(movement):
+		if not session.allow_request(movement, start):
 			return false
-	if session.allow_request(movement):
+	if session.allow_request(movement, start):
 		return false # unauthenticated traffic has no movement allowance
 	session.opened = true
 	session.rate_count = 0
-	for i in range(Session.INPUT_LIMIT):
-		if not session.allow_request(movement):
+	# A full backlog may arrive at once after congestion. No subsequent
+	# packet is allowed until tokens refill; abusive bursts are rejected.
+	for i in range(Session.INPUT_BURST):
+		if not session.allow_request(movement, start):
 			return false
-	if session.allow_request(movement):
+	if session.allow_request(movement, start):
 		return false
-	for i in range(Session.REQUEST_LIMIT):
-		if not session.allow_request(Protocol.request("2", "command.execute", {"text": "/ping"})):
+	# 60 Hz legitimate traffic remains admissible indefinitely even after
+	# the full burst, while a sustained excessive rate exhausts the bucket.
+	for i in range(1, 241):
+		if not session.allow_request(movement, start + i * 17):
 			return false
-	if session.allow_request({}):
-		return false # malformed envelope uses the exhausted ordinary budget
-	# Invalid movement payloads must not inherit the privileged input allowance.
+	var now := start + 5000
+	for i in range(Session.REQUEST_LIMIT):
+		if not session.allow_request(Protocol.request("2", "command.execute", {"text": "/ping"}), now):
+			return false
+	if session.allow_request({}, now):
+		return false
 	var invalid := Protocol.request("3", "exploration.input", {"x": 2.0, "z": 0.0, "jump": false})
-	if session.allow_request(invalid):
+	if session.allow_request(invalid, now):
 		return false
 	invalid = Protocol.request("4", "exploration.input", {"x": 0.0, "z": 0.0, "jump": "yes"})
-	if session.allow_request(invalid):
+	if session.allow_request(invalid, now):
 		return false
-	# The movement quota remains separate from the ordinary exhausted budget.
-	session.input_count = 0
-	return session.allow_request(movement)
+	return session.allow_request(movement, now)
 
 
 func _load(wanted: Dictionary) -> bool:
@@ -73,6 +80,9 @@ func _faces_match(coordinate: Vector3i, neighbors: Dictionary) -> bool:
 
 
 func _run() -> void:
+	if Stream._next_due(0, 100000, 50000) != 150000 or Stream._next_due(50000, 221000, 50000) != 250000:
+		_fail("wall-clock service skips missed slots without catch-up")
+		return
 	if not _rates():
 		_fail("isolated input and ordinary request budgets")
 		return
@@ -82,6 +92,15 @@ func _run() -> void:
 	if not store.geometry.configure(root_path, catalog["references"]).is_empty() or not store.terrain.configure(root_path, Config.create("flat-test", "Flat test"), "test", catalog).is_empty():
 		_fail("fixture setup")
 		return
+	store.spawn_data = Store.prepare_spawn(store.terrain, null)
+	var prepared_position := store.spawn()
+	if prepared_position != store.terrain.spawn() or store.spawn_data["heights"].size() != pow(2 * Store.SPAWN_CACHE_RADIUS + 1, 2):
+		_fail("bounded prepared spawn cache")
+		return
+	for point: Vector2i in store.spawn_data["heights"]:
+		if store.surface_at(point.x, point.y) != store.terrain.surface_at(point.x, point.y):
+			_fail("prepared spawn heights preserve natural terrain")
+			return
 	var a := Vector3i(3, 0, 3)
 	var b := a + Vector3i.RIGHT
 	if not await _load({a: 0, b: 1}) or not _faces_match(a, {Vector3i.RIGHT: store.chunks[b]["bytes"]}):

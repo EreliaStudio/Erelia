@@ -133,11 +133,8 @@ func _run() -> void:
 			moved += 1
 		snapshots += int(peers[i]["snapshots"])
 		clients[i].send_request("exploration.input", {"x": 0, "z": 0, "jump": false})
-	if not failure.is_empty() or moved < 1 or snapshots < count:
+	if not failure.is_empty() or moved != count or snapshots < count:
 		_fail("active movement")
-		return
-	if OS.get_environment("TEST_PERF_FLAT") == "1" and moved != count:
-		_fail("all flat-world players must move")
 		return
 	rtt_samples.sort()
 	var rtt_p95 := rtt_samples[clampi(ceili(float(rtt_samples.size()) * 0.95) - 1, 0, rtt_samples.size() - 1)] if not rtt_samples.is_empty() else -1.0

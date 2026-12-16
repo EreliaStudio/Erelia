@@ -33,12 +33,16 @@ var _interest_limit := Vector3i.ZERO
 var last_safe: Variant
 var _spawn_position := Vector3.ZERO
 var _restoring := false
+var _spawn_columns: Array[Vector2i] = []
+var _spawn_cursor := 0
+const SPAWN_COLUMNS_PER_TICK := 3
 
 
 func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> void:
 	world_id = id
 	reset_inputs()
 	_spawn_position = spawn
+	_reset_spawn_search()
 	motion.attach(store.physics.space)
 	motion.position = spawn
 	_restoring = saved is Vector3 and saved.is_finite() and saved.x >= 0 and saved.z >= 0 and saved.x < store.terrain.extent().x and saved.z < store.terrain.extent().z and saved.y >= 0 and saved.y <= store.terrain.extent().y + 2
@@ -94,26 +98,41 @@ func _spawn(store: Store) -> void:
 			last_safe = position
 			return
 		motion.position = _spawn_position
+		_reset_spawn_search()
 		return
-	var base := _spawn_position
+	if _spawn_columns.is_empty():
+		_reset_spawn_search()
+	# A blocked or partially streamed spawn must not scan 81 columns and
+	# hundreds of capsule sweeps in a single tick for every joining player.
+	# Search the same deterministic order over bounded slices; retry unknown
+	# columns on the next pass as streaming makes them available.
+	for _attempt in range(SPAWN_COLUMNS_PER_TICK):
+		var offset := _spawn_columns[_spawn_cursor]
+		_spawn_cursor = (_spawn_cursor + 1) % _spawn_columns.size()
+		var gx := floori(_spawn_position.x) + offset.x
+		var gz := floori(_spawn_position.z) + offset.y
+		if gx < 0 or gz < 0 or gx >= store.terrain.extent().x or gz >= store.terrain.extent().z:
+			continue
+		var height := store.surface_at(gx, gz)
+		if height <= 0:
+			continue
+		for y in range(9):
+			var candidate := Vector3(gx + 0.5, height + y + 0.04, gz + 0.5)
+			if store.region_known(candidate) and motion.place(candidate):
+				ready = true
+				last_safe = position
+				return
+
+
+func _reset_spawn_search() -> void:
+	_spawn_cursor = 0
+	if not _spawn_columns.is_empty():
+		return
 	for radius in range(5):
 		for z in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
-				if maxi(absi(x), absi(z)) != radius:
-					continue
-				var gx := floori(base.x) + x
-				var gz := floori(base.z) + z
-				if gx < 0 or gz < 0 or gx >= store.terrain.extent().x or gz >= store.terrain.extent().z:
-					continue
-				var height := store.surface_at(gx, gz)
-				if height <= 0:
-					continue
-				for y in range(9):
-					var candidate := Vector3(gx + 0.5, height + y + 0.04, gz + 0.5)
-					if store.region_known(candidate) and motion.place(candidate):
-						ready = true
-						last_safe = position
-						return
+				if maxi(absi(x), absi(z)) == radius:
+					_spawn_columns.append(Vector2i(x, z))
 
 
 # A discontinuity invalidates the entire previous command stream.
@@ -141,6 +160,10 @@ func enqueue(params: Dictionary) -> String:
 		_pending.pop_front()
 	_pending.append(params)
 	return ""
+
+
+func pending_count() -> int:
+	return _pending.size()
 
 
 func _consume() -> void:
@@ -174,8 +197,9 @@ func step(store: Store, delta: float) -> void:
 		return
 	if recover_after_edit:
 		recover_after_edit = false
-		if motion.cast(position + Vector3.UP * 0.04, Vector3.ZERO, true) != null:
+		if motion.blocked(position + Vector3.UP * 0.04, Vector3.ZERO, true):
 			_spawn_position = store.spawn()
+			_reset_spawn_search()
 			motion.position = _spawn_position
 			motion.vertical = 0.0
 			motion.grounded = false
@@ -192,6 +216,7 @@ func step(store: Store, delta: float) -> void:
 	motion.step(direction, jump, delta)
 	jump = false
 	if position.y < -6.0:
+		_reset_spawn_search()
 		motion.position = _spawn_position
 		motion.vertical = 0.0
 		motion.grounded = false

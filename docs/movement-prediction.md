@@ -1,5 +1,9 @@
 # Movement prediction and reconciliation
 
+> The [multiplayer consolidation](multiplayer-consolidation.md) supersedes the
+> one-view load harness and fixed-window input allowance described below.
+> Historical evidence is retained.
+
 The server continues to own all physical movement, collision, portal entry
 and position persistence. The client does not send coordinates, velocities
 or simulation time. It shares the existing capsule sweep implementation

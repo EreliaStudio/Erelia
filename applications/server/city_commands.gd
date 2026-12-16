@@ -17,6 +17,8 @@ var _worlds: Registry
 var _root: String
 var _admins: Dictionary = {}
 var _definitions: Dictionary = {}
+var _planning: Dictionary = {}
+const MAX_PLANNING_TASKS := 2
 
 
 func _init(worlds: Registry, root: String, admin_ids: String) -> void:
@@ -74,6 +76,8 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 	if not definition["buildings"].has(building_id):
 		return _failure(id, "unknown_building")
 	var candidate: Dictionary
+	if _planning.has(city_id):
+		return _failure(id, "city_update_pending")
 	if action == "destroy":
 		candidate = State.destroy(state, definition, building_id)
 	else:
@@ -82,7 +86,23 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 		var target := int(parts[2])
 		if target < 1 or target > definition["buildings"][building_id].size():
 			return _failure(id, "invalid_level")
-		candidate = _set_level(world, state, definition, building_id, target)
+		if _planning.size() >= MAX_PLANNING_TASKS:
+			return _failure(id, "city_update_pending")
+		_planning[city_id] = true
+		var snapshot := {"config": world.definition.generation.duplicate(true), "seed": world.definition.seed,
+			"previous": world.previous_id, "following": world.following_id, "events": world.completed.duplicate(), "open": world.exit_open}
+		var output: Array[Dictionary] = [{}]
+		var task := WorkerThreadPool.add_task(func() -> void:
+			output[0] = _set_level(snapshot, state, definition, building_id, target))
+		var tree := Engine.get_main_loop() as SceneTree
+		while not WorkerThreadPool.is_task_completed(task):
+			await tree.process_frame
+		WorkerThreadPool.wait_for_task_completion(task)
+		_planning.erase(city_id)
+		var current_state: Dictionary = State.initial() if world.city_state.is_empty() else world.city_state
+		if _worlds.player(account_id) != player or current_state != state or world.completed != snapshot["events"] or world.exit_open != snapshot["open"]:
+			return _failure(id, "stale_construction")
+		candidate = output[0]
 	if candidate.has("error"):
 		return _failure(id, str(candidate["error"]))
 	var result := await _worlds.save_city(city_id, candidate["state"])
@@ -95,23 +115,23 @@ func execute(account_id: String, id: String, arguments: String) -> Dictionary:
 	return Protocol.response(id, {"text": "%s: %s is now level %d." % [city_id, building_id, final_level]})
 
 
-func _set_level(world: RefCounted, state: Dictionary, definition: Dictionary, id: String, target: int) -> Dictionary:
+func _set_level(snapshot: Dictionary, state: Dictionary, definition: Dictionary, id: String, target: int) -> Dictionary:
 	var catalog := Chunk.catalog(_root)
 	if catalog.has("error"):
 		return {"error": "invalid_terrain"}
 	var terrain := Terrain.new()
-	var error := terrain.configure(_root, world.definition.generation, world.definition.seed, catalog)
+	var error := terrain.configure(_root, snapshot["config"], snapshot["seed"], catalog)
 	if not error.is_empty():
 		return {"error": "invalid_terrain"}
-	var content := Definition.for_world(_root, world.definition.generation)
+	var content := Definition.for_world(_root, snapshot["config"])
 	if content.has("error"):
 		return {"error": "invalid_city_content"}
 	var anchor: Dictionary = {}
-	if not world.previous_id.is_empty() or not world.following_id.is_empty():
+	if not snapshot["previous"].is_empty() or not snapshot["following"].is_empty():
 		anchor = Overlay.new().initial_portal_anchor(terrain, content)
 		if anchor.has("error"):
 			return {"error": "invalid_terrain"}
-	error = terrain.assemble(_root, world.definition.generation, world.previous_id, world.following_id, true, true, anchor)
+	error = terrain.assemble(_root, snapshot["config"], snapshot["previous"], snapshot["following"], true, true, anchor)
 	if not error.is_empty():
 		return {"error": "invalid_terrain"}
 	var bounds := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
@@ -123,7 +143,7 @@ func _set_level(world: RefCounted, state: Dictionary, definition: Dictionary, id
 	var elevation := clampi(int(sample.call(hall.get_center().x, hall.get_center().y)["height"]), 4, terrain.dimensions.y - 1)
 	var previous := Overlay.new()
 	previous.compose(terrain, content, state, true, true)
-	Roads.new().build(terrain, previous, world.completed, world.exit_open)
+	Roads.new().build(terrain, previous, snapshot["events"], snapshot["open"])
 	var cost := Layout.parcel_cost(terrain, elevation, previous.road_footprint())
 	var candidate := State.set_level(state, definition, hall, bounds, id, target, cost, Streets.TERRACED_GAP if terrain.floating else 4)
 	if candidate.has("state"):

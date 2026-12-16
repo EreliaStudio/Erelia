@@ -10,6 +10,7 @@ var acknowledged := 0
 var pending: Array[Dictionary] = []
 var correction := Vector3.ZERO
 var corrections := 0
+var reconciliations := 0
 var max_correction := 0.0
 var peak_pending := 0
 var replayed := 0
@@ -37,7 +38,7 @@ func record(input: Dictionary, known: Callable) -> void:
 	pending.append(input)
 	peak_pending = maxi(peak_pending, pending.size())
 	_advance(input, known)
-	if correction != Vector3.ZERO and (not known.call(motion.position + correction) or motion.cast(motion.position, correction) != null):
+	if correction != Vector3.ZERO and (not known.call(motion.position + correction) or motion.blocked(motion.position, correction)):
 		correction = Vector3.ZERO
 
 
@@ -77,13 +78,15 @@ func reconcile(snapshot: Dictionary, at: Vector3, known: Callable) -> void:
 		replayed += 1
 	var error := before - motion.position
 	if not changed:
-		corrections += 1
+		reconciliations += 1
+		if error.length() > 0.001:
+			corrections += 1
 		max_correction = maxf(max_correction, error.length())
 	# Presentation-only smoothing must not place the capsule through a wall
 	# or interpolate across a teleport / unknown terrain.
 	correction = Vector3.ZERO
 	if not changed and error.length() <= 0.25 and known.call(motion.position) and known.call(before):
-		if motion.cast(motion.position, error) == null:
+		if not motion.blocked(motion.position, error):
 			correction = error
 
 

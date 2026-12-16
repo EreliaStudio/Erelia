@@ -1,5 +1,9 @@
 # Runtime performance
 
+> The [multiplayer consolidation](multiplayer-consolidation.md) supersedes the
+> scheduling and load-harness details below. Earlier measurements are retained
+> as historical evidence.
+
 ## Design
 
 The dedicated server runs authoritative movement on the fixed 60 Hz physics

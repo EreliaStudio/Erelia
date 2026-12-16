@@ -11,6 +11,7 @@ var _events: Dictionary = {}
 var _cities: Dictionary = {}
 var _position_tasks: Dictionary = {}
 var _position_queue: Dictionary = {}
+const MAX_POSITION_TASKS := 4
 
 
 func initialize(path: String, server_id: String, seed: String, world_ids: Array[String], fingerprints: Dictionary, plan: Dictionary = {}) -> Error:
@@ -305,7 +306,6 @@ func _unlock(db: Object, source: String, world_id: String, ordinal: int, fingerp
 func queue_position(account_id: String, world_id: String, position: Vector3) -> void:
 	if position.is_finite():
 		_position_queue[account_id] = {"world_id": world_id, "position": position}
-		collect_positions()
 
 
 func collect_positions() -> void:
@@ -318,6 +318,8 @@ func collect_positions() -> void:
 			push_warning("Position checkpoint failed; will save a later checkpoint.")
 		_position_tasks.erase(account_id)
 	for account_id in _position_queue.keys():
+		if _position_tasks.size() >= MAX_POSITION_TASKS:
+			break
 		if _position_tasks.has(account_id):
 			continue
 		var value: Dictionary = _position_queue[account_id]
