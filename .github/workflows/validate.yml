@@ -463,6 +463,8 @@ jobs:
           name: EreliaContentStudio-Windows-x64
           path: build/content-studio/
           if-no-files-found: error
+  # Assembly and coastal tests also verify Studio/server generation parity.
+  # Run them once here, not in the Studio catalog authoring harness.
   progression_layout:
     name: Progression layout - ${{ matrix.case }}
     runs-on: ubuntu-latest
