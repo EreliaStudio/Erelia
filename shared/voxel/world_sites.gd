@@ -3,6 +3,9 @@ extends RefCounted
 const Passage = preload("res://shared/voxel/dungeon_passage.gd")
 const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Dungeon = preload("res://shared/voxel/dungeon_layout.gd")
+const Allocation = preload("res://shared/voxel/dungeon_allocation.gd")
+const Search = preload("res://shared/voxel/site_search.gd")
+const SURFACE_BUDGET := 65536
 const Composer = preload("res://shared/voxel/site_composer.gd")
 const Portal = preload("res://shared/voxel/portal_layout.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
@@ -16,6 +19,8 @@ var patches: Dictionary = {}
 var surface_patches: Dictionary = {}
 var issues: Array[String] = []
 var reserved: Array[Rect2i] = []
+var interior_extent := Vector2i.ZERO
+var _interior_edge := 0
 var _sample: Callable
 var _base: Callable
 var _centers: Array[Vector2] = []
@@ -30,15 +35,18 @@ var _seed: String
 
 func configure(root: String, terrain: RefCounted, config: Dictionary, exclusions: Array[Rect2i]) -> String:
 	var error := prepare(root, terrain, config, exclusions)
-	if not error.is_empty():
-		return error
-	return finish(terrain, config)
+	if error.is_empty():
+		error = finish(terrain, config)
+	release_inputs()
+	return error
 
 
 # Reserve the actual paired airports before portals are evaluated. The
 # remaining sites must respect the selected portal approach corridors.
 func prepare(root: String, terrain: RefCounted, config: Dictionary, exclusions: Array[Rect2i]) -> String:
 	_size = terrain.dimensions
+	_interior_edge = _size.x
+	interior_extent = Vector2i.ZERO
 	if config.get("islands", {}).get("outline", "") == "coastal":
 		_spacing = maxi(3, mini(_size.x, _size.z) / 16)
 	_seed = terrain.seed
@@ -67,24 +75,27 @@ func finish(terrain: RefCounted, config: Dictionary) -> String:
 		if not reserved.has(area):
 			reserved.append(area)
 	for i in range(int(config.get("camps", 0))):
-		var site := _place("camp-%d" % i, i % _centers.size(), 8)
-		if not site.is_empty():
-			# The last column of each west module is the open aisle.
-			site["marker"] = Vector3(site["origin"]) + Vector3(-0.5, 0, -1.5)
-			var error := _composer.camp(site["origin"], _seed + site["id"])
-			if not error.is_empty():
-				return error
+		var site := _place("camp-%d" % i, i % _centers.size(), Rect2i(-4, -4, 8, 8), 7)
+		if site.is_empty():
+			return issues.back()
+		# The last column of each west module is the open aisle.
+		site["marker"] = Vector3(site["origin"]) + Vector3(-0.5, 0, -1.5)
+		var error := _composer.camp(site["origin"], _seed + site["id"])
+		if not error.is_empty():
+			return error
 	var definitions: Array = config.get("minor_dungeons", []).duplicate()
 	if not config.get("grand_dungeon", "").is_empty():
 		definitions.append(config["grand_dungeon"])
 	var entrances: Array[Dictionary] = []
+	var gate := _composer.asset("prefabs/dungeon-gate.json") if not definitions.is_empty() else {}
+	if not definitions.is_empty() and (gate.is_empty() or not Portal.validate_prefab(gate).is_empty() or Prefab.coordinate(gate.size) != Vector3i.ONE * Room.SIDE or Prefab.coordinate(gate.anchor) != Vector3i(3, 1, 3)):
+		return "Dungeon gate must fit the authored seven-voxel unit and have a valid arrival."
 	for i in range(definitions.size()):
 		var id := "dungeon-%d" % i if i < config["minor_dungeons"].size() else "grand"
-		var site := _place(id, (i + 1) % _centers.size(), 7)
-		if site.is_empty() and id == "grand":
-			return "No viable Grand Dungeon entrance."
-		if not site.is_empty():
-			entrances.append({"site": site, "definition": definitions[i]})
+		var site := _place(id, (i + 1) % _centers.size(), Portal._footprint(gate, Vector2i.ZERO, 0), Prefab.coordinate(gate.size).y)
+		if site.is_empty():
+			return issues.back()
+		entrances.append({"site": site, "definition": definitions[i]})
 	for entry in entrances:
 		var error := _dungeon(entry["site"], entry["definition"])
 		if not error.is_empty():
@@ -106,10 +117,12 @@ func _airports(codes: Dictionary) -> String:
 		if airport.is_empty():
 			return "Missing airport prefab."
 		var pair := "air-%d" % i
-		var a := _place(pair + "-a", closest, 7, i)
+		var footprint := Portal._footprint(airport, Vector2i.ZERO, 0)
+		var height := Prefab.coordinate(airport.size).y
+		var a := _place(pair + "-a", closest, footprint, height, i)
 		if not a.is_empty():
 			_reserve_airport_access(a)
-		var b := _place(pair + "-b", i, 7, closest)
+		var b := _place(pair + "-b", i, footprint, height, closest)
 		if a.is_empty() or b.is_empty():
 			issues.append("No supported airport pair for " + pair)
 			return issues.back()
@@ -157,6 +170,12 @@ func _compile(codes: Dictionary) -> void:
 		if not patches.has(coordinate):
 			patches[coordinate] = {}
 		patches[coordinate].merge(cells[coordinate], true)
+	release_inputs()
+
+
+# Also release callbacks on failed assembly: flat/biome samplers capture
+# the parent terrain, which owns this object.
+func release_inputs() -> void:
 	_sample = Callable()
 	_base = Callable()
 	_composer = null
@@ -172,7 +191,7 @@ func island(point: Vector2i) -> int:
 	return result
 
 
-func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
+func _place(id: String, index: int, footprint: Rect2i, height: int, toward: int = -1) -> Dictionary:
 	var random := RandomNumberGenerator.new()
 	random.seed = (_seed + ":" + id).hash()
 	for attempt in range(4096 if toward >= 0 or id == "grand" else 512):
@@ -182,27 +201,49 @@ func _place(id: String, index: int, width: int, toward: int = -1) -> Dictionary:
 			angle = (_centers[toward] - _centers[index]).angle() + angle * minf(1.0, 0.12 + attempt * 0.01)
 			radius = random.randf_range(0.70, 0.85)
 		var p := Vector2i(_centers[index] + Vector2.from_angle(angle) * radius * _radii[index])
-		var area := Rect2i(p - Vector2i.ONE * (width / 2), Vector2i.ONE * width)
-		if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(3)) or Portal._intersects(area.grow(_spacing if toward < 0 else 3), reserved):
-			continue
-		if _intersects_approach(area.grow(3)):
-			continue
-		var h := int(_base.call(p.x, p.y)["height"])
-		var access_radius := 2 if toward >= 0 else 1
-		var access := Vector2i(p.x, area.position.y - access_radius - 1)
-		if h < 2 or h + 6 >= _size.y or not _supported(area, h, _base, access, access_radius, index) or not _supported(area, h, _sample, access, access_radius, index):
-			continue
-		for z in range(area.position.y, area.end.y):
-			for x in range(area.position.x, area.end.x):
-				var natural := int(_sample.call(x, z)["height"])
-				_pads[Vector2i(x, z)] = {"height": h, "base": mini(natural, h) - 1, "natural": natural, "orientation": -1}
-		reserved.append(area)
-		var site := {"id": id, "event": id, "origin": Vector3i(p.x, h, p.y), "footprint": area,
-			"marker": Vector3(p.x + 0.5, h, p.y - 1.5), "access": access}
-		sites.append(site)
-		return site
-	issues.append("No supported site for " + id)
+		var site := _candidate(id, index, footprint, height, toward, p)
+		if not site.is_empty():
+			return site
+	# The seeded ring is a preference, not the available buildable surface.
+	# Airports must stay on their assigned island; other sites can use a
+	# different island if the preferred one has no valid footprint.
+	var count := 1 if toward >= 0 else _centers.size()
+	var bounds := Rect2i(Vector2i.ZERO, Vector2i(_size.x, _size.z))
+	for offset in range(count):
+		var candidate_island := (index + offset) % _centers.size()
+		var extent := Vector2i(ceil(_radii[candidate_island].x * 1.36), ceil(_radii[candidate_island].y * 1.36))
+		var domain := Rect2i(Vector2i(_centers[candidate_island]) - extent, extent * 2 + Vector2i.ONE).intersection(bounds)
+		for p in Search.grid(domain, SURFACE_BUDGET / count):
+			var site := _candidate(id, candidate_island, footprint, height, toward, p)
+			if not site.is_empty():
+				return site
+	issues.append("No supported contiguous %d x %d footprint and clear approach for %s within the placement search budget." % [footprint.size.x, footprint.size.y, id])
 	return {}
+
+
+func _candidate(id: String, index: int, footprint: Rect2i, height: int, toward: int, p: Vector2i) -> Dictionary:
+	var area := Rect2i(p + footprint.position, footprint.size)
+	if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(3)) or Portal._intersects(area.grow(_spacing if toward < 0 else 3), reserved):
+		return {}
+	if _intersects_approach(area.grow(3)) or island(p) != index:
+		return {}
+	var h := int(_base.call(p.x, p.y)["height"])
+	var access_radius := 2 if toward >= 0 else 1
+	var access := Vector2i(p.x, area.position.y - access_radius - 1)
+	if h < 2 or h + height - 1 >= _size.y or not _supported(area, h, _base, access, access_radius, index) or not _supported(area, h, _sample, access, access_radius, index):
+		return {}
+	for z in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var natural := int(_sample.call(x, z)["height"])
+			_pads[Vector2i(x, z)] = {"height": h, "base": mini(natural, h) - 1, "natural": natural, "orientation": -1}
+	reserved.append(area)
+	# Keep the approach clear even when a later site's spacing is smaller.
+	if toward < 0:
+		reserved.append(Rect2i(access - Vector2i.ONE * access_radius, Vector2i.ONE * (access_radius * 2 + 1)))
+	var site := {"id": id, "event": id, "origin": Vector3i(p.x, h, p.y), "footprint": area,
+		"marker": Vector3(p.x + 0.5, h, p.y - 1.5), "access": access}
+	sites.append(site)
+	return site
 
 
 func _intersects_approach(area: Rect2i) -> bool:
@@ -237,26 +278,34 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var gate := _composer.asset("prefabs/dungeon-gate.json")
 	if gate.is_empty() or not Portal.validate_prefab(gate).is_empty():
 		return "Invalid dungeon gate."
-	var plan := Dungeon.new().plan(kit, _seed + site.id)
-	if plan.has("error"):
-		return plan.error
+	var plan: Dictionary = {}
+	var selected: Dictionary = {}
+	var failures: Array[String] = []
+	# Try the original layout first, then deterministic alternatives in any
+	# World size. Preserve the room count, authored pool and topology rules.
+	for attempt in range(9):
+		var suffix := "" if attempt == 0 else ":" + str(attempt - 1)
+		var candidate := Dungeon.new().plan(kit, _seed + site.id + suffix)
+		if candidate.has("error"):
+			if not failures.has(candidate.error):
+				failures.append(candidate.error)
+			continue
+		selected = Allocation.allocate(candidate, _size.y, _interior_edge)
+		if selected.has("area"):
+			plan = candidate
+			break
+		if not failures.has(selected.error):
+			failures.append(selected.error)
+	if plan.is_empty():
+		return "Cannot allocate %s: %s" % [site.id, "; ".join(failures)]
+	var area: Rect2i = selected.area
 	var bounds: Rect2i = plan.bounds
-	var area := _void_site(plan)
-	if not area.has_area() and mini(_size.x, _size.z) <= 256:
-		for attempt in range(8):
-			var alternative := Dungeon.new().plan(kit, _seed + site.id + ":" + str(attempt))
-			if alternative.has("error"):
-				continue
-			area = _void_site(alternative)
-			if area.has_area():
-				plan = alternative
-				bounds = plan.bounds
-				break
-	if not area.has_area():
-		return "No isolated dungeon space for " + str(site.id)
-	reserved.append(area)
+	var lock: Rect2i = selected.reservation
+	reserved.append(lock)
+	_interior_edge = area.end.x
+	interior_extent = interior_extent.max(lock.end)
 	var offset := area.position + Vector2i.ONE * Room.HALF - bounds.position * Room.SIDE
-	var start := Vector3i(offset.x, _size.y / 2, offset.y)
+	var start := Vector3i(offset.x, selected.height, offset.y)
 	var outside: Vector3i = site.origin
 	var arrival := Prefab.coordinate(gate.markers.arrival) - Prefab.coordinate(gate.anchor)
 	# The island approach points north. The first corridor runs east.
@@ -266,6 +315,7 @@ func _dungeon(site: Dictionary, reference: String) -> String:
 	var interior_start := _composer.placements.size()
 	_gate(site.id + "-out", gate, start, 3, returning)
 	site["interior"] = area
+	site["interior_reservation"] = lock
 	site["gate"] = start
 	site["floors"] = kit.floors
 	var error := _interior(site, plan, start)
@@ -327,40 +377,3 @@ func _gate(id: String, gate: Dictionary, origin: Vector3i, turns: int, arrival: 
 		if cell.voxel == Portal.PORTAL_VOXEL:
 			cells.append(Prefab.coordinate(cell.position))
 	links.append({"id": id, "cells": cells, "arrival": arrival, "facing": Vector3.RIGHT if turns == 0 else Vector3.FORWARD})
-
-
-func _void_site(plan: Dictionary) -> Rect2i:
-	# Test only the units actually occupied. Small previews can fit an
-	# irregular dungeon around a coastline even when its bounds touch land.
-	var size: Vector2i = plan.bounds.size * Room.SIDE
-	var gap := clampi(mini(_size.x, _size.z) / 24, 2, 192)
-	var compact := mini(_size.x, _size.z) <= 256
-	var checked: Dictionary = {}
-	for row in range(1, mini(_size.z / 2, 256), 4 if compact else 10):
-		for z in [row, _size.z - row - size.y]:
-			for x in range(1, _size.x - size.x, 3 if compact else 8):
-				var area := Rect2i(Vector2i(x, z), size)
-				if not Rect2i(0, 0, _size.x, _size.z).encloses(area.grow(1)):
-					continue
-				if Portal._intersects(area.grow(gap), reserved):
-					continue
-				var clear := true
-				for tile: Vector2i in plan.footprint:
-					var corner: Vector2i = area.position + (tile - plan.bounds.position) * Room.SIDE
-					if not _empty_tile(corner, checked):
-						clear = false
-						break
-				if clear:
-					return area
-	return Rect2i()
-
-
-func _empty_tile(corner: Vector2i, checked: Dictionary) -> bool:
-	for x in range(corner.x - 1, corner.x + Room.SIDE + 1):
-		for z in range(corner.y - 1, corner.y + Room.SIDE + 1):
-			var p := Vector2i(x, z)
-			if not checked.has(p):
-				checked[p] = _base.call(x, z)["height"] == 0
-			if not checked[p]:
-				return false
-	return true

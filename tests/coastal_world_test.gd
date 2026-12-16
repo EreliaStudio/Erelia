@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Allocation = preload("res://shared/voxel/dungeon_allocation.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Registry = preload("res://applications/server/world/world_registry.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
@@ -129,16 +130,23 @@ func _run() -> void:
 			return
 	var counts: Array[int] = []
 	var interiors: Array[Rect2i] = []
+	var overworld := Rect2i(0, 0, terrain.dimensions.x, terrain.dimensions.z)
 	for site in sites.sites:
 		if not _walkable(terrain, Vector3i(site.marker.floor())):
 			_fail("blocked approach " + site.id)
 			return
 		if site.id.begins_with("camp-"):
 			continue
+		if Allocation.reservation(overworld).intersects(site.interior):
+			_fail("Dungeon interior is inside the Overworld visibility clearance")
+			return
 		for area in interiors:
-			if area.grow(80).intersects(site.interior):
+			if Allocation.reservation(area).intersects(site.interior):
 				_fail("adjacent interiors within streaming radius")
 				return
+		if site.interior_reservation != Allocation.reservation(site.interior):
+			_fail("Incorrect chunk-aligned interior reservation")
+			return
 		interiors.append(site.interior)
 		counts.append(site.rooms)
 		if not _connected(terrain, site):
@@ -439,7 +447,7 @@ func _drop_connections() -> bool:
 # asynchronous generation, overlay and collider publication as a live observer.
 func _gate_chunks(store: Store, approaches: Array[Vector3]) -> bool:
 	var wanted: Dictionary = {}
-	var limit := Chunk.coordinate(Vector3(store.terrain.dimensions - Vector3i.ONE))
+	var limit := Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE))
 	for position in approaches:
 		var low := Chunk.coordinate(position - Vector3(0.9, 1.5, 0.9)).clamp(Vector3i.ZERO, limit)
 		var high := Chunk.coordinate(position + Vector3(0.9, 3.1, 0.9)).clamp(Vector3i.ZERO, limit)

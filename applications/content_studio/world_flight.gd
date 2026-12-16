@@ -175,18 +175,18 @@ func move_camera(direction: Vector3, delta: float, boost: bool = false) -> void:
 	right = right.normalized()
 	var movement := right * direction.x - forward * direction.z + Vector3.UP * direction.y
 	_camera.position += movement.normalized() * _speed * delta * (4.0 if boost else 1.0)
-	var limit := Vector3(_terrain.dimensions)
+	var limit := Vector3(_terrain.extent())
 	_camera.position = _camera.position.clamp(Vector3(-32, -32, -32), limit + Vector3(32, 256, 32))
 
 
 func _update_interest() -> void:
 	_wanted.clear()
 	var sample := _terrain.column_sampler(false)
-	var maximum := Chunk.coordinate(Vector3(_terrain.dimensions - Vector3i.ONE))
+	var maximum := Chunk.coordinate(Vector3(_terrain.extent() - Vector3i.ONE))
 	for z in range(maxi(0, _center.z - RADIUS), mini(maximum.z, _center.z + RADIUS) + 1):
 		for x in range(maxi(0, _center.x - RADIUS), mini(maximum.x, _center.x + RADIUS) + 1):
-			var gx := mini(x * Chunk.SIDE + 8, _terrain.dimensions.x - 1)
-			var gz := mini(z * Chunk.SIDE + 8, _terrain.dimensions.z - 1)
+			var gx := mini(x * Chunk.SIDE + 8, _terrain.extent().x - 1)
+			var gz := mini(z * Chunk.SIDE + 8, _terrain.extent().z - 1)
 			var natural := int(sample.call(gx, gz)["height"])
 			var surface := _overlay.surface_at(gx, gz, natural)
 			var altitude := mini(_center.y, floori(float(surface) / Chunk.SIDE))
