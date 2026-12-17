@@ -172,6 +172,12 @@ jobs:
           "$GODOT" --headless --script tests/city_commands_test.gd 2>&1 | tee city-commands.log
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
+      - name: Test native creature import, animation and visibility
+        run: |
+          set -o pipefail
+          timeout --kill-after=5s 45s "$GODOT" --headless --script tests/creature_test.gd 2>&1 | tee creatures.log
+          grep -q CREATURE_TEST_PASSED creatures.log
+          if grep -E 'SCRIPT ERROR|Parse Error' creatures.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |
