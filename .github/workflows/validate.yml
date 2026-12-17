@@ -240,6 +240,13 @@ jobs:
           timeout --kill-after=5s 90s "$GODOT" --headless --script tests/shared_locomotion_test.gd 2>&1 | tee shared-locomotion.log
           grep -q '^SHARED_LOCOMOTION_PASSED$' shared-locomotion.log
           if grep -E "SCRIPT ERROR|Parse Error" shared-locomotion.log; then exit 1; fi
+      - name: Test server monster vision and pursuit
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/monster_behavior_test.gd 2>&1 | tee monster-behavior.log
+          grep -q '^MONSTER_BEHAVIOR_PASSED$' monster-behavior.log
+          if grep -E "SCRIPT ERROR|Parse Error" monster-behavior.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |
@@ -254,6 +261,9 @@ jobs:
       - name: Run three-Hero squad network scenario
         timeout-minutes: 3
         run: python3 tests/run_network.py "$GODOT" --squads-only
+      - name: Test two-client monster animation on an independent world database
+        timeout-minutes: 3
+        run: python3 tests/run_network.py "$GODOT" --monsters-only
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Assert no automatic evidence images

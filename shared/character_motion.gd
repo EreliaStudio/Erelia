@@ -38,6 +38,14 @@ func configure_capsule(radius: float, height: float, step_height: float, floor_n
 
 
 # Navigation must certify the same capsule and limits as the actual body.
+func capsule_radius() -> float:
+	return _shape.radius
+
+
+func capsule_height() -> float:
+	return _shape.height
+
+
 func navigation_profile() -> Profile:
 	return Profile.new(_shape.radius, _shape.height, _step_height, _floor_normal)
 

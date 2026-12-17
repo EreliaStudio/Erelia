@@ -1,5 +1,6 @@
 extends HBoxContainer
 const Creature = preload("res://shared/entities/creature_view.gd")
+const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
 var _root := ""
@@ -20,6 +21,8 @@ var _id := LineEdit.new()
 var _socket := LineEdit.new()
 var _asset := LineEdit.new()
 var _updating := false
+var _behavior := TextEdit.new()
+var _behavior_dirty := false
 
 
 func _ready() -> void:
@@ -71,6 +74,13 @@ func _ready() -> void:
 			_select_clip(index))
 	controls.add_child(_clip_names)
 	_clip_names.item_selected.connect(_map_clip)
+	var behavior_label := Label.new()
+	behavior_label.text = "Monster behavior (server configuration)"
+	controls.add_child(behavior_label)
+	_behavior.custom_minimum_size.y = 220
+	_behavior.text_changed.connect(func() -> void: _behavior_dirty = true)
+	controls.add_child(_behavior)
+	_button(controls, "Save monster behavior", _save_behavior)
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.add_child(_message)
 	var container := SubViewportContainer.new()
@@ -112,11 +122,14 @@ func _button(parent: Control, label: String, action: Callable) -> void:
 
 
 func is_dirty() -> bool:
-	return _dirty
+	return _dirty or _behavior_dirty
 
 
 func open_workspace(path: String) -> void:
 	_root = path.path_join("creatures")
+	var behavior := Behavior.load_config(path)
+	_behavior.text = JSON.stringify(behavior, "  ")
+	_behavior_dirty = false
 	_dirty = false
 	if _creature != null:
 		_scene.remove_child(_creature)
@@ -292,3 +305,21 @@ func _save() -> void:
 		if not found:
 			_files.add_item(_id.text)
 			_files.select(_files.item_count - 1)
+
+
+func _save_behavior() -> void:
+	if _root.begins_with("res://"):
+		_message.text = "Writable workspace required."
+		return
+	var parser := JSON.new()
+	if parser.parse(_behavior.text) != OK:
+		_message.text = "Invalid behavior JSON."
+		return
+	var error := Behavior.validate(parser.data)
+	if error.is_empty():
+		var directory := _root.get_base_dir().path_join("behaviors")
+		DirAccess.make_dir_recursive_absolute(directory)
+		error = JsonFile.write(directory.path_join("monster.json"), parser.data)
+	if error.is_empty():
+		_behavior_dirty = false
+	_message.text = "Monster behavior saved." if error.is_empty() else error

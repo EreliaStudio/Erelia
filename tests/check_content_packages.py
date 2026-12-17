@@ -61,7 +61,7 @@ for directory, exe, role in (
         assert "creatures/hero.gltf.txt" in actual
         assert "creatures/hero.json" in actual
     else:
-        assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes", "dungeons", "rooms", "camps", "octotiles"} <= folders
+        assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes", "dungeons", "rooms", "camps", "octotiles", "behaviors"} <= folders
         assert "textures" not in folders and "creatures" not in folders
     manifests.append(manifest)
     result = subprocess.run([sys.argv[1], "--headless", "--script", "tests/installed_content_test.gd",
@@ -87,4 +87,5 @@ assert "content/prefabs/cottage.json" in studio
 assert "content/biomes/forest.json" in studio
 assert "content/creatures/hero.gltf.txt" in studio
 assert "content/creatures/hero.json" in studio
+assert "content/behaviors/monster.json" in studio
 print("CONTENT_PACKAGES_PASSED")

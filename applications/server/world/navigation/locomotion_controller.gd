@@ -19,6 +19,7 @@ const WAYPOINT_TOLERANCE := 0.10
 const HEIGHT_TOLERANCE := 0.4
 
 var status := "idle"
+var neighbors: Array[Entity] = []
 var _profile: Profile
 var _probe: Probe
 var _navigation: Navigation
@@ -145,6 +146,24 @@ func _plan(goal: Vector3, tick: int, can_alternate: bool) -> void:
 	_retry_at = tick + REPLAN_TICKS
 	var advance := _distance(goal).limit_length(STEP_LENGTH)
 	var sample := _entity.position + Vector3(advance.x, 0, advance.y)
+	# Try a short, terrain-certified sidestep before the ordinary segment.
+	# It uses the same probe and publication guard as every other goal.
+	if advance.length() > WAYPOINT_TOLERANCE:
+		var forward := advance.normalized()
+		for other in neighbors:
+			if other == _entity or not other.ready or other.world_id != _world_id or absf(other.position.y - _entity.position.y) >= _profile.height:
+				continue
+			var offset := _distance(other.position)
+			if offset.length_squared() > 2.25 or offset.dot(forward) <= 0.0 or absf(offset.cross(forward)) > 0.65:
+				continue
+			var side := Vector2(-forward.y, forward.x)
+			if offset.dot(side) > 0.0:
+				side = -side
+			var detour := _entity.position + Vector3(side.x, 0, side.y) * STEP_LENGTH
+			var standing: Variant = _probe.stand(detour)
+			if standing != null and _begin_check(standing, _navigation.local_guard(_world_id, _entity.position, standing)):
+				return
+			break
 	if advance.length() > WAYPOINT_TOLERANCE:
 		var candidate: Variant = _probe.stand(sample)
 		if candidate == null:
@@ -269,7 +288,30 @@ func idle(tick: int) -> void:
 		_move(Vector2.ZERO, tick)
 
 
+# Soft yielding does not change the terrain-certified path or physical
+# collision layers. Manual Heroes retain authority; NPC policies may reuse it.
+func _avoid(intent: Vector2) -> Vector2:
+	if intent.is_zero_approx():
+		return intent
+	var advance := Vector3(intent.x, 0, intent.y) * Motion.SPEED * TICK
+	for other in neighbors:
+		if other == _entity or not other.ready or other.world_id != _world_id:
+			continue
+		var delta := other.position - _entity.position
+		if absf(delta.y) >= _profile.height:
+			continue
+		delta.y = 0
+		if delta.length_squared() > 2.7:
+			continue
+		var radius := _profile.radius + (other.motion.capsule_radius() if other.motion != null else _profile.radius)
+		if delta.length_squared() < pow(radius + 0.12, 2) and advance.dot(delta) > 0:
+			# Allow actors already overlapping to separate rather than push.
+			return Vector2.ZERO
+	return intent
+
+
 func _move(intent: Vector2, tick: int, can_alternate: bool = false) -> void:
+	intent = _avoid(intent)
 	var before := _entity.position
 	var remaining := _distance(_target).length()
 	_entity.motion.step(intent, false, TICK)
