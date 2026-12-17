@@ -1,5 +1,7 @@
 extends "res://applications/content_studio/asset_editor.gd"
 
+const Fields = preload("res://applications/content_studio/content_fields.gd")
+const Structured = preload("res://applications/content_studio/structured_json.gd")
 const Composer = preload("res://shared/voxel/site_composer.gd")
 const Sites = preload("res://shared/voxel/world_sites.gd")
 const Preview = preload("res://applications/content_studio/dungeon_preview.gd")
@@ -28,19 +30,18 @@ func build_fields() -> void:
 		number.value_changed.connect(func(_value: float) -> void: changed())
 		_numbers[field] = number
 	var labels := {
-		"entrance": "Entrance room variants (optional JSON reference list)",
-		"required": "Required room slots (JSON array of {id, variants}; one room per entry)",
-		"rooms": "Filler rooms (JSON reference list)",
-		"end": "Final / boss room variants (JSON reference list)",
-		"sequence": "Ordered legacy rooms (JSON reference list)",
-		"corridors": "Corridor Octotile definitions (JSON reference list)",
-		"room_octotiles": "Room Octotile definitions (JSON reference list)",
+		"entrance": "Entrance room variants (optional)",
+		"required": "Required room slots (one room per slot)",
+		"rooms": "Filler rooms",
+		"end": "Final / boss room variants",
+		"sequence": "Ordered legacy rooms",
+		"corridors": "Corridor Octotile definitions",
+		"room_octotiles": "Room Octotile definitions",
 		"decoration": "Decoration profiles by slot / room ID / default (prefabs, count, probability, surfaces, rotations, spacing, clearance, points, regions, excluded, protected_regions)",
 	}
 	for field in labels:
 		label(inspector, labels[field])
-		var input := TextEdit.new()
-		input.custom_minimum_size.y = 90
+		var input := Structured.new()
 		inspector.add_child(input)
 		input.text_changed.connect(changed)
 		_fields[field] = input
@@ -51,7 +52,9 @@ func build_fields() -> void:
 	_seed.text = "composite-0"
 	inspector.add_child(_seed)
 	button(inspector, "Generate dungeon preview", generate_preview)
-	inspector.add_child(_preview)
+	_preview.size_flags_horizontal = SIZE_EXPAND_FILL
+	_preview.custom_minimum_size.x = 320
+	add_child(_preview)
 
 
 func default_data() -> Dictionary:
@@ -79,6 +82,24 @@ func load_asset(target: String) -> void:
 
 
 func render_fields() -> void:
+	var room := Fields.ref(["rooms", "prefabs"])
+	var pool := Fields.array(room, [], 128)
+	for name in ["entrance", "rooms", "end", "sequence"]:
+		_fields[name].configure(workspace, pool)
+	_fields.required.configure(workspace, Fields.array(Fields.object({"id": Fields.text("slot"), "variants": pool})))
+	for name in ["corridors", "room_octotiles"]:
+		_fields[name].configure(workspace, Fields.array(Fields.ref(["octotiles"]), [], 32))
+	var axis := Fields.integer(0, 0, 6)
+	var point := Fields.tuple([axis, axis, axis], [0, 0, 0], ["X", "Y", "Z"])
+	var region := Fields.object({"min": point, "max": point})
+	_fields.decoration.configure(workspace, Fields.map(Fields.object({
+		"prefabs": Fields.array(Fields.ref(["prefabs"])), "count": Fields.integer(1, 0, 32),
+		"probability": Fields.real(1.0, 0.0, 1.0), "spacing": Fields.integer(0, 0, 6),
+		"clearance": Fields.integer(0, 0, 2), "automatic": Fields.toggle(true),
+		"surfaces": Fields.array(Fields.choices(["floor", "ceiling", "west", "east", "north", "south"], "floor"), ["floor"]),
+		"rotations": Fields.array(Fields.choices([0, 1, 2, 3], 0), [0, 1, 2, 3], 4),
+		"points": Fields.array(point), "excluded": Fields.array(point),
+		"regions": Fields.array(region, [], 32), "protected_regions": Fields.array(region, [], 32)})))
 	for field in _numbers:
 		_numbers[field].value = data.get(field, 1)
 	for field in ["entrance", "required", "rooms", "end", "sequence"]:

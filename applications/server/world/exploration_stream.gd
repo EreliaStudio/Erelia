@@ -12,6 +12,9 @@ var _followers: Dictionary = {}
 const Monster = preload("res://applications/server/world/monster_controller.gd")
 const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const Profile = preload("res://shared/navigation/navigation_profile.gd")
+const Fixtures = preload("res://shared/entities/fixture_catalog.gd")
+var _fixture_catalog := Fixtures.defaults()
+var _monster_profile := Profile.new()
 var _monsters: Dictionary = {}
 var _monster_config: Dictionary = {}
 var _monster_step_max_ms := 0.0
@@ -97,7 +100,12 @@ var _city_content: Dictionary = {}
 
 func configure(root: String) -> String:
 	_root = root
-	_monster_config = Behavior.load_config(root)
+	_fixture_catalog = Fixtures.load_config(root)
+	if _fixture_catalog.has("error"):
+		return str(_fixture_catalog.error)
+	_hero_definition = Fixtures.definition(_fixture_catalog, "hero")
+	_monster_profile = Fixtures.profile(_fixture_catalog)
+	_monster_config = Behavior.load_config(root, _fixture_catalog.monster_behavior)
 	if _monster_config.has("error"):
 		return str(_monster_config.error)
 	_catalog = Chunk.catalog(root)
@@ -1230,8 +1238,8 @@ func _ensure_fixtures(world_id: String) -> void:
 		if height <= 0:
 			continue
 		point = Vector3(x + 0.5, height + 0.04, z + 0.5)
-		var profile := Profile.new() if fixture == "monster" else null
-		var actor := _entities.spawn(EntityDefinition.new(fixture, fixture, fixture, fixture.capitalize()), world_id, point, "", store, -1, profile)
+		var profile := _monster_profile if fixture == "monster" else null
+		var actor := _entities.spawn(Fixtures.definition(_fixture_catalog, fixture), world_id, point, "", store, -1, profile)
 		if actor != null and fixture == "monster":
 			actor.facing = atan2(spawn.x - actor.position.x, spawn.z - actor.position.z)
 			_monsters[actor.id] = Monster.new(actor, store, navigation, _monster_config)

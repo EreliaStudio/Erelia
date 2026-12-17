@@ -16,7 +16,10 @@ var _orientation := OptionButton.new()
 var _rotation := OptionButton.new()
 var _summary := Label.new()
 var _pick_anchor := Button.new()
-var _marker_input := LineEdit.new()
+const MarkerForm = preload("res://applications/content_studio/structured_json.gd")
+const MarkerFields = preload("res://applications/content_studio/content_fields.gd")
+var _marker_input := MarkerForm.new()
+var _markers_popup := PopupPanel.new()
 
 
 func _init() -> void:
@@ -29,6 +32,7 @@ func _ready() -> void:
 	inspector.custom_minimum_size.x = 205
 	add_child(inspector)
 	_caption(inspector, "PREFABS")
+	asset_actions(inspector)
 	files.custom_minimum_size.y = 95
 	files.item_selected.connect(_select)
 	inspector.add_child(files)
@@ -77,10 +81,18 @@ func build_fields() -> void:
 	anchors.add_child(_pick_anchor)
 	var markers := _toolbar(view_column)
 	_caption(markers, "Markers", 82)
-	_marker_input.placeholder_text = '{"guild-desk":[32,1,16]}'
-	_marker_input.size_flags_horizontal = SIZE_EXPAND_FILL
-	markers.add_child(_marker_input)
-	button(markers, "Apply", _apply_markers)
+	button(markers, "Edit markers", func() -> void: _markers_popup.popup_centered(Vector2i(430, 480)))
+	add_child(_markers_popup)
+	var marker_scroll := ScrollContainer.new()
+	_markers_popup.add_child(marker_scroll)
+	marker_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var marker_box := VBoxContainer.new()
+	marker_box.size_flags_horizontal = SIZE_EXPAND_FILL
+	marker_scroll.add_child(marker_box)
+	marker_box.add_child(_marker_input)
+	button(marker_box, "Apply markers", func() -> void:
+		_apply_markers()
+		_markers_popup.hide())
 	var paint := _toolbar(view_column)
 	_caption(paint, "Orientation")
 	for flip in range(2):
@@ -182,6 +194,8 @@ func _sync_fields() -> void:
 		_anchor_fields[axis].max_value = _document.size[axis] - 1
 		_anchor_fields[axis].value = _document.anchor[axis]
 	_layer.max_value = _document.size.y - 1
+	var axis := MarkerFields.integer(0, 0, Prefab.MAX_DIMENSION - 1)
+	_marker_input.configure(workspace, MarkerFields.map(MarkerFields.tuple([axis, axis, axis], [0, 0, 0], ["X", "Y", "Z"]), {}, "Marker ID"))
 	_marker_input.text = JSON.stringify(_document.markers)
 	rendering = previous
 

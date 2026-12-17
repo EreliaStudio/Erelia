@@ -16,6 +16,10 @@ const DungeonDefinitionEditor = preload("res://applications/content_studio/dunge
 
 const CreatureEditor = preload("res://applications/content_studio/creature_editor.gd")
 var _creature_editor := CreatureEditor.new()
+var _city_editor := preload("res://applications/content_studio/city_editor.gd").new()
+var _camp_editor := preload("res://applications/content_studio/camp_editor.gd").new()
+var _behavior_editor := preload("res://applications/content_studio/behavior_editor.gd").new()
+var _entity_editor := preload("res://applications/content_studio/entity_editor.gd").new()
 
 var _octotile_editor := OctotileEditor.new()
 var _dungeon_editor := DungeonDefinitionEditor.new()
@@ -46,7 +50,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "ERELIA CONTENT STUDIO  |  0.0.11"
+	heading.text = "ERELIA CONTENT STUDIO  |  0.0.15"
 	heading.add_theme_font_size_override("font_size", 24)
 	layout.add_child(heading)
 	var toolbar := HBoxContainer.new()
@@ -73,6 +77,11 @@ func _ready() -> void:
 		editor.configure(_status, _ask)
 		tabs.add_child(editor)
 	tabs.add_child(_creature_editor)
+	for editor in [_city_editor, _camp_editor, _behavior_editor]:
+		editor.configure(_status, _ask)
+		tabs.add_child(editor)
+	_entity_editor.configure(_status)
+	tabs.add_child(_entity_editor)
 	tabs.tab_changed.connect(_refresh_dependencies)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status)
@@ -83,6 +92,9 @@ func _ready() -> void:
 	add_child(_confirm)
 	_confirm.confirmed.connect(_confirmed)
 	_open_workspace("res://content")
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--studio-smoke-workspace="):
+			_run_smoke.call_deferred(argument.trim_prefix("--studio-smoke-workspace="))
 
 
 func _button(parent: Control, title: String, action: Callable) -> void:
@@ -100,12 +112,12 @@ func _choose_workspace(create: bool) -> void:
 
 func _workspace_selected(path: String) -> void:
 	if _creating:
-		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures", "behaviors"]:
+		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures", "behaviors", "entities"]:
 			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
 		var names: Array[String] = ["servers/official.json"]
-		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures", "behaviors"]:
+		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures", "behaviors", "entities"]:
 			for filename in DirAccess.get_files_at("res://content/" + folder):
 				if filename.ends_with(".json"):
 					names.append(folder + "/" + filename)
@@ -142,7 +154,7 @@ func _workspace_selected(path: String) -> void:
 
 
 func _guard(action: Callable) -> void:
-	if _creature_editor.is_dirty() or _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty() or _room_editor.is_dirty() or _octotile_editor.is_dirty() or _dungeon_editor.is_dirty():
+	if _entity_editor.is_dirty() or _city_editor.is_dirty() or _camp_editor.is_dirty() or _behavior_editor.is_dirty() or _creature_editor.is_dirty() or _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty() or _room_editor.is_dirty() or _octotile_editor.is_dirty() or _dungeon_editor.is_dirty():
 		_ask("Discard unsaved configuration changes?", action)
 	else:
 		action.call()
@@ -178,10 +190,16 @@ func _open_workspace(path: String) -> void:
 	_octotile_editor.open_workspace(path)
 	_dungeon_editor.open_workspace(path)
 	_creature_editor.open_workspace(path)
+	_city_editor.open_workspace(path)
+	_camp_editor.open_workspace(path)
+	_behavior_editor.open_workspace(path)
+	_entity_editor.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."
 
 
 func _refresh_dependencies(index: int) -> void:
+	if index == 0:
+		_world_editor._refresh_reference_choices()
 	if index == 3 and not _voxel_editor.is_dirty() and not _voxel_editor.filename.is_empty():
 		_voxel_editor.load_asset(_voxel_editor.filename)
 	if index == 4:
@@ -192,3 +210,15 @@ func _refresh_dependencies(index: int) -> void:
 		_world_generation.refresh_templates()
 	if index == 7:
 		_room_editor.refresh_dependencies()
+
+	if index == 14 and not _entity_editor.is_dirty():
+		_entity_editor.open_workspace(_workspace.text)
+
+
+func _run_smoke(path: String) -> void:
+	var error := preload("res://applications/content_studio/workspace_smoke.gd").run(self, path)
+	if error.is_empty():
+		print("STUDIO_EXPORTED_SMOKE_PASSED")
+	else:
+		push_error(error)
+	get_tree().quit(0 if error.is_empty() else 1)

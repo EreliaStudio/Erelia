@@ -1,5 +1,12 @@
 extends ScrollContainer
 
+const JsonFile = preload("res://shared/content_json.gd")
+const ReferenceInput = preload("res://applications/content_studio/reference_input.gd")
+const Composer = preload("res://shared/voxel/site_composer.gd")
+const Biome = preload("res://shared/voxel/biome.gd")
+const Prefab = preload("res://shared/voxel/prefab.gd")
+const Structured = preload("res://applications/content_studio/structured_json.gd")
+const Fields = preload("res://applications/content_studio/content_fields.gd")
 const ServerConfig = preload("res://shared/server_config.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
@@ -10,7 +17,7 @@ const CityDefinition = preload("res://applications/server/world/city_definition.
 
 var _policy: Dictionary = {}
 var _city_interval := SpinBox.new()
-var _floor_cities := TextEdit.new()
+var _floor_cities := Structured.new()
 var _policy_dirty := false
 var _world: Dictionary = {}
 var _world_dirty := false
@@ -21,7 +28,7 @@ var _world_name := LineEdit.new()
 var _world_seed := LineEdit.new()
 var _generator := OptionButton.new()
 var _camp_count := SpinBox.new()
-var _camp_definition := LineEdit.new()
+var _camp_definition := ReferenceInput.new()
 var _dimensions: Array[SpinBox] = []
 var _coast := CheckBox.new()
 var _islands := VBoxContainer.new()
@@ -30,9 +37,9 @@ var _preview_seed := LineEdit.new()
 var _preview_dialog := PopupPanel.new()
 var _overview := Overview.new()
 var _references: Dictionary = {}
-var _prefabs := TextEdit.new()
-var _city_prefabs := TextEdit.new()
-var _city_definition := LineEdit.new()
+var _prefabs := Structured.new()
+var _city_prefabs := Structured.new()
+var _city_definition := ReferenceInput.new()
 var _world_file := ""
 var _root := "res://content"
 var _status: Label
@@ -65,8 +72,7 @@ func _ready() -> void:
 	progression.add_child(_city_interval)
 	_button(progression, "Save interval", _save_policy)
 	_label(page, "City on floor 1, then every N + 1 floors. Every World supports cities.")
-	_label(page, "City catalog by floor (JSON; overrides the selected terrain template)")
-	_floor_cities.custom_minimum_size.y = 64
+	_label(page, "City catalog by floor (overrides the selected terrain template)")
 	_floor_cities.text_changed.connect(func() -> void:
 		if not _rendering:
 			_policy_dirty = true)
@@ -145,17 +151,15 @@ func _ready() -> void:
 		_island_fields[key] = field
 	_islands.hide()
 	for pair in [["biomes", "Biome files (comma-separated)"], ["minor_dungeons", "Minor dungeon files"], ["grand_dungeon", "Grand Dungeon"]]:
-		var edit := LineEdit.new()
+		var edit := ReferenceInput.new()
 		_field(right, pair[1], edit)
 		_references[pair[0]] = edit
-	_label(right, "Prefabs by biome (JSON mapping)")
-	_prefabs.custom_minimum_size.y = 72
+	_label(right, "Prefabs by biome")
 	_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_prefabs)
 	_field(right, "City catalog (optional)", _city_definition)
 	_city_definition.placeholder_text = "cities/default.json"
-	_label(right, "City prefab overrides (JSON: buildings / walls; empty uses defaults)")
-	_city_prefabs.custom_minimum_size.y = 96
+	_label(right, "City prefab overrides (empty uses catalog defaults)")
 	_city_prefabs.text_changed.connect(func() -> void: _changed())
 	right.add_child(_city_prefabs)
 	_button(right, "Load default city prefab lists", _default_city_prefabs)
@@ -170,6 +174,15 @@ func _ready() -> void:
 
 func open_workspace(path: String) -> void:
 	_root = path
+	_refresh_reference_choices()
+	_floor_cities.configure(path, Fields.map(Fields.ref(["cities"]), {}, "world-1"))
+	var prefab_list := Fields.array(Fields.ref(["prefabs"]))
+	_prefabs.configure(path, Fields.map(prefab_list, {}, "biomes/example.json"))
+	var wall_fields: Dictionary = {}
+	for kind in ["corner", "straight", "joint", "gate"]:
+		wall_fields[kind] = Fields.optional(prefab_list)
+	_city_prefabs.configure(path, Fields.object({"buildings": Fields.optional(Fields.map(Fields.array(prefab_list))),
+		"walls": Fields.optional(Fields.array(Fields.object(wall_fields)))}))
 	_policy = ServerConfig.defaults()
 	var loaded := ServerConfig.load_file(_root.path_join("servers/official.json"))
 	if not loaded.has("error"):
@@ -219,7 +232,7 @@ func _label(parent: Control, title: String) -> void:
 	parent.add_child(label)
 
 
-func _field(parent: Control, title: String, edit: LineEdit) -> void:
+func _field(parent: Control, title: String, edit: Control) -> void:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
 	var label := Label.new()
@@ -365,6 +378,29 @@ func _save_world() -> void:
 	if not error.is_empty():
 		_status.text = error
 		return
+	for reference in data.biomes:
+		var biome := Biome.load_file(_root, reference)
+		if biome.has("error"):
+			_status.text = str(biome.error)
+			return
+	for references in data.prefabs.values():
+		for reference in references:
+			var prefab := Prefab.load_file(_root, reference)
+			if prefab.has("error"):
+				_status.text = str(prefab.error)
+				return
+	var dungeons: Array = data.minor_dungeons.duplicate()
+	if not data.grand_dungeon.is_empty():
+		dungeons.append(data.grand_dungeon)
+	for reference in dungeons:
+		var loaded := JsonFile.read(_root.path_join(reference))
+		if loaded.has("error") or not loaded.get("data") is Dictionary:
+			_status.text = "Invalid dungeon reference: " + reference
+			return
+		var definition := Composer.new(_root).dungeon_definition(loaded.data)
+		if definition.has("error"):
+			_status.text = str(definition.error)
+			return
 	if data.has("camp_definition"):
 		var campaign := Camp.load_file(_root, data.camp_definition)
 		if campaign.has("error"):
@@ -375,6 +411,14 @@ func _save_world() -> void:
 		if content.has("error"):
 			_status.text = str(content["error"])
 			return
+	var catalog := Chunk.catalog(_root)
+	if catalog.has("error"):
+		_status.text = str(catalog.error)
+		return
+	error = Terrain.new().configure(_root, data, data.seed, catalog)
+	if not error.is_empty():
+		_status.text = error
+		return
 	var filename: String = data["id"] + ".json"
 	var path := _root.path_join("worlds").path_join(filename)
 	if filename != _world_file and FileAccess.file_exists(path):
@@ -444,3 +488,10 @@ func _preview_world() -> void:
 	if DisplayServer.get_name() != "headless":
 		_preview_dialog.popup_centered(Vector2i(850, 580))
 	_status.text = "World overview generated from the same column sampler as the server."
+
+
+func _refresh_reference_choices() -> void:
+	_camp_definition.configure(_root, "camps")
+	_city_definition.configure(_root, "cities")
+	for field in _references:
+		_references[field].configure(_root, "biomes" if field == "biomes" else "dungeons", field != "grand_dungeon")

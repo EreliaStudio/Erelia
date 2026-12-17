@@ -139,6 +139,14 @@ jobs:
           if-no-files-found: warn
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
+      - name: Validate consolidated content editors and server bindings
+        run: |
+          set -euo pipefail
+          workspace=$(mktemp -d)
+          TEST_STUDIO_ROOT="$workspace" timeout 90s "$GODOT" --headless --script tests/content_consolidation_test.gd 2>&1 | tee content-consolidation.log
+          grep -q CONTENT_CONSOLIDATION_PASSED content-consolidation.log
+          if grep -E "SCRIPT ERROR|Parse Error" content-consolidation.log; then exit 1; fi
+          rm -rf "$workspace"
       - name: Validate voxel geometry and authoring
         run: python3 tests/run_voxel_assets.py "$GODOT"
       - name: Test prefab composition
@@ -518,6 +526,13 @@ jobs:
           "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer.x86_64
           "$GODOT" --headless --export-release "Windows Content Studio" build/content-studio/EreliaContentStudio.exe
           test -s build/content-studio/EreliaContentStudio.exe
+          mkdir -p build/content-studio-linux
+          "$GODOT" --headless --export-release "Linux Content Studio" build/content-studio-linux/EreliaContentStudio.x86_64
+          workspace=$(mktemp -d)
+          timeout 90s build/content-studio-linux/EreliaContentStudio.x86_64 --headless -- --studio-smoke-workspace="$workspace" 2>&1 | tee exported-studio.log
+          grep -q STUDIO_EXPORTED_SMOKE_PASSED exported-studio.log
+          if grep -E "SCRIPT ERROR|Parse Error" exported-studio.log; then exit 1; fi
+          rm -rf "$workspace"
           test -s build/client/Erelia.exe
           test -s build/server-windows/EreliaServer.exe
           test -s build/server-linux/EreliaServer.x86_64

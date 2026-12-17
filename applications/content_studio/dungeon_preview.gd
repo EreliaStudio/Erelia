@@ -45,7 +45,8 @@ func _ready() -> void:
 	add_child(_description)
 	_image_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_image_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_image_view.custom_minimum_size = Vector2(640, 450)
+	_image_view.custom_minimum_size = Vector2(320, 280)
+	_image_view.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(_image_view)
 	_export.access = FileDialog.ACCESS_FILESYSTEM
 	_export.file_mode = FileDialog.FILE_MODE_SAVE_FILE

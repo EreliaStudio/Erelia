@@ -1,6 +1,5 @@
 extends HBoxContainer
 const Creature = preload("res://shared/entities/creature_view.gd")
-const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
 var _root := ""
@@ -21,8 +20,7 @@ var _id := LineEdit.new()
 var _socket := LineEdit.new()
 var _asset := LineEdit.new()
 var _updating := false
-var _behavior := TextEdit.new()
-var _behavior_dirty := false
+var _loaded_id := ""
 
 
 func _ready() -> void:
@@ -36,10 +34,11 @@ func _ready() -> void:
 	scroll.add_child(controls)
 	_id.placeholder_text = "Creature ID"
 	controls.add_child(_id)
+	_id.text_changed.connect(func(_value: String) -> void: _dirty = true)
 	controls.add_child(_files)
 	_files.item_selected.connect(_load_selected)
 	_button(controls, "Import GLB / glTF", func() -> void: _import_accessory = false; _dialog.popup_centered_ratio(0.7))
-	_button(controls, "Save creature", _save)
+	_button(controls, "Save creature / Save as", _save)
 	_button(controls, "Discard edits", func() -> void: open_workspace(_root.get_base_dir()))
 	controls.add_child(_parts)
 	_parts.item_selected.connect(_select_part)
@@ -74,13 +73,6 @@ func _ready() -> void:
 			_select_clip(index))
 	controls.add_child(_clip_names)
 	_clip_names.item_selected.connect(_map_clip)
-	var behavior_label := Label.new()
-	behavior_label.text = "Monster behavior (server configuration)"
-	controls.add_child(behavior_label)
-	_behavior.custom_minimum_size.y = 220
-	_behavior.text_changed.connect(func() -> void: _behavior_dirty = true)
-	controls.add_child(_behavior)
-	_button(controls, "Save monster behavior", _save_behavior)
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.add_child(_message)
 	var container := SubViewportContainer.new()
@@ -122,20 +114,18 @@ func _button(parent: Control, label: String, action: Callable) -> void:
 
 
 func is_dirty() -> bool:
-	return _dirty or _behavior_dirty
+	return _dirty
 
 
 func open_workspace(path: String) -> void:
 	_root = path.path_join("creatures")
-	var behavior := Behavior.load_config(path)
-	_behavior.text = JSON.stringify(behavior, "  ")
-	_behavior_dirty = false
 	_dirty = false
 	if _creature != null:
 		_scene.remove_child(_creature)
 		_creature.queue_free()
 		_creature = null
 	_definition.clear()
+	_loaded_id = ""
 	_parts.clear()
 	_files.clear()
 	for filename in DirAccess.get_files_at(_root):
@@ -149,9 +139,13 @@ func open_workspace(path: String) -> void:
 
 func _load_selected(index: int) -> void:
 	if _dirty:
+		for i in range(_files.item_count):
+			if _files.get_item_text(i) == _loaded_id:
+				_files.select(i)
 		_message.text = "Save your edits before switching creatures."
 		return
 	_id.text = _files.get_item_text(index)
+	_loaded_id = _id.text
 	_definition = Creature.load_definition(_root, _id.text)
 	_preview()
 
@@ -177,6 +171,8 @@ func _preview() -> void:
 	for clip in next.player.get_animation_list():
 		_clip_names.add_item(clip)
 	_select_clip(_animations.selected)
+	if _animations.selected >= 0:
+		next.play_state(Creature.STATES[_animations.selected])
 	_message.text = "Preview ready."
 
 
@@ -217,6 +213,7 @@ func _import(path: String) -> void:
 		_message.text = error
 		return
 	_definition = imported
+	_loaded_id = ""
 	_id.text = path.get_file().get_basename().to_lower()
 	_dirty = true
 	_preview()
@@ -287,6 +284,9 @@ func _save() -> void:
 	if _root.begins_with("res://") or not JsonFile.valid_id(_id.text):
 		_message.text = "Writable workspace and valid ID required."
 		return
+	if _id.text != _loaded_id and FileAccess.file_exists(_root.path_join(_id.text + ".json")):
+		_message.text = "Creature ID already exists. Choose a new ID or open the saved creature."
+		return
 	var validation := Creature.new()
 	_scene.add_child(validation)
 	var error := validation.configure(_root, _definition, false)
@@ -296,6 +296,7 @@ func _save() -> void:
 	_message.text = "Saved." if error.is_empty() else error
 	if error.is_empty():
 		_dirty = false
+		_loaded_id = _id.text
 		var found := false
 		for i in range(_files.item_count):
 			if _files.get_item_text(i) == _id.text:
@@ -305,21 +306,3 @@ func _save() -> void:
 		if not found:
 			_files.add_item(_id.text)
 			_files.select(_files.item_count - 1)
-
-
-func _save_behavior() -> void:
-	if _root.begins_with("res://"):
-		_message.text = "Writable workspace required."
-		return
-	var parser := JSON.new()
-	if parser.parse(_behavior.text) != OK:
-		_message.text = "Invalid behavior JSON."
-		return
-	var error := Behavior.validate(parser.data)
-	if error.is_empty():
-		var directory := _root.get_base_dir().path_join("behaviors")
-		DirAccess.make_dir_recursive_absolute(directory)
-		error = JsonFile.write(directory.path_join("monster.json"), parser.data)
-	if error.is_empty():
-		_behavior_dirty = false
-	_message.text = "Monster behavior saved." if error.is_empty() else error

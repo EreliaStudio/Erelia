@@ -14,7 +14,7 @@ func _capture() -> void:
 	var studio := Studio.instantiate()
 	root.add_child(studio)
 	var tabs: TabContainer = studio.find_child("Editors", true, false)
-	tabs.current_tab = tabs.get_tab_count() - 1
+	tabs.current_tab = 10
 	var editor: Control = studio._creature_editor
 	if editor._creature == null:
 		push_error("Missing native creature preview")

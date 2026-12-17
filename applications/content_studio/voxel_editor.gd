@@ -6,6 +6,7 @@ const Builder = preload("res://shared/voxel/mesh_builder.gd")
 
 var _shape := OptionButton.new()
 var _portal_trigger := CheckBox.new()
+var _collision_view := CheckBox.new()
 var _bindings := VBoxContainer.new()
 var _rows: Dictionary = {}
 var _preview := preload("res://applications/content_studio/voxel_preview.gd").new()
@@ -26,6 +27,9 @@ func build_fields() -> void:
 	_portal_trigger.toggled.connect(func(_active: bool) -> void: changed())
 	label(inspector, "SLOT → TEXTURE / OPACITY")
 	inspector.add_child(_bindings)
+	_collision_view.text = "Show physical collision geometry"
+	_collision_view.toggled.connect(func(_value: bool) -> void: _update_preview())
+	inspector.add_child(_collision_view)
 	button(inspector, "Refresh preview", _update_preview)
 	for flip in range(2):
 		for turn in range(4):
@@ -114,6 +118,15 @@ func collect() -> Dictionary:
 
 
 func _update_preview() -> void:
+	if _collision_view.button_pressed:
+		var geometry := Definition.resolve_geometry(workspace, collect())
+		if geometry.has("error"):
+			status.text = geometry.error
+			_preview.show_mesh(null)
+		else:
+			var collision: Dictionary = geometry.collision_shape
+			_preview.show_mesh(null if collision.polygons.is_empty() else Builder.build(collision, "", {}, _orientation.selected))
+		return
 	var result := Definition.resolve(workspace, collect())
 	if result.has("error"):
 		_preview.show_mesh(null)
