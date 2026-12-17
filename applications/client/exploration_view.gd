@@ -310,7 +310,7 @@ func apply_event(event: String, data: Dictionary) -> void:
 					_avatars[name_key] = _avatar(labels[name_key], wanted[name_key], name_key == _local_entity_id, str(_entity_states.get(name_key, {}).get("model", "hero")))
 			_targets = wanted
 			_update_mode()
-			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunk_bytes.size(),
+			_status.text = "%s | %d chunks | %d other entities | %.1f, %.1f, %.1f" % [_world_id, _chunk_bytes.size(),
 				maxi(0, _avatars.size() - int(data["ready"])), at.x, at.y, at.z]
 
 func _create_city_hud() -> void:
