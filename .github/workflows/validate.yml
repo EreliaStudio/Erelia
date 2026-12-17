@@ -205,6 +205,13 @@ jobs:
           timeout --kill-after=5s 45s "$GODOT" --headless --script tests/creature_test.gd 2>&1 | tee creatures.log
           grep -q CREATURE_TEST_PASSED creatures.log
           if grep -E 'SCRIPT ERROR|Parse Error' creatures.log; then exit 1; fi
+      - name: Compare native navigation and physical surface graph
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_surface_probe_test.gd 2>&1 | tee navigation-surface.log
+          grep -q '^NAVIGATION_SURFACE_PROBE_PASSED$' navigation-surface.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-surface.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |
