@@ -20,6 +20,7 @@ var _world_id := ""
 var _identity := ""
 var _local_entity_id := ""
 var _entity_states: Dictionary = {}
+var _local_visual_speed := 0.0
 var _snapshot_parts: Dictionary = {}
 var _ready_to_move := false
 var _chunks: Dictionary = {}
@@ -187,6 +188,7 @@ func change_world(id: String) -> void:
 	_avatars.clear()
 	_local_entity_id = ""
 	_entity_states.clear()
+	_local_visual_speed = 0.0
 	_snapshot_parts.clear()
 	_targets.clear()
 	_status.text = "Loading world " + id
@@ -518,9 +520,13 @@ func _process(delta: float) -> void:
 			grounded = state.get("grounded", true)
 			vertical = state.get("vertical", 0.0)
 			facing = state.get("facing", facing)
-		if delta > 0.0:
+		if name_key == _local_entity_id and delta > 0.0:
 			var change := node.position - previous
-			speed = Vector2(change.x, change.z).length() / delta
+			var measured := Vector2(change.x, change.z).length() / delta
+			_local_visual_speed = lerpf(_local_visual_speed, minf(measured, 4.0), minf(delta * 12.0, 1.0))
+			speed = _local_visual_speed
+		elif _entity_states.has(name_key):
+			speed = float(_entity_states[name_key].get("speed", 0.0))
 		if visual != null:
 			visual.rotation.y = lerp_angle(visual.rotation.y, facing, minf(delta * 15.0, 1.0))
 			visual.update_motion(speed, grounded, vertical)

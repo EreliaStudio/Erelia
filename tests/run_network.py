@@ -13,10 +13,11 @@ import urllib.request
 
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
+creatures_only = "--creatures-only" in sys.argv[2:]
 town_only = "--town-only" in sys.argv[2:]
 hosting_only = "--hosting-only" in sys.argv[2:]
 portal_only = "--portal-only" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only")] or [godot, "--headless", "--", "--server"]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only", "--creatures-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -261,6 +262,10 @@ with tempfile.TemporaryDirectory() as temp:
             stop(server_a)
             start(server_commands["A"], "town-restart", "SERVER_READY", server_envs["A"])
             check_script("tests/town_story_test.gd", "TOWN_RESTART_TEST_PASSED", dict(env, TEST_TOWN_RESTART="1"))
+            sys.exit(0)
+        if creatures_only:
+            (root / "build/evidence").mkdir(parents=True, exist_ok=True)
+            check_script("tests/exploration_test.gd", "EXPLORATION_TEST_PASSED", env, graphical=visual)
             sys.exit(0)
         if visual:
             (root / "build/evidence").mkdir(parents=True, exist_ok=True)

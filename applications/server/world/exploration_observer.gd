@@ -18,6 +18,7 @@ var position: Vector3:
 	get:
 		return controlled.position
 var direction := Vector2.ZERO
+var animation_speed := 0.0
 var jump := false
 var last_input := 0
 var epoch := ""
@@ -225,6 +226,7 @@ func input(value: Vector2, jumping: bool) -> void:
 
 
 func step(store: Store, delta: float) -> void:
+	animation_speed = 0.0
 	if not ready:
 		_spawn(store)
 		return
@@ -251,7 +253,10 @@ func step(store: Store, delta: float) -> void:
 		jump = false
 	if direction.length_squared() > 0.000001:
 		controlled.facing = atan2(direction.x, direction.y)
+	var previous := position
 	motion.step(direction, jump, delta)
+	var displacement := position - previous
+	animation_speed = snappedf(Vector2(displacement.x, displacement.z).length() / delta, 0.1)
 	jump = false
 	if position.y < -6.0:
 		_reset_spawn_search()

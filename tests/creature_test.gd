@@ -1,5 +1,6 @@
 extends SceneTree
 const Creature = preload("res://shared/entities/creature_view.gd")
+const Editor = preload("res://applications/content_studio/creature_editor.gd")
 const View = preload("res://applications/client/exploration_view.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const CONTENT := "res://content/creatures"
@@ -100,6 +101,35 @@ func _test() -> void:
 		return
 	if not _require(Creature.load_definition("user://", "creature-test") == save, "Round-trip creature definition"):
 		return
+	# Exercise the editor's actual selection, proportion control and save path.
+	var workspace := "user://creature-editor-test-" + Crypto.new().generate_random_bytes(4).hex_encode()
+	var folder := workspace.path_join("creatures")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var editor := Editor.new()
+	root.add_child(editor)
+	editor.open_workspace(workspace)
+	editor._import("user://creature-test.glb")
+	if not _require(editor._creature != null and editor.is_dirty(), "Studio imports binary model"):
+		return
+	for i in range(editor._parts.item_count):
+		if editor._parts.get_item_text(i) == "Torso/ArmL":
+			editor._parts.select(i)
+			editor._select_part(i)
+			editor._scale[1].value = 1.5
+			break
+	editor._socket.text = "test_socket"
+	editor._define_socket()
+	editor._save()
+	if not _require(not editor.is_dirty(), "Studio saves validated creature"):
+		return
+	editor.open_workspace(workspace)
+	if not _require(editor._creature != null and editor._definition["parts"]["Torso/ArmL"][1] == 1.5 and editor._creature.sockets.has("test_socket"), "Studio reloads customized proportions and socket"):
+		return
+	editor.queue_free()
+	for filename in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(filename))
+	DirAccess.remove_absolute(folder)
+	DirAccess.remove_absolute(workspace)
 	# Feed the real client view two entities with the same display label.
 	var view := View.new()
 	root.add_child(view)

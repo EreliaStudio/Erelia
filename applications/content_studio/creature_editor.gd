@@ -5,7 +5,7 @@ const JsonFile = preload("res://shared/content_json.gd")
 var _root := ""
 var _definition: Dictionary = {}
 var _dirty := false
-var _creature: Node3D
+var _creature: Creature
 var _scene := Node3D.new()
 var _camera := Camera3D.new()
 var _parts := OptionButton.new()
@@ -24,15 +24,20 @@ var _updating := false
 
 func _ready() -> void:
 	name = "Creatures"
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.x = 320
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
 	var controls := VBoxContainer.new()
-	controls.custom_minimum_size.x = 280
-	add_child(controls)
+	controls.size_flags_horizontal = SIZE_EXPAND_FILL
+	scroll.add_child(controls)
 	_id.placeholder_text = "Creature ID"
 	controls.add_child(_id)
 	controls.add_child(_files)
 	_files.item_selected.connect(_load_selected)
 	_button(controls, "Import GLB / glTF", func() -> void: _import_accessory = false; _dialog.popup_centered_ratio(0.7))
 	_button(controls, "Save creature", _save)
+	_button(controls, "Discard edits", func() -> void: open_workspace(_root.get_base_dir()))
 	controls.add_child(_parts)
 	_parts.item_selected.connect(_select_part)
 	for axis in ["Width (X)", "Height (Y)", "Depth (Z)"]:
@@ -112,6 +117,12 @@ func is_dirty() -> bool:
 func open_workspace(path: String) -> void:
 	_root = path.path_join("creatures")
 	_dirty = false
+	if _creature != null:
+		_scene.remove_child(_creature)
+		_creature.queue_free()
+		_creature = null
+	_definition.clear()
+	_parts.clear()
 	_files.clear()
 	for filename in DirAccess.get_files_at(_root):
 		if filename.ends_with(".json"):
@@ -163,16 +174,35 @@ func _import(path: String) -> void:
 		_message.text = "Use a short lowercase model filename."
 		return
 	DirAccess.make_dir_recursive_absolute(_root)
+	var source := FileAccess.open(path, FileAccess.READ)
+	if source == null or source.get_length() > Creature.MAX_ASSET_BYTES:
+		_message.text = "Invalid or oversized asset."
+		return
 	var destination := _root.path_join(path.get_file())
 	if FileAccess.file_exists(destination) or DirAccess.copy_absolute(path, destination) != OK:
 		_message.text = "Cannot import: model already exists or copy failed."
 		return
 	if _import_accessory:
+		var candidate := Creature._asset(_root, path.get_file(), false)
+		if candidate == null:
+			DirAccess.remove_absolute(destination)
+			_message.text = "Cannot import accessory."
+			return
+		candidate.free()
 		_asset.text = path.get_file()
 		_message.text = "Accessory imported. Select a socket to assign it."
 		return
-	_definition = Creature.default_definition()
-	_definition["model"] = path.get_file()
+	var imported := Creature.default_definition()
+	imported["model"] = path.get_file()
+	var candidate := Creature.new()
+	_scene.add_child(candidate)
+	var error := candidate.configure(_root, imported, false, true)
+	candidate.queue_free()
+	if not error.is_empty():
+		DirAccess.remove_absolute(destination)
+		_message.text = error
+		return
+	_definition = imported
 	_id.text = path.get_file().get_basename().to_lower()
 	_dirty = true
 	_preview()
@@ -252,3 +282,12 @@ func _save() -> void:
 	_message.text = "Saved." if error.is_empty() else error
 	if error.is_empty():
 		_dirty = false
+		var found := false
+		for i in range(_files.item_count):
+			if _files.get_item_text(i) == _id.text:
+				_files.select(i)
+				found = true
+				break
+		if not found:
+			_files.add_item(_id.text)
+			_files.select(_files.item_count - 1)

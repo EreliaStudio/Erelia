@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Creature = preload("res://shared/entities/creature_view.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const Biome = preload("res://shared/voxel/biome.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
@@ -7,6 +8,10 @@ const Definition = preload("res://shared/voxel/definition.gd")
 
 
 func _initialize() -> void:
+	call_deferred("_validate")
+
+
+func _validate() -> void:
 	var args := OS.get_cmdline_user_args()
 	var root_path: String = args[0]
 	var role: String = args[1]
@@ -33,6 +38,19 @@ func _initialize() -> void:
 			if file.ends_with(".json") and Biome.load_file(root_path, "biomes/" + file).has("error"):
 				_fail("Server biome resolution failed: " + file)
 				return
+	if role == "client":
+		var creature_root := root_path.path_join("creatures")
+		for id in ["hero", "npc", "monster"]:
+			var view := Creature.new()
+			root.add_child(view)
+			var error := view.configure(creature_root, Creature.load_definition(creature_root, id), false)
+			view.free()
+			if not error.is_empty():
+				_fail("Installed creature " + id + ": " + error)
+				return
+	elif DirAccess.dir_exists_absolute(root_path.path_join("creatures")):
+		_fail("Unexpected server creature directory.")
+		return
 	print("INSTALLED_CONTENT_PASSED")
 	quit()
 
