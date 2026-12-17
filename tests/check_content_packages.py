@@ -56,11 +56,11 @@ for directory, exe, role in (
     assert manifest["files"] == actual and manifest["role"] == role
     folders = {name.split("/")[0] for name in actual}
     if role == "client":
-        assert folders == {"shapes", "voxels", "textures"}
+        assert folders == {"shapes", "voxels", "textures", "creatures"}
         assert "textures/images/sample.png" in actual
     else:
         assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes", "dungeons", "rooms", "camps", "octotiles"} <= folders
-        assert "textures" not in folders
+        assert "textures" not in folders and "creatures" not in folders
     manifests.append(manifest)
     result = subprocess.run([sys.argv[1], "--headless", "--script", "tests/installed_content_test.gd",
                              "--", str(content), role], cwd=ROOT, capture_output=True, text=True, timeout=30)

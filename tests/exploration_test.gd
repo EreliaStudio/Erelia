@@ -86,7 +86,7 @@ func _run() -> void:
 	if not peer.answered(start, ""):
 		_fail("start exploration: %s" % str(peer.replies[start]))
 		return
-	if not await _wait(func() -> bool: return _remote.get("ready", false) and view._exploration._ready_to_move and _chunks.size() >= 20 and view._exploration._chunks.size() >= 20 and view._exploration._avatars.has(peer.identity), "terrain and two visible players", 30000):
+	if not await _wait(func() -> bool: return _remote.get("ready", false) and view._exploration._ready_to_move and _chunks.size() >= 20 and view._exploration._chunks.size() >= 20 and view._exploration._avatars.has(_remote.get("entity_id", "")), "terrain and two visible players", 30000):
 		return
 	var common := 0
 	var nonempty := false
@@ -103,10 +103,15 @@ func _run() -> void:
 	if common < 10 or not nonempty:
 		_fail("common streamed terrain")
 		return
-	if not await _wait(func() -> bool: return not _remote.get("players", []).is_empty(), "reciprocal entity visibility"):
+	if not await _wait(func() -> bool: return _remote.get("players", []).any(func(entity: Dictionary) -> bool: return entity.get("model") == "hero"), "reciprocal entity visibility"):
 		return
 	var entity_id: String = _remote.get("entity_id", "")
-	if entity_id.is_empty() or _remote["players"].is_empty() or _remote["players"][0].get("entity_id", "") in ["", entity_id]:
+	var other_hero: Dictionary = {}
+	for entity in _remote["players"]:
+		if entity.get("model") == "hero":
+			other_hero = entity
+			break
+	if entity_id.is_empty() or _remote["players"].is_empty() or other_hero.get("entity_id", "") in ["", entity_id]:
 		_fail("distinct server-generated entity identities")
 		return
 	var initial := _vec(_remote["position"])
@@ -116,7 +121,7 @@ func _run() -> void:
 	var spoof := peer.request("exploration.input", {"x": 0, "z": 0, "jump": false, "position": [999, 999, 999]})
 	if not await _wait(func() -> bool: return peer.answered(spoof, "invalid_arguments"), "reject position injection"):
 		return
-	var control_spoof := peer.request("exploration.input", {"x": 0, "z": 0, "jump": false, "entity_id": _remote["players"][0]["entity_id"]})
+	var control_spoof := peer.request("exploration.input", {"x": 0, "z": 0, "jump": false, "entity_id": other_hero["entity_id"]})
 	if not await _wait(func() -> bool: return peer.answered(control_spoof, "invalid_arguments"), "reject foreign entity control"):
 		return
 	var isolated := Probe.new(root)
@@ -136,9 +141,9 @@ func _run() -> void:
 	if not isolated.answered(other_start, ""):
 		_fail("isolated exploration: %s" % str(isolated.replies[other_start]))
 		return
-	if not await _wait(func() -> bool: return view._exploration._avatars.has(peer.identity), "visible peer"):
+	if not await _wait(func() -> bool: return view._exploration._avatars.has(_remote.get("entity_id", "")), "visible peer"):
 		return
-	if view._exploration._avatars.has(isolated.identity):
+	if view._exploration._avatars.values().any(func(node: Node3D) -> bool: return node.get_children().any(func(child: Node) -> bool: return child is Label3D and child.text == isolated.identity)):
 		_fail("cross-server visibility")
 		return
 	var counts := view._exploration.triangle_counts()
@@ -183,7 +188,7 @@ func _run() -> void:
 			return
 	key.keycode = KEY_F5
 	view._exploration._unhandled_key_input(key)
-	if not view._exploration._first_person or view._exploration._avatars[view._identity].visible:
+	if not view._exploration._first_person or view._exploration._avatars[view._exploration._local_entity_id].visible:
 		_fail("first-person camera")
 		return
 	if DisplayServer.get_name() != "headless":
@@ -206,7 +211,7 @@ func _run() -> void:
 		return
 	peer.request("exploration.input", {"x": 0, "z": 0, "jump": false})
 	if not await _wait(func() -> bool:
-		return view._exploration._targets.has(peer.identity) and view._exploration._targets[peer.identity].distance_to(_vec(_remote["position"])) < 0.3 and view._exploration._avatars.has(peer.identity) and view._exploration._avatars[peer.identity].position.distance_to(_vec(_remote["position"])) < 0.3,
+		return view._exploration._targets.has(_remote.get("entity_id", "")) and view._exploration._targets[_remote["entity_id"]].distance_to(_vec(_remote["position"])) < 0.3 and view._exploration._avatars.has(_remote.get("entity_id", "")) and view._exploration._avatars[_remote["entity_id"]].position.distance_to(_vec(_remote["position"])) < 0.3,
 		"replicated movement"):
 		return
 	if DisplayServer.get_name() != "headless":
@@ -216,7 +221,7 @@ func _run() -> void:
 		_fail("entity identity changed during ordinary movement")
 		return
 	peer.client.disconnect_from_server()
-	if not await _wait(func() -> bool: return not view._exploration._avatars.has(peer.identity), "remote despawn"):
+	if not await _wait(func() -> bool: return not view._exploration._avatars.has(_remote.get("entity_id", "")), "remote despawn"):
 		return
 	_remote.clear()
 	var reconnect := Probe.new(root)

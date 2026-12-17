@@ -7,7 +7,7 @@ import shutil
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "content"
 SHARED = ("shapes", "voxels")
-CLIENT = SHARED + ("textures",)
+CLIENT = SHARED + ("textures", "creatures")
 SERVER = SHARED + ("servers", "worlds", "biomes", "prefabs", "cities", "dungeons", "rooms", "camps", "octotiles")
 
 

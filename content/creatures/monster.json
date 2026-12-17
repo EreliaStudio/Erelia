@@ -1,0 +1,27 @@
+{
+  "model": "hero.gltf",
+  "parts": {
+    "Torso": [
+      1.2,
+      0.9,
+      1.2
+    ],
+    "Torso/Head": [
+      1.35,
+      1.35,
+      1.35
+    ]
+  },
+  "sockets": {
+    "left_hand": "Torso/ArmL/ForearmL/HandL/SocketL",
+    "right_hand": "Torso/ArmR/ForearmR/HandR/SocketR"
+  },
+  "clips": {
+    "idle": "Idle",
+    "walk": "Walk",
+    "run": "Run",
+    "jump": "Jump",
+    "fall": "Fall",
+    "land": "Land"
+  }
+}

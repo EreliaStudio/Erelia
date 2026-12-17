@@ -51,7 +51,7 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return a._world_panel._current == "world-1" and b._world_panel._current == "world-1" and a._world_panel._members.item_count == 2 and b._world_panel._members.item_count == 2, "initial clients"):
 		return
 	if not await _wait(func() -> bool:
-		return a._exploration._ready_to_move and b._exploration._ready_to_move and a._exploration._avatars.has(b._identity) and b._exploration._avatars.has(a._identity),
+		return a._exploration._ready_to_move and b._exploration._ready_to_move and a._exploration._avatars.has(b._exploration._local_entity_id) and b._exploration._avatars.has(a._exploration._local_entity_id),
 		"two local exploration observers"):
 		return
 	if not await _capture("worlds-locked"):
@@ -70,7 +70,7 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return a._world_panel._current == "world-2" and a._world_panel._members.item_count == 1 and b._world_panel._members.item_count == 1, "split"):
 		return
 	if not await _wait(func() -> bool:
-		return a._exploration._world_id == "world-2" and a._exploration._ready_to_move and a._exploration._chunks.size() >= 10 and b._exploration._ready_to_move and not b._exploration._avatars.has(a._identity) and not a._exploration._avatars.has(b._identity),
+		return a._exploration._world_id == "world-2" and a._exploration._ready_to_move and a._exploration._chunks.size() >= 10 and b._exploration._ready_to_move and not b._exploration._avatars.has(a._exploration._local_entity_id) and not a._exploration._avatars.has(b._exploration._local_entity_id),
 		"cross-world chunks and visibility"):
 		return
 	a._tabs.current_tab = 0
