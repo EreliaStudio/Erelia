@@ -33,6 +33,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-godot
+      - name: Install GIF encoder
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Capture the actual editors and authored assets
         run: |
           set -euo pipefail
