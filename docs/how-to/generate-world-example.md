@@ -4,7 +4,7 @@ Open **World Generation** in Erelia Content Studio, choose a world template and 
 
 Click **Generate example**. The World and City tabs provide fixed orthographic isometric renders with independent PNG exports (16,384 × 9,216 and 2048 × 1536). The world overview samples the actual shared terrain generator, with a fine city region and real voxel prefab meshes. Natural micro-scale terrain passages and decorative biome prefabs are omitted; the map is a visualization, not a full chunk bake. The city is placed at true scale.
 
-Portal state, monster camp count, dungeon count and points of interest are editable scenario parameters but have no generation effect until their respective generators exist. Generating an example does not edit the selected world template, open a server database, or save a live world state.
+Select Wild Coast for a 150 × 150 chunk example. Each minor dungeon needs a 32 × 32 fort and the Grand Dungeon needs a 64 × 64 castle. On very small maps reduce the counts and uncheck Grand dungeon if the buildings cannot fit. Camp roads appear immediately. Enable Completed sites to include dungeon roads, and open the exit portal to see the full route. Generating an example does not edit the selected world template, open a server database, or save a live world state.
 
 ## Explore and archive
 

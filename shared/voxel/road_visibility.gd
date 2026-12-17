@@ -23,7 +23,8 @@ static func before_exit(routes: Array[Dictionary], profiles: Dictionary, finish:
 		var branch: Array = routes[i]["centers"]
 		last = maxi(last, centers.find(branch.front()))
 		last = maxi(last, centers.find(branch.back()))
-	if last < 0:
+	# A shared root alone is already covered by the connecting route.
+	if last <= 0:
 		routes.remove_at(main)
 	else:
 		centers.resize(last + 1)
@@ -34,7 +35,10 @@ static func before_exit(routes: Array[Dictionary], profiles: Dictionary, finish:
 		var previous: Vector2i = route["centers"].front()
 		for point: Vector2i in route["centers"]:
 			# A flight omits its intermediate ramp rows from the center list.
-			var lane := Rect2i(previous, Vector2i.ONE).merge(Rect2i(point, Vector2i.ONE)).grow(radius)
+			var lane := Rect2i(point, Vector2i.ONE)
+			if previous.distance_squared_to(point) > 2:
+				lane = lane.expand(previous)
+			lane = lane.grow(radius)
 			for z in range(lane.position.y, lane.end.y):
 				for x in range(lane.position.x, lane.end.x):
 					var cell := Vector2i(x, z)

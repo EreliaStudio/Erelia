@@ -40,6 +40,7 @@ var _role := OptionButton.new()
 var _portal := OptionButton.new()
 var _camps := SpinBox.new()
 var _dungeons := SpinBox.new()
+var _grand_dungeon := CheckBox.new()
 var _points := SpinBox.new()
 var _generate := Button.new()
 var _export_world_button := Button.new()
@@ -80,7 +81,7 @@ func _ready() -> void:
 	_seed.text = "preview-seed"
 	_field(settings, "Server seed", _seed)
 	_size_preset.add_item("Custom", 0)
-	for side in [4, 8, 16, 32, 64, 128, 256, 300, 512, 1024]:
+	for side in [4, 8, 16, 32, 64, 128, 150, 256, 300, 512, 1024]:
 		_size_preset.add_item("%d × %d chunks" % [side, side], side)
 	_field(settings, "World size preset", _size_preset)
 	_spin(_size_x, 2, 4096, 1024)
@@ -100,7 +101,7 @@ func _ready() -> void:
 	_field(settings, "Island relief (256-voxel world)", _relief)
 	var features := VBoxContainer.new()
 	settings.add_child(features)
-	for entry in [[_portals, "Physical portals"], [_roads, "Exterior roads"], [_completed, "Completed sites and active airports"], [_vegetation, "Vegetation"], [_natural_prefabs, "Rocks and other natural prefabs"], [_city_enabled, "City (buildings, roads and terrain preparation)"], [_walls_enabled, "City walls and gates"]]:
+	for entry in [[_portals, "Physical portals"], [_roads, "Exterior roads"], [_grand_dungeon, "Grand dungeon (64 × 64 castle)"], [_completed, "Completed sites and active airports"], [_vegetation, "Vegetation"], [_natural_prefabs, "Rocks and other natural prefabs"], [_city_enabled, "City (buildings, roads and terrain preparation)"], [_walls_enabled, "City walls and gates"]]:
 		var checkbox: CheckBox = entry[0]
 		checkbox.text = entry[1]
 		checkbox.button_pressed = true
@@ -281,6 +282,7 @@ func _template_changed(_index: int) -> void:
 		var data: Dictionary = selected["data"]
 		_camps.value = data.get("camps", 0)
 		_dungeons.value = data["minor_dungeons"].size()
+		_grand_dungeon.button_pressed = not data.get("grand_dungeon", "").is_empty()
 		_size_x.value = ceili(float(data["size"][0]) / Chunk.SIDE)
 		_size_z.value = ceili(float(data["size"][2]) / Chunk.SIDE)
 		_relief.value = data.get("islands", {}).get("relief", 120)
@@ -326,7 +328,7 @@ func _configuration() -> Dictionary:
 	var levels: Dictionary = {}
 	for id in _levels:
 		levels[id] = int(_levels[id].value)
-	return {"portals": _portals.button_pressed, "roads": _roads.button_pressed, "completed": _completed.button_pressed, "role": _role.selected, "levels": levels, "vegetation": _vegetation.button_pressed, "natural_prefabs": _natural_prefabs.button_pressed, "city": _city_enabled.button_pressed, "walls": _city_enabled.button_pressed and _walls_enabled.button_pressed, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "points_of_interest": int(_points.value)}
+	return {"portals": _portals.button_pressed, "roads": _roads.button_pressed, "completed": _completed.button_pressed, "role": _role.selected, "levels": levels, "vegetation": _vegetation.button_pressed, "natural_prefabs": _natural_prefabs.button_pressed, "city": _city_enabled.button_pressed, "walls": _city_enabled.button_pressed and _walls_enabled.button_pressed, "portal": _portal.get_item_text(_portal.selected), "camps": int(_camps.value), "dungeons": int(_dungeons.value), "grand_dungeon": _grand_dungeon.button_pressed, "points_of_interest": int(_points.value)}
 
 
 # The two actions share a single immutable composed scenario. Flight uses

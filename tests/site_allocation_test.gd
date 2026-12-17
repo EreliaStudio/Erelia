@@ -2,6 +2,7 @@ extends SceneTree
 
 const Allocation = preload("res://shared/voxel/dungeon_allocation.gd")
 const Search = preload("res://shared/voxel/site_search.gd")
+const Composer = preload("res://shared/voxel/site_composer.gd")
 const Sites = preload("res://shared/voxel/world_sites.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Config = preload("res://shared/world_config.gd")
@@ -22,6 +23,9 @@ func _run() -> void:
 		return
 	if not _missing_sites():
 		_fail("required surface sites must never be silently omitted")
+		return
+	if not _entrances():
+		_fail("exterior footprint, trigger and free courtyard arrival")
 		return
 	if not _isolated():
 		_fail("isolated dungeon geometry or extended world bounds")
@@ -95,9 +99,33 @@ func _missing_sites() -> bool:
 	return true
 
 
+func _entrances() -> bool:
+	var composer := Composer.new(ROOT)
+	for side: int in [32, 64]:
+		var data := composer.asset("prefabs/dungeon-fort.json" if side == 32 else "prefabs/dungeon-castle.json")
+		if not Composer.valid_entrance(data, side) or Composer.valid_entrance(data, side * 2):
+			return false
+		var blocked := data.duplicate(true)
+		blocked.cells.append({"position": blocked.markers.arrival, "voxel": "voxels/stone-block.json", "orientation": 0})
+		if Composer.valid_entrance(blocked, side):
+			return false
+		var missing := data.duplicate(true)
+		missing.cells = missing.cells.filter(func(cell: Dictionary) -> bool: return cell.voxel != "voxels/portal.json")
+		if Composer.valid_entrance(missing, side):
+			return false
+	var config := Config.create("castle-fixture", "Castle fixture")
+	config.size = [80, 128, 96]
+	config.grand_dungeon = "dungeons/citadel.json"
+	var terrain := Terrain.new()
+	if not terrain.configure(ROOT, config, "allocation", Chunk.catalog(ROOT)).is_empty():
+		return false
+	var error := terrain.assemble(ROOT, config, "", "", false)
+	return error.contains("grand") and error.contains("footprint")
+
+
 func _isolated() -> bool:
 	var config := Config.create("allocation-fixture", "Allocation fixture")
-	config.size = [80, 128, 96]
+	config.size = [192, 128, 160]
 	config.camps = 1
 	config.minor_dungeons = ["dungeons/ruins.json"]
 	config.grand_dungeon = "dungeons/citadel.json"
@@ -111,7 +139,7 @@ func _isolated() -> bool:
 		if not error.is_empty():
 			print(error)
 			return false
-	if first.dimensions != Vector3i(80, 128, 96) or first.extent().x <= first.dimensions.x + Allocation.CLEARANCE:
+	if first.dimensions != Vector3i(192, 128, 160) or first.extent().x <= first.dimensions.x + Allocation.CLEARANCE:
 		return false
 	if first.exterior.sites.size() != 3 or first.exterior.sites != second.exterior.sites or first.exterior.links != second.exterior.links or first.extent() != second.extent():
 		return false

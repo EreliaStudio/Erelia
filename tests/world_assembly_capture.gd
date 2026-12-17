@@ -20,7 +20,7 @@ func _initialize() -> void:
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
-	root.size = Vector2i(1280, 800)
+	root.size = Vector2i(1920, 1200) if "--coast" in OS.get_cmdline_user_args() else Vector2i(1280, 800)
 	root.add_child(_scene)
 	var environment := WorldEnvironment.new()
 	environment.environment = Environment.new()
@@ -101,12 +101,33 @@ func _coast() -> void:
 		quit(1)
 		return
 	var town: Vector3 = scenario.terrain.spawn()
-	_load(scenario, town, 5, 3)
+	if not scenario.roads.issues.is_empty():
+		push_error(str(scenario.roads.issues))
+		quit(1)
+		return
+	_load(scenario, town, 6, 3)
 	await _capture("coast-town", town, 126)
+	var index := 0
+	for span in scenario.overlay.wall_spans:
+		var middle := Vector2(span.from + span.to) * 0.5
+		await _capture("coast-wall-%d" % index, Vector3(middle.x, span.height, middle.y), 36)
+		index += 1
+	var portal := Vector3(scenario.terrain.portals[0].origin)
+	_load(scenario, portal, 3, 3)
+	await _capture("coast-exit", portal + Vector3.UP * 1.5, 33)
+	for route in scenario.roads.routes:
+		if route.id in ["camp-0", "camp-4", "camp-7", "camp-9", "dungeon-1", "dungeon-3"]:
+			var point: Vector2i = route.centers[route.centers.size() / 2]
+			var center := Vector3(point.x, scenario.roads.columns[point].height, point.y)
+			_load(scenario, center, 5, 3)
+			await _capture("coast-road-" + route.id, center, 80)
 	for site in scenario.terrain.exterior.sites:
-		if site.id in ["camp-0", "grand", "dungeon-0"]:
-			_load(scenario, site.marker, 2, 2)
-			await _capture("coast-" + site.id, site.marker + Vector3.UP * 1.5, 19)
+		if site.id == "camp-0" or site.has("interior"):
+			var side: int = site.footprint.size.x
+			_load(scenario, site.marker, 5 if side == 64 else 3, 3)
+			await _capture("coast-" + site.id, site.marker + Vector3.UP * side * 0.10, maxf(19, side * 1.38))
+			if site.has("interior"):
+				await _capture("coast-gate-" + site.id, site.marker + Vector3.UP * 2, 14)
 		if site.has("interior"):
 			await _rooms(scenario, site, "rooms-" + site.id)
 	print("COAST_CHUNKS_PASSED")
@@ -152,6 +173,8 @@ func _load(scenario: Dictionary, target: Vector3, radius: int, height: int) -> v
 func _capture(label: String, target: Vector3, extent: float) -> void:
 	_camera.size = extent
 	_camera.position = target + Vector3(0.44, 0.62 if label in ["portal", "airport", "camp-0", "dungeon-0"] else 1.10, -1.0) * extent
+	if label.begins_with("coast-gate-"):
+		_camera.position = target + Vector3(0.20, 0.82 if label != "coast-gate-grand" else 0.47, -1.0) * 36.0
 	if label.begins_with("rooms"):
 		_camera.position = target + Vector3(0.08, 1.0, 0.31) * extent
 	_camera.look_at(target)

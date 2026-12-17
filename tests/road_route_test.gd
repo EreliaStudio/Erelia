@@ -14,6 +14,9 @@ func _initialize() -> void:
 func _run() -> void:
 	var size := Vector3i(48, 48, 48)
 	var flat := func(_x: int, _z: int) -> Dictionary: return {"height": 12, "bottom": 2}
+	if not _terrain_routes(flat):
+		_fail("flat curves, diagonal clearance and elevation detours")
+		return
 	var planner := Route.new()
 	var a := Vector2i(5, 16)
 	var b := Vector2i(41, 16)
@@ -116,6 +119,45 @@ func _run() -> void:
 	quit(0)
 
 
+func _terrain_routes(flat: Callable) -> bool:
+	var size := Vector3i(160, 48, 96)
+	var start := Vector2i(8, 48)
+	var end := Vector2i(150, 48)
+	var planner := Route.new()
+	for width: int in [3, 5]:
+		var road := planner.plan(size, flat, start, end, width)
+		if road.has("error") or road != planner.plan(size, flat, start, end, width):
+			return false
+		if planner.replay(size, flat, road.centers, width) != road:
+			return false
+		var deviation := 0
+		var previous := start
+		for center: Vector2i in road.centers:
+			if center.distance_squared_to(previous) > 2:
+				return false
+			previous = center
+			deviation = maxi(deviation, absi(center.y - start.y))
+		if deviation < 2 or deviation > 6 or previous != end:
+			return false
+		# Neither endpoint pad includes this outside corner of the sweep.
+		var diagonal := [start, start + Vector2i.ONE]
+		var obstacle := start + Vector2i(width / 2 + 1, -width / 2)
+		var blocked := func(point: Vector2i) -> bool: return point == obstacle
+		if planner.replay(size, flat, diagonal, width).has("error") or not planner.replay(size, flat, diagonal, width, blocked).has("error"):
+			return false
+		# A short level detour wins over two avoidable flights in either order.
+		for rise: int in [-3, 3]:
+			var sample := func(x: int, z: int) -> Dictionary:
+				return {"height": 12 + (rise if Rect2i(22, 45, 12, 7).has_point(Vector2i(x, z)) else 0), "bottom": 2}
+			var detour := planner.plan(size, sample, start, Vector2i(48, 48), width)
+			if detour.has("error"):
+				return false
+			for profile: Dictionary in detour.columns.values():
+				if profile.height != 12 or profile.orientation != -1:
+					return false
+	return true
+
+
 func _shared_exit_access(size: Vector3i, sample: Callable, a: Vector2i, b: Vector2i) -> bool:
 	var result := Route.new().plan(size, sample, b, a, 5)
 	if result.has("error"):
@@ -177,7 +219,7 @@ func _replay_checks(size: Vector3i, sample: Callable, ramp: Dictionary) -> bool:
 		return false
 	planner.existing = {}
 	var first: Vector2i = centers.front()
-	for invalid in [[], [first, first], [first, first + Vector2i.ONE], [first, first + Vector2i.RIGHT * 20]]:
+	for invalid in [[], [first, first], [first, first + Vector2i.ONE * 2], [first, first + Vector2i.RIGHT * 20]]:
 		if not planner.replay(size, sample, invalid, 3).has("error"):
 			return false
 	return true

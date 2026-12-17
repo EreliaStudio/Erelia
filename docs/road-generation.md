@@ -32,6 +32,28 @@ before streaming starts.
   carry no site ID, coordinates or destination. Grand Dungeon completion opens
   the next World for all players. Ordinary local transfers do not unlock it.
 
+## Dungeon entrances
+
+Each minor dungeon reserves a 32 by 32 fort. The Grand Dungeon reserves
+a 64 by 64 castle first, before fitting the smaller entrances. The
+editable `dungeon-fort` and `dungeon-castle` prefabs include the trigger
+in the courtyard. The three-wide north aisle connects the outside road
+pad to the trigger. Returning from the interior places the player two
+cells in front of the trigger, facing the exit. The separate seven-cell gate
+still belongs to the interior room kit.
+
+Run `python3 tools/build_dungeon_entrances.py` to rebuild both prefab
+files from the authoring script. This replaces edits made to those files.
+The server and Studio load the checked-in JSON directly.
+
+A stone foundation can cut or fill up to 12 voxels inside the parcel.
+Every column needs solid ground and the exterior landing must be level.
+On compact non-coastal islands the generator blends a headland into the
+terrain for each required entrance type before placing airports or portals.
+A requested building that cannot fit produces a placement error. For tiny
+Studio previews, reduce the minor count and disable the Grand Dungeon.
+These options apply to the preview only.
+
 ## Progression portal placement
 
 Portal candidates retain their biome-selected prefab, supported natural
@@ -82,9 +104,17 @@ earthwork limit. Separate islands have separate trees. The planner connects
 new branches to existing landings, preserves compatible profiles and reports
 unresolved connections. It never substitutes a bridge.
 
+The coarse search charges five horizontal voxels per vertical voxel in
+either direction. The detailed search uses costs of 10 for a cardinal step,
+14 for a diagonal, 24 per voxel of ascent or descent and 24 for a turn of
+at least 90 degrees, plus local earthwork. It checks both outside corners
+of a diagonal sweep. Curves only adjust level stretches, keep ramp and
+portal endpoints fixed and must pass a full width and grade replay before
+replacing the original path. Flights remain aligned to the four slope meshes.
+
 Main roads are five cells wide and branches three. Flat surfaces change from
 dirt to stone at Guild Hall level two. The server rebuilds the overlay from
-the saved city, unlocked Worlds and ordered site events. Camp roads are built from the beginning, without marking camps complete. Minor and Grand Dungeon branches are added only after their own completion events. Remote camps connect to their local road tree; this does not activate airport transport or build roads across the void. Locked exits reserve their future profiles when a branch is needed.
+the saved city, unlocked Worlds and ordered site events. Camp roads are built from the beginning, without marking camps complete. Minor and Grand Dungeon branches are added only after their own completion events. Remote camps connect to their local road tree; this does not activate airport transport or build roads across the void. Locked exits reserve their local approach before town growth.
 Only the shared prefix up to the last active junction is published. The
 initial town approach reserves the future Hall footprint. Construction and
 upgrades preserve committed road and local access profiles; a new town gate
@@ -95,6 +125,16 @@ Concurrent requests for the same world share a preparation task. Terrain
 workers read a snapshot of the patches. Changed chunks are unloaded, remeshed and recooked for collision.
 Natural prefab placement excludes the entire road footprint across seams.
 
+## Town walls
+
+Rigid wall modules sit on the highest terrace under their centerline.
+Stone fills the space down to the local ground beneath solid base voxels.
+Gates keep the road grade. The planner tries alternative enclosures for
+wide or oblique crossings. A straight opening up to 15 voxels wide can
+receive a lintel between existing supports, with four clear voxels above
+the highest crossing lane. Unsupported openings stay visible in the wall
+metrics and produce a warning. A wall must never close a road or portal.
+
 ## Verification
 
 Run the following from the project root after installing the SQLite extension
@@ -102,6 +142,8 @@ and importing the project.
 
     godot --headless --script tests/world_assembly_test.gd
     godot --headless --script tests/road_route_test.gd
+    godot --headless --script tests/site_allocation_test.gd
+    godot --headless --script tests/city_wall_visibility_test.gd
     godot --headless --script tests/portal_table_test.gd
     godot --headless --script tests/portal_layout_test.gd
 
@@ -130,9 +172,9 @@ their template selection. A seed alone cannot reproduce a different content
 catalog. Test with a new database when changing room layouts as saved player
 coordinates inside older dungeons are absolute.
 
-This template spans 300 by 300 horizontal chunks (4,800 by 4,800 columns,
+This template spans 150 by 150 horizontal chunks (2,400 by 2,400 columns,
 256 voxels high). The coastal option combines overlapping capes and a seeded
-domain warp. Other templates keep their existing outline. The example has
+domain warp. The coastal terrain needs no additional headlands. The example has
 12 camps, four minor dungeons of 7, 9, 10 and 12 rooms, and a 24-room
 Grand Dungeon. The two 256-voxel examples use smaller room budgets.
 

@@ -3,6 +3,12 @@ extends RefCounted
 # A detailed, bounded search over supported flat landings and straight ramp
 # flights. A route is returned only after all of its width has been checked.
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.UP, Vector2i.LEFT, Vector2i.DOWN]
+const DIAGONALS := [Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, -1), Vector2i(-1, 1)]
+const STEP_COST := 10
+const DIAGONAL_COST := 14
+const ELEVATION_COST := 24
+const SHARP_TURN_COST := 24
+const LOCAL_DISTANCE := 48
 const EARTHWORK := 3
 const MAX_RISE := 6
 const MAX_VISITS := 60000
@@ -56,6 +62,10 @@ func plan(size: Vector3i, sample: Callable, start: Vector2i, finish: Vector2i, w
 func replay(size: Vector3i, sample: Callable, centers: Array, width: int, blocked: Callable = Callable()) -> Dictionary:
 	if centers.is_empty() or not _configure(size, sample, width, blocked):
 		return {"error": "invalid_road_arguments"}
+	return _validate(centers)
+
+
+func _validate(centers: Array) -> Dictionary:
 	var previous: Dictionary = {}
 	var seen: Dictionary = {centers[0]: true}
 	if _pad(centers[0]).is_empty():
@@ -64,14 +74,14 @@ func replay(size: Vector3i, sample: Callable, centers: Array, width: int, blocke
 		var from: Vector2i = centers[i - 1]
 		var to: Vector2i = centers[i]
 		var delta := to - from
-		var distance := absi(delta.x) + absi(delta.y)
-		if seen.has(to) or (delta.x != 0 and delta.y != 0) or distance == 0 or not _approach_step(from, to):
+		var distance := maxi(absi(delta.x), absi(delta.y))
+		if seen.has(to) or (distance > 1 and delta.x != 0 and delta.y != 0) or distance == 0 or not _approach_step(from, to):
 			return {"error": "invalid_road_segment"}
 		if _pad(to).is_empty():
 			return {"error": "unsupported_road_endpoint"}
-		var rise := distance - width
+		var rise := distance - (2 * _radius + 1)
 		var difference := absi(int(_pad(to)["height"]) - int(_pad(from)["height"]))
-		if (distance == 1 and difference != 0) or (distance > 1 and (rise < 1 or rise > MAX_RISE or difference != rise)):
+		if (distance == 1 and (difference != 0 or not _clear_diagonal(from, delta, int(_pad(to)["height"])))) or (distance > 1 and (rise < 1 or rise > MAX_RISE or difference != rise)):
 			return {"error": "invalid_road_segment"}
 		previous[to] = from
 		seen[to] = true
@@ -173,9 +183,19 @@ func _flight(start: Vector2i, finish: Vector2i, direction: Vector2i, rise: int) 
 	return {"columns": columns, "cost": cost}
 
 
+# Check the two outside corners of a diagonal sweep as well as both
+# full pads. This prevents a shortcut between obstacles or over a void.
+func _clear_diagonal(point: Vector2i, step: Vector2i, height: int) -> bool:
+	if step.x == 0 or step.y == 0:
+		return true
+	var across := Vector2i(step.x, -step.y) * _radius
+	return not _profile(point + across + Vector2i(step.x, 0), height).is_empty() and not _profile(point - across + Vector2i(0, step.y), height).is_empty()
+
+
 func _search(start: Vector2i, finish: Vector2i, allowed: Dictionary, tile: int) -> Dictionary:
 	_heap.clear()
 	_sequence = 0
+	var steps := DIRECTIONS + DIAGONALS
 	var distance: Dictionary = {start: 0}
 	var previous: Dictionary = {}
 	var closed: Dictionary = {}
@@ -186,14 +206,23 @@ func _search(start: Vector2i, finish: Vector2i, allowed: Dictionary, tile: int) 
 			continue
 		closed[point] = true
 		if point == finish:
-			return _assemble(start, finish, previous)
+			var route := _assemble(start, finish, previous)
+			if not route.has("error"):
+				var curved := _smooth(route["centers"])
+				if not curved.is_empty():
+					return curved
+			return route
 		var height: int = _pad(point)["height"]
-		for direction: Vector2i in DIRECTIONS:
+		for direction: Vector2i in steps:
 			var adjacent := point + direction
 			if _allowed(adjacent, allowed, tile) and not closed.has(adjacent):
 				var pad := _pad(adjacent)
-				if not pad.is_empty() and int(pad["height"]) == height:
-					_relax(point, adjacent, finish, 10 + int(pad["cost"]), distance, previous)
+				if not pad.is_empty() and int(pad["height"]) == height and _clear_diagonal(point, direction, height):
+					var cost := STEP_COST if direction.length_squared() == 1 else DIAGONAL_COST
+					_relax(point, adjacent, finish, cost + int(pad["cost"]), distance, previous)
+			# Slopes have four authored orientations and must stay straight.
+			if direction.length_squared() != 1:
+				continue
 			for rise in range(1, MAX_RISE + 1):
 				var end := point + direction * (rise + 2 * _radius + 1)
 				if not _allowed(end, allowed, tile) or closed.has(end):
@@ -203,7 +232,7 @@ func _search(start: Vector2i, finish: Vector2i, allowed: Dictionary, tile: int) 
 					continue
 				var flight := _flight(point, end, direction, rise)
 				if not flight.is_empty():
-					_relax(point, end, finish, (rise + 2 * _radius + 1) * 10 + int(flight["cost"]) + rise * 4, distance, previous)
+					_relax(point, end, finish, (rise + 2 * _radius + 1) * STEP_COST + int(flight["cost"]) + rise * ELEVATION_COST, distance, previous)
 	return {"error": "road_search_budget_exhausted" if closed.size() >= MAX_VISITS else "no_supported_road_route"}
 
 
@@ -212,21 +241,23 @@ func _allowed(point: Vector2i, allowed: Dictionary, tile: int) -> bool:
 
 
 func _estimate(a: Vector2i, b: Vector2i) -> int:
-	return (absi(a.x - b.x) + absi(a.y - b.y)) * 10
+	var delta := (a - b).abs()
+	var diagonal := mini(delta.x, delta.y)
+	return diagonal * DIAGONAL_COST + absi(delta.x - delta.y) * STEP_COST
 
 
 # A landing shared by two flights cannot turn back into the previous
 # sloping rows. Permit a switchback after clearing the full lane width.
 func _overlaps_flight(from: Vector2i, to: Vector2i, previous: Dictionary) -> bool:
 	var step := to - from
-	var flight := step.length_squared() > 1
+	var flight := step.length_squared() > 2
 	var cursor := from
 	for i in range(2 * _radius + 1):
 		if not previous.has(cursor):
 			return false
 		var prior: Vector2i = previous[cursor]
 		var incoming := cursor - prior
-		var was_flight := incoming.length_squared() > 1
+		var was_flight := incoming.length_squared() > 2
 		if (flight or was_flight) and incoming.x * step.x + incoming.y * step.y < 0:
 			return true
 		if was_flight:
@@ -248,13 +279,22 @@ func _relax(from: Vector2i, to: Vector2i, finish: Vector2i, cost: int, distance:
 	if not _rejected.is_empty() and _rejected.has(Vector4i(from.x, from.y, to.x, to.y)):
 		return
 	var total := int(distance[from]) + cost
+	if previous.has(from):
+		var incoming: Vector2i = from - previous[from]
+		var outgoing := to - from
+		if incoming.x * outgoing.x + incoming.y * outgoing.y <= 0:
+			total += SHARP_TURN_COST
 	if total >= int(distance.get(to, 2147483647)):
 		return
 	if _overlaps_flight(from, to, previous):
 		return
 	distance[to] = total
 	previous[to] = from
-	_push(to, total + 2 * _estimate(to, finish), _estimate(to, finish))
+	# Use the actual distance bound near the goal so a modest detour beats
+	# an unnecessary climb. Bias only longer journeys toward the target.
+	var remaining := _estimate(to, finish)
+	var vertical := absi(_height(to) - _height(finish)) * ELEVATION_COST
+	_push(to, total + remaining + maxi(0, remaining - LOCAL_DISTANCE * STEP_COST) + vertical, remaining)
 
 
 func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dictionary:
@@ -267,7 +307,7 @@ func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dicti
 		var a := centers[index - 1]
 		var b := centers[index]
 		var offset := b - a
-		var distance := absi(offset.x) + absi(offset.y)
+		var distance := maxi(absi(offset.x), absi(offset.y))
 		var segment: Dictionary
 		if distance == 1:
 			segment = _pad(b)
@@ -281,6 +321,63 @@ func _assemble(start: Vector2i, finish: Vector2i, previous: Dictionary) -> Dicti
 				return {"error": "conflicting_road_surface", "conflict": Vector4i(a.x, a.y, b.x, b.y)}
 			columns[point] = profile
 	return {"centers": centers, "columns": columns}
+
+
+# Soften bends within level runs only. Each span keeps its endpoints,
+# including both ends of a ramp and the straight portal departure. Broad
+# arcs break up long flat stretches without adding climbs or switchbacks.
+func _smooth(centers: Array[Vector2i]) -> Dictionary:
+	var result: Array[Vector2i] = [centers[0]]
+	var first := 0
+	while first < centers.size() - 1:
+		var last := first
+		while last + 1 < centers.size() and centers[last].distance_squared_to(centers[last + 1]) <= 2:
+			if departures.has(centers[last]) or departures.has(centers[last + 1]):
+				break
+			last += 1
+		var span := last - first
+		if span >= 5:
+			var curve := _curve(centers, first, last)
+			if not curve.is_empty():
+				result.append_array(curve)
+			else:
+				result.append_array(centers.slice(first + 1, last + 1))
+		else:
+			result.append_array(centers.slice(first + 1, last + 1))
+		first = last + 1
+		if first < centers.size():
+			result.append(centers[first])
+	if result == centers:
+		return {}
+	# Revalidate the entire surface, including possible self-intersections.
+	var checked := _validate(result)
+	return {} if checked.has("error") else checked
+
+
+func _curve(centers: Array[Vector2i], first: int, last: int) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	var start := centers[first]
+	var height := _height(start)
+	var span := last - first
+	var normal := Vector2(centers[last] - start).normalized().orthogonal()
+	var bend := minf(6.0, maxf(0.0, (span - 40) * 0.1))
+	var waves := maxi(1, roundi(span / 82.0))
+	var previous := start
+	for i in range(first + 1, last + 1):
+		var radius := mini(10, mini(i - first, last - i))
+		var chord := (Vector2(centers[i - radius]) + Vector2(centers[i + radius])) * 0.5
+		var target := Vector2(centers[i]).lerp(chord, 0.5)
+		if bend > 0.0:
+			var t := float(i - first) / span
+			target += normal * bend * sin(t * PI * waves) * sin(t * PI)
+		var point := Vector2i(target.round())
+		if point == previous:
+			continue
+		if previous.distance_squared_to(point) > 2 or _height(point) != height or _pad(point).is_empty():
+			return []
+		result.append(point)
+		previous = point
+	return result
 
 
 func _before(a: Array, b: Array) -> bool:

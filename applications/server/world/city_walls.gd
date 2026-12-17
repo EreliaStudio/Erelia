@@ -147,8 +147,15 @@ static func plan(footprint: Dictionary, routes: Array[Dictionary], bounds: Rect2
 		if _fits(remaining, protected, bounds, "joint", p, turns):
 			_reserve(result, remaining, "joint", p, turns)
 	for module in result:
-		if not module.has("height"):
-			module["height"] = heights[module.pivot]
+		# A rigid span must clear the highest terrace under its centerline.
+		# Keep the grade of every gate tied to its approved crossing.
+		if module.has("height"):
+			continue
+		var height: int = heights[module.pivot]
+		for offset in _core(module.kind):
+			var column: Vector2i = module.pivot + _rotate(offset, module.turns)
+			height = maxi(height, int(heights[column]))
+		module["height"] = height
 	return result
 
 
@@ -160,6 +167,46 @@ static func uncovered(footprint: Dictionary, modules: Array[Dictionary]) -> Dict
 		for point in _core(module["kind"]):
 			result.erase(module["pivot"] + _rotate(point, int(module["turns"])))
 	return result
+
+
+# An oblique crossing can span more than the five clear lanes in a gate.
+# Extend a lintel between two existing, solid wall cores only on straight
+# runs. Never invent supports inside a road or a reserved structure.
+static func road_spans(modules: Array[Dictionary], gaps: Dictionary, roads: Dictionary, structures: Dictionary, ceiling: int) -> Array[Dictionary]:
+	var supports: Dictionary = {}
+	var spans: Array[Dictionary] = []
+	if gaps.is_empty():
+		return spans
+	for module in modules:
+		for offset in _core(module.kind):
+			if module.kind == "gate" and absi(offset.x) < 3:
+				continue
+			var point: Vector2i = module.pivot + _rotate(offset, module.turns)
+			if not roads.has(point):
+				supports[point] = module.height
+	for axis: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+		for start: Vector2i in gaps.keys():
+			var left := start - axis
+			if not supports.has(left) or not gaps.has(start):
+				continue
+			var end := start
+			var height := 0
+			while gaps.has(end) and not structures.has(end):
+				if roads.has(end):
+					height = maxi(height, int(roads[end]["height"]) + 4)
+				end += axis
+			if height == 0 or not supports.has(end) or start.distance_squared_to(end) > 15 * 15:
+				continue
+			height = maxi(height, maxi(supports[left], supports[end]) + 3)
+			if height + 1 >= ceiling:
+				continue
+			spans.append({"from": left, "to": end, "direction": axis, "height": height,
+				"left_base": supports[left], "right_base": supports[end]})
+			var cursor := start
+			while cursor != end:
+				gaps.erase(cursor)
+				cursor += axis
+	return spans
 
 
 static func _fits(remaining: Dictionary, protected: Dictionary, bounds: Rect2i, kind: String, pivot: Vector2i, turns: int) -> bool:

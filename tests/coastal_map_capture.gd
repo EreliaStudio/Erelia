@@ -25,7 +25,7 @@ func _run() -> void:
 	panel._completed.button_pressed = true
 	panel._portal.select(1)
 	var scenario := panel._compose_selected()
-	if scenario.has("error") or scenario.world.size != [4800, 256, 4800]:
+	if scenario.has("error") or scenario.world.size != [2400, 256, 2400]:
 		push_error(str(scenario.get("error", "Unexpected world size")))
 		quit(1)
 		return
@@ -84,7 +84,7 @@ func _run() -> void:
 
 
 func _pin(canvas: Node2D, camera: Camera3D, position: Vector3, label: String, tint: Color) -> void:
-	var point := camera.unproject_position(position - Vector3(2400, 0, 2400))
+	var point := camera.unproject_position(position - Vector3(0.5, 0, 0.5) * camera.size)
 	var ink := Color("#122030")
 	canvas.draw_circle(point, 33, ink, true, -1, true)
 	canvas.draw_circle(point, 29, tint, true, -1, true)
