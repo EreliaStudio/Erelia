@@ -30,6 +30,8 @@ var _trail := PackedVector2Array()
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(280, 320)
+	# Runtime ranges may extend beyond the visible arena; clip only the drawing.
+	clip_contents = true
 	mouse_filter = MOUSE_FILTER_STOP
 	set_physics_process(false)
 

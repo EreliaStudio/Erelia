@@ -193,6 +193,8 @@ func _run() -> void:
 	if not _check(is_equal_approx(Fixtures.load_config(workspace).monster_profile.height, 1.8), "invalid physical profile cannot overwrite"):
 		return
 	tabs.current_tab = 13
+	if not _check(behavior.sandbox.clip_contents and behavior._diagram.clip_contents and studio._texture_editor._atlas.clip_contents, "custom-drawn editor preview bounds"):
+		return
 	behavior._start_sandbox()
 	for i in range(120):
 		await physics_frame
