@@ -1,5 +1,6 @@
 """Start the actual unpacked native applications, not the Godot editor."""
 import argparse
+from contextlib import closing
 import os
 import pathlib
 import socket
@@ -49,7 +50,9 @@ def main(root):
               temp / "server.log", env, f"SERVER_READY 127.0.0.1:{port}")
         if not db.is_file():
             raise RuntimeError("Native server did not create its database")
-        with sqlite3.connect(db) as state:
+        # SQLite's connection context manager manages transactions, not the file handle.
+        # Close it before TemporaryDirectory cleanup, especially on Windows.
+        with closing(sqlite3.connect(db)) as state:
             if state.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                 raise RuntimeError("Native server database integrity check failed")
     print("NATIVE_DISTRIBUTIONS_PASSED")
