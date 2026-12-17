@@ -1,5 +1,6 @@
 extends HBoxContainer
 
+const References = preload("res://applications/content_studio/asset_references.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
 var workspace := ""
@@ -11,6 +12,7 @@ var filename := ""
 var data: Dictionary = {}
 var rendering := false
 var files := ItemList.new()
+var _search := LineEdit.new()
 var asset_id := LineEdit.new()
 var inspector: VBoxContainer:
 	get:
@@ -29,6 +31,7 @@ func _ready() -> void:
 	var sidebar := VBoxContainer.new()
 	sidebar.custom_minimum_size.x = 170
 	add_child(sidebar)
+	asset_actions(sidebar)
 	files.size_flags_vertical = SIZE_EXPAND_FILL
 	files.item_selected.connect(_select)
 	sidebar.add_child(files)
@@ -83,6 +86,7 @@ func list_files(directory: String) -> Array[String]:
 
 func open_workspace(path: String) -> void:
 	workspace = path
+	_search.text = ""
 	dirty = false
 	filename = ""
 	refresh()
@@ -95,6 +99,8 @@ func open_workspace(path: String) -> void:
 func refresh() -> void:
 	files.clear()
 	for item in list_files(folder):
+		if not _search.text.is_empty() and not _search.text.to_lower() in item.to_lower():
+			continue
 		files.add_item(item)
 		if item == filename:
 			files.select(files.item_count - 1)
@@ -177,6 +183,10 @@ func serialization_indent() -> String:
 	return "  "
 
 
+func payload(candidate: Dictionary) -> Dictionary:
+	return candidate
+
+
 func save() -> void:
 	if workspace.begins_with("res://"):
 		status.text = "Create an external workspace before editing."
@@ -198,7 +208,7 @@ func save() -> void:
 	if target != filename and FileAccess.file_exists(path):
 		status.text = "Asset ID already exists."
 		return
-	error = JsonFile.write(path, candidate, serialization_indent(), file_size_limit())
+	error = JsonFile.write(path, payload(candidate), serialization_indent(), file_size_limit())
 	if not error.is_empty():
 		status.text = error
 		return
@@ -208,3 +218,106 @@ func save() -> void:
 	refresh()
 	render()
 	status.text = "Saved " + target
+
+
+func asset_actions(parent: Control) -> void:
+	_search.placeholder_text = "Filter assets"
+	_search.text_changed.connect(func(_value: String) -> void: refresh())
+	parent.add_child(_search)
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	button(row, "Copy", duplicate_draft)
+	button(row, "Rename", _request_rename)
+	button(row, "Delete", _request_delete)
+
+
+func duplicate_draft() -> void:
+	if workspace.begins_with("res://") or filename.is_empty() or dirty:
+		status.text = "Save the current asset in a writable workspace before copying."
+		return
+	var base := filename.get_basename().substr(0, 17)
+	var candidate_id := base + "-copy"
+	var suffix := 2
+	while FileAccess.file_exists(workspace.path_join(folder).path_join(candidate_id + ".json")):
+		candidate_id = base + "-" + str(suffix)
+		suffix += 1
+	data = data.duplicate(true)
+	data.id = candidate_id
+	filename = ""
+	refresh()
+	render()
+	dirty = true
+	status.text = "Copy draft — choose an ID and save."
+
+
+func _removal_error() -> String:
+	if workspace.begins_with("res://") or filename.is_empty() or dirty:
+		return "Save the selected asset in a writable workspace first."
+	return References.removal_error(workspace, folder + "/" + filename)
+
+
+func _request_delete() -> void:
+	var error := _removal_error()
+	if not error.is_empty():
+		status.text = error
+		return
+	confirm.call("Delete unreferenced asset " + filename + "?", delete_asset)
+
+
+func delete_asset() -> void:
+	var error := _removal_error()
+	if not error.is_empty():
+		status.text = error
+		return
+	if DirAccess.remove_absolute(workspace.path_join(folder).path_join(filename)) != OK:
+		status.text = "Cannot delete asset."
+		return
+	open_workspace(workspace)
+	status.text = "Asset deleted."
+
+
+func _request_rename() -> void:
+	var error := _removal_error()
+	if not error.is_empty():
+		status.text = error
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Rename unreferenced asset"
+	var input := LineEdit.new()
+	input.text = filename.get_basename()
+	dialog.add_child(input)
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		rename_asset(input.text)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(340, 112))
+
+
+func rename_asset(next_id: String) -> void:
+	var error := _removal_error()
+	if not error.is_empty():
+		status.text = error
+		return
+	if not JsonFile.valid_id(next_id):
+		status.text = "Invalid asset ID."
+		return
+	var directory := workspace.path_join(folder)
+	var target := next_id + ".json"
+	if FileAccess.file_exists(directory.path_join(target)):
+		status.text = "Asset ID already exists."
+		return
+	var candidate := data.duplicate(true)
+	candidate.id = next_id
+	error = validate(candidate)
+	if error.is_empty():
+		error = JsonFile.write(directory.path_join(target), payload(candidate), serialization_indent(), file_size_limit())
+	if not error.is_empty():
+		status.text = error
+		return
+	if DirAccess.remove_absolute(directory.path_join(filename)) != OK:
+		DirAccess.remove_absolute(directory.path_join(target))
+		status.text = "Cannot remove old asset; rename canceled."
+		return
+	load_asset(target)
+	status.text = "Asset renamed."

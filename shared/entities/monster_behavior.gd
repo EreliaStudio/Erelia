@@ -36,9 +36,11 @@ static func validate(data: Variant) -> String:
 	return ""
 
 
-static func load_config(root: String) -> Dictionary:
-	var path := root.path_join("behaviors/monster.json")
-	if not FileAccess.file_exists(path):
+static func load_config(root: String, reference: String = "behaviors/monster.json") -> Dictionary:
+	if not JsonFile.valid_reference(reference, "behaviors"):
+		return {"error": "Invalid monster behavior reference."}
+	var path := root.path_join(reference)
+	if reference == "behaviors/monster.json" and not FileAccess.file_exists(path):
 		return defaults()
 	var result := JsonFile.read(path)
 	if result.has("error"):

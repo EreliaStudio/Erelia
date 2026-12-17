@@ -1,5 +1,7 @@
 extends SceneTree
 
+const Fixtures = preload("res://shared/entities/fixture_catalog.gd")
+const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const Creature = preload("res://shared/entities/creature_view.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const Biome = preload("res://shared/voxel/biome.gd")
@@ -29,6 +31,10 @@ func _validate() -> void:
 		_fail("Unexpected server texture directory.")
 		return
 	if role == "server":
+		var fixtures := Fixtures.load_config(root_path)
+		if fixtures.has("error") or Behavior.load_config(root_path, fixtures.monster_behavior).has("error"):
+			_fail("Server fixture catalog or behavior resolution failed.")
+			return
 		for file in DirAccess.get_files_at(root_path.path_join("prefabs")):
 			if file.ends_with(".json") and Prefab.load_file(root_path, "prefabs/" + file).has("error"):
 				_fail("Server prefab resolution failed: " + file)
@@ -40,7 +46,10 @@ func _validate() -> void:
 				return
 	if role == "client":
 		var creature_root := root_path.path_join("creatures")
-		for id in ["hero", "npc", "monster"]:
+		for filename in DirAccess.get_files_at(creature_root):
+			if not filename.ends_with(".json"):
+				continue
+			var id := filename.get_basename()
 			var view := Creature.new()
 			root.add_child(view)
 			var error := view.configure(creature_root, Creature.load_definition(creature_root, id), false)
