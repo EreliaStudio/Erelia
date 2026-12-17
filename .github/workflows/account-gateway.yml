@@ -6,6 +6,12 @@ on:
       - '!dev/**'
       - 'dev/windows-auth-installer'
   pull_request:
+  workflow_call:
+    inputs:
+      publish_packages:
+        description: Upload verified application archives for the release workflow
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       publish_packages:
@@ -81,17 +87,17 @@ jobs:
         working-directory: .
         run: |
           build/account-linux/EreliaAccountServer --help
-          python3 tools/verify_distribution.py build/account-windows EreliaAccountServer windows
+          python3 tools/verify_distribution.py build/account-windows EreliaAccountServer windows --archive build/dist/EreliaAccountServer-Windows-x64.zip
           python3 tools/verify_distribution.py build/account-linux EreliaAccountServer linux --archive build/dist/EreliaAccountServer-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaAccountServer-Windows-x64
-          path: build/account-windows/
+          path: build/dist/EreliaAccountServer-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaAccountServer-Linux-x64

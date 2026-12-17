@@ -1,9 +1,10 @@
-"""Verify one installed distribution and preserve Linux executable modes in a tarball."""
+"""Verify one installed distribution and verify Windows ZIP or Linux tar.gz output."""
 import argparse
 import hashlib
 import pathlib
 import struct
 import tarfile
+import zipfile
 
 
 def digest(stream):
@@ -54,17 +55,31 @@ def verify(root, app, platform, archive=None):
         hashes[manifest.name] = digest(stream)
     if archive:
         archive.parent.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(archive, "w:gz") as tar:
-            for name in hashes:
-                tar.add(root / name, arcname=name, recursive=False)
-        with tarfile.open(archive, "r:gz") as tar:
-            members = tar.getmembers()
-            assert sorted(member.name for member in members) == sorted(hashes)
-            for member in members:
-                assert member.isfile()
-                with tar.extractfile(member) as stream:
-                    assert digest(stream) == hashes[member.name], member.name
-                assert member.mode & 0o777 == (root / member.name).stat().st_mode & 0o777
+        if platform == "windows":
+            if archive.suffix != ".zip":
+                raise ValueError("Windows distributions require a ZIP archive")
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+                for name in hashes:
+                    zipped.write(root / name, arcname=name)
+            with zipfile.ZipFile(archive) as zipped:
+                assert sorted(zipped.namelist()) == sorted(hashes)
+                for name in hashes:
+                    with zipped.open(name) as stream:
+                        assert digest(stream) == hashes[name], name
+        else:
+            if not archive.name.endswith(".tar.gz"):
+                raise ValueError("Linux distributions require a tar.gz archive")
+            with tarfile.open(archive, "w:gz") as tar:
+                for name in hashes:
+                    tar.add(root / name, arcname=name, recursive=False)
+            with tarfile.open(archive, "r:gz") as tar:
+                members = tar.getmembers()
+                assert sorted(member.name for member in members) == sorted(hashes)
+                for member in members:
+                    assert member.isfile()
+                    with tar.extractfile(member) as stream:
+                        assert digest(stream) == hashes[member.name], member.name
+                    assert member.mode & 0o777 == (root / member.name).stat().st_mode & 0o777
     print(f"DISTRIBUTION_VERIFIED {app} {platform} {len(hashes)} files")
 
 

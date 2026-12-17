@@ -1,6 +1,8 @@
 # Erelia v0.0.10 — Exploration physics
 
-For downloadable Windows and Linux builds, see [Application downloads](docs/how-to/download-applications.md).
+**[Download Erelia — Windows and Linux (GitHub Releases)](https://github.com/EreliaStudio/Erelia/releases)**
+
+Choose a version and download the archive for your application and operating system. See [Application downloads](docs/how-to/download-applications.md) for installation, configuration and maintainer publication instructions. For untagged review builds, use [GitHub Actions](https://github.com/EreliaStudio/Erelia/actions).
 
 For local Windows operation, see the [HOWTO guides](docs/how-to/README.md) for copyable startup, restart and diagnostic commands.
 

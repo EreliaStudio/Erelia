@@ -4,6 +4,12 @@ on:
     branches-ignore:
       - 'dev/**'
   pull_request:
+  workflow_call:
+    inputs:
+      publish_packages:
+        description: Upload verified application archives for the release workflow
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       publish_evidence:
@@ -576,52 +582,53 @@ jobs:
           set -euo pipefail
           timeout 30s build/client-linux/EreliaClient --headless --quit-after 60 2>&1 | tee installed-client.log
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:" installed-client.log; then exit 1; fi
-      - name: Verify the six distribution inventories and Linux archives
+      - name: Verify the six distribution inventories and platform archives
         run: |
           set -euo pipefail
-          python3 tools/verify_distribution.py build/client EreliaClient windows
+          python3 tests/distribution_test.py
+          python3 tools/verify_distribution.py build/client EreliaClient windows --archive build/dist/EreliaClient-Windows-x64.zip
           python3 tools/verify_distribution.py build/client-linux EreliaClient linux --archive build/dist/EreliaClient-Linux-x64.tar.gz
-          python3 tools/verify_distribution.py build/server-windows EreliaServer windows
+          python3 tools/verify_distribution.py build/server-windows EreliaServer windows --archive build/dist/EreliaServer-Windows-x64.zip
           python3 tools/verify_distribution.py build/server-linux EreliaServer linux --archive build/dist/EreliaServer-Linux-x64.tar.gz
-          python3 tools/verify_distribution.py build/content-studio EreliaContentCreator windows
+          python3 tools/verify_distribution.py build/content-studio EreliaContentCreator windows --archive build/dist/EreliaContentCreator-Windows-x64.zip
           python3 tools/verify_distribution.py build/content-studio-linux EreliaContentCreator linux --archive build/dist/EreliaContentCreator-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaClient-Windows-x64
-          path: build/client/
+          path: build/dist/EreliaClient-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaClient-Linux-x64
           path: build/dist/EreliaClient-Linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaServer-Windows-x64
-          path: build/server-windows/
+          path: build/dist/EreliaServer-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
         with:
           retention-days: 7
           name: EreliaServer-Linux-x64
           path: build/dist/EreliaServer-Linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
         with:
           retention-days: 7
           name: EreliaContentCreator-Windows-x64
-          path: build/content-studio/
+          path: build/dist/EreliaContentCreator-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
         with:
           retention-days: 7
           name: EreliaContentCreator-Linux-x64
