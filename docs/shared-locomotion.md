@@ -31,7 +31,10 @@ destination in the actor's World and configures its arrival radius.
   owns perception, target choice, leash, engagement and loss/return logic.
 - Direct physical probes and asynchronous paths reuse the existing
   NavigationService and CharacterMotion. Every segment is checked against
-  region/halo publication stamps and capsule sweep. A route's first node
+  region publication stamps and capsule sweep. Short local segments guard
+  a conservative physical probe envelope instead of requiring a full graph
+  tile halo; unknown or changed collision within that envelope still blocks
+  motion immediately. Graph searches retain their full tile halos. A route's first node
   is not assumed to be the actor's current position. Safe partial paths
   and useful detours are consumed across multiple waypoints. A moving goal
   does not cancel every pending search; a materially displaced target
@@ -63,6 +66,9 @@ and monster, and a moving owned Hero target. It checks actual detour,
 arrival, nonteleport motion, duplicate-tick suppression, changes during
 search, bounded replans, profile-specific creation, Stay/target loss,
 pending request cancellation, unloaded collision and body cleanup.
+The streamed navigation regression also verifies that a local segment
+can be guarded before unrelated chunks load, that a seam requires both
+chunks, and that unloading a required chunk invalidates the guard.
 The test is part of the ordinary validation workflow. Existing real
 account/server/client squad and party tests remain the regression gate
 for ownership, network visibility, Follow/Stay and control switching.
