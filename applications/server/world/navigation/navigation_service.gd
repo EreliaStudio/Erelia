@@ -330,7 +330,7 @@ func _service(deadline: int) -> void:
 			return
 		# Count bound complements the wall-clock soft limit (one probe may
 		# exceed it, so no additional probes start after the deadline).
-		for unit in range(32):
+		for unit in range(128):
 			if Time.get_ticks_usec() >= deadline or _builder.finished:
 				break
 			var started := Time.get_ticks_usec()

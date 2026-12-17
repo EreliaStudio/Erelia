@@ -226,6 +226,13 @@ jobs:
           timeout --kill-after=5s 90s "$GODOT" --headless --script tests/navigation_stream_test.gd 2>&1 | tee navigation-stream.log
           grep -q '^NAVIGATION_STREAM_PASSED$' navigation-stream.log
           if grep -E "SCRIPT ERROR|Parse Error" navigation-stream.log; then exit 1; fi
+      - name: Test stacked navigation and XYZ chunk seams
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 75s "$GODOT" --headless --script tests/navigation_multilevel_test.gd 2>&1 | tee navigation-multilevel.log
+          grep -q '^NAVIGATION_MULTILEVEL_PASSED$' navigation-multilevel.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-multilevel.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |

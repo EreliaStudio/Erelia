@@ -51,6 +51,7 @@ var _cursor := 0
 var _source_cursor := 0
 var _targets: Array = []
 var _target_cursor := 0
+var _walking := false
 var finished := false
 
 func _init(at: Vector3i, revision: Dictionary, data: Dictionary, physical_probe: Probe) -> void:
@@ -96,9 +97,17 @@ func advance() -> void:
 		_targets.sort()
 	if _target_cursor < _targets.size():
 		var to: Vector3i = _targets[_target_cursor]
-		_target_cursor += 1
-		if probe.walk(supported[from], supported[to]):
-			edges[from].append(to)
+		if not _walking:
+			_walking = probe.begin_walk(supported[from], supported[to])
+			if not _walking:
+				_target_cursor += 1
+			return
+		var state := probe.advance_walk()
+		if state != 0:
+			if state == 1:
+				edges[from].append(to)
+			_walking = false
+			_target_cursor += 1
 		return
 	_source_cursor += 1
 	_targets.clear()
