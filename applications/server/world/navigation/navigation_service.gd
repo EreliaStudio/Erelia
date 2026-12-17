@@ -238,6 +238,21 @@ func _finish(request: Dictionary, result: Dictionary) -> void:
 	_requests.erase(request.id)
 	interest_revision += 1
 
+# Capture the authoritative collision halo for a short physically probed
+# segment. Consumers still certify the actual movement before proceeding.
+func local_guard(region: String, from: Vector3, to: Vector3) -> Dictionary:
+	if not _regions.has(region):
+		return {}
+	var tokens := {}
+	for point in [from, to]:
+		var coordinate := Chunk.coordinate(point).clamp(Vector3i.ZERO, _extent(region))
+		var stamps := _stamps(region, coordinate)
+		if stamps.is_empty():
+			return {}
+		tokens.merge(stamps, true)
+	return {"status": "ready", "region": region, "life": _regions[region].lifetime, "tokens": tokens}
+
+
 func _stamps(region: String, coordinate: Vector3i) -> Dictionary:
 	var store = _regions[region].store
 	var result := {}
