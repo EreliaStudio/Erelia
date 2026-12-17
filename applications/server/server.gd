@@ -10,6 +10,7 @@ const ContentRoot = preload("res://shared/content_root.gd")
 const Exploration = preload("res://applications/server/world/exploration_stream.gd")
 const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
 const JsonFile = preload("res://shared/content_json.gd")
+const Parties = preload("res://applications/server/party_registry.gd")
 const Metrics = preload("res://applications/server/runtime_metrics.gd")
 const MAX_CONNECTIONS := 64
 const LOCAL_HEARTBEAT_TIMEOUT_MS := 20000
@@ -36,6 +37,8 @@ var _city_commands: CityCommands
 var _worlds := WorldRegistry.new()
 var _exploration := Exploration.new()
 var _metrics := Metrics.new()
+var _parties := Parties.new()
+var _party_check_at := 0
 
 
 func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "") -> Error:
@@ -86,6 +89,9 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	_router.register("exploration.input", _exploration_input)
 	_router.register("squad.select", _select_hero)
 	_router.register("squad.mode", _hero_mode)
+	_router.register("party.invite", _party_invite)
+	_router.register("party.respond", _party_respond)
+	_router.register("party.leave", _party_leave)
 	_router.register("city.open", _city_open)
 	_router.register("site.interact", _site_interact)
 	_router.register("city.build", _city_build)
@@ -141,6 +147,11 @@ func _process(_delta: float) -> void:
 		if Time.get_ticks_usec() >= deadline:
 			break
 	_exploration.service(_worlds, _send)
+	var now := Time.get_ticks_msec()
+	if now >= _party_check_at:
+		_party_check_at = now + 1000
+		if _parties.expire(now):
+			_publish_parties()
 
 
 func _poll_local_control() -> void:
@@ -388,22 +399,60 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 		_send(session, Protocol.failure(id, "storage_unavailable", "Cannot restore player state."))
 		return
 	session.opened = true
+	_parties.connect_player(session.account_id, session.name, Time.get_ticks_msec())
 	_send(session, Protocol.response(id, {}))
 	_send(session, Protocol.make_notification("session.welcome", {"name": session.name}))
 	_send(session, _catalog_notification())
 	_send_current_world(session)
 	_broadcast_presence(_worlds.player(session.account_id).world_id)
 	_broadcast(Protocol.make_notification("players.changed", {"players": Array(_player_names())}))
+	_publish_parties()
 
 
 func _remove(session: Session) -> void:
 	_exploration.leave(session, _worlds)
 	_sessions.erase(session)
 	if session.opened:
+		_parties.disconnect_player(session.account_id, Time.get_ticks_msec())
+		_publish_parties()
 		var previous := _worlds.leave(session.account_id)
 		if not previous.is_empty():
 			_broadcast_presence(previous)
 		_broadcast(Protocol.make_notification("players.changed", {"players": Array(_player_names())}))
+
+
+# Party methods are synchronous, so two final-slot accepts cannot interleave.
+func _publish_parties() -> void:
+	for session in _sessions:
+		if session.opened:
+			var view := _parties.view(session.account_id)
+			if view != session.party_view:
+				session.party_view = view
+				_send(session, Protocol.make_notification("party.changed", view))
+
+
+func _party_result(id: String, error: String) -> Dictionary:
+	_publish_parties()
+	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, "Party request rejected.")
+
+
+func _party_invite(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	if params.size() != 1 or not params.get("handle") is String or params.handle.length() != 32:
+		return Protocol.failure(id, "invalid_arguments", "Expected a player handle.")
+	return _party_result(id, _parties.invite(account_id, params.handle, Time.get_ticks_msec()))
+
+
+func _party_respond(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	if params.size() != 2 or not params.get("token") is String or params.token.length() != 32 or not params.get("accept") is bool:
+		return Protocol.failure(id, "invalid_arguments", "Expected an invitation token and decision.")
+	return _party_result(id, _parties.respond(account_id, params.token, params.accept, Time.get_ticks_msec()))
+
+
+func _party_leave(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	if not params.is_empty():
+		return Protocol.failure(id, "invalid_arguments", "Leave expects no parameters.")
+	_parties.leave(account_id)
+	return _party_result(id, "")
 
 
 func _player_names() -> PackedStringArray:
