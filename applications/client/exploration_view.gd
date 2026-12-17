@@ -517,16 +517,16 @@ func _process(delta: float) -> void:
 		elif _remote_motion.has(name_key):
 			node.position = _remote_motion[name_key].sample(now, delta)
 			var state: Dictionary = _entity_states.get(name_key, {})
-			grounded = state.get("grounded", true)
-			vertical = state.get("vertical", 0.0)
+			var pose := int(state.get("pose", 0))
+			grounded = pose not in [3, 4]
+			vertical = 1.0 if pose == 3 else (-1.0 if pose == 4 else 0.0)
 			facing = state.get("facing", facing)
+			speed = 5.0 if pose == 2 else (4.0 if pose == 1 else 0.0)
 		if name_key == _local_entity_id and delta > 0.0:
 			var change := node.position - previous
 			var measured := Vector2(change.x, change.z).length() / delta
 			_local_visual_speed = lerpf(_local_visual_speed, minf(measured, 4.0), minf(delta * 12.0, 1.0))
 			speed = _local_visual_speed
-		elif _entity_states.has(name_key):
-			speed = float(_entity_states[name_key].get("speed", 0.0))
 		if visual != null:
 			visual.rotation.y = lerp_angle(visual.rotation.y, facing, minf(delta * 15.0, 1.0))
 			visual.update_motion(speed, grounded, vertical)
