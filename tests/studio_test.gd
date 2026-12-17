@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const Studio = preload("res://applications/content_studio/studio.gd")
 const ServerConfig = preload("res://shared/server_config.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
@@ -17,6 +18,24 @@ func _run() -> void:
 	var workspace := OS.get_environment("TEST_STUDIO_ROOT")
 	studio._creating = true
 	studio._workspace_selected(workspace)
+	var behavior_editor := studio._creature_editor
+	var behavior := Behavior.load_config(workspace)
+	if behavior.has("error") or not FileAccess.file_exists(workspace.path_join("behaviors/monster.json")):
+		_fail("create behavior workspace")
+		return
+	behavior.vision_distance = 15.0
+	behavior_editor._behavior.text = JSON.stringify(behavior)
+	behavior_editor._save_behavior()
+	if Behavior.load_config(workspace).vision_distance != 15.0:
+		_fail("behavior save and reload")
+		return
+	behavior.vision_distance = -1.0
+	behavior_editor._behavior.text = JSON.stringify(behavior)
+	behavior_editor._save_behavior()
+	if Behavior.load_config(workspace).vision_distance != 15.0:
+		_fail("invalid behavior overwrote valid configuration")
+		return
+	behavior_editor.open_workspace(workspace)
 	var editor := studio._world_editor
 	if editor._world_files.item_count != 4 or not FileAccess.file_exists(workspace.path_join("creatures/hero.gltf.txt")) or not FileAccess.file_exists(workspace.path_join("dungeons/citadel.json")) or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
 		_fail("create workspace")
