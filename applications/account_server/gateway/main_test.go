@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+ "errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -109,4 +110,48 @@ func TestConfiguration(t *testing.T) {
 		if err:=os.WriteFile(path,[]byte(bad),0600);err!=nil {t.Fatal(err)}
 		if _,err:=loadConfig(path);err==nil {t.Fatal("invalid configuration accepted")}
 	}
+}
+
+func TestIdentityFailureCategories(t *testing.T) {
+    for _, tc := range []struct{err error; status int; code string}{
+        {errUnauthorized,401,"invalid_session"},
+        {errEmailUnverified,401,"email_verification_required"},
+        {errMissingClaims,503,"identity_configuration_error"},
+        {errors.New("upstream failure"),503,"identity_unavailable"},
+    } {
+        g := gatewayFixture()
+        g.verify = func(context.Context,string)(identity,error){ return identity{},tc.err }
+        for _, endpoint := range []string{"/identity","/direct-ticket"} {
+            payload := "{}"
+            if endpoint == "/direct-ticket" { payload = `{"challenge":"`+strings.Repeat("a",64)+`"}` }
+            got, response := request(g, endpoint, payload, "token")
+            if got != tc.status || response["error"] != tc.code {
+                t.Fatalf("%s: got %d %v, want %d %s",endpoint,got,response,tc.status,tc.code)
+            }
+        }
+    }
+}
+
+func TestVerifierMissingClaims(t *testing.T) {
+    var issuer string
+    claims := map[string]any{"active":true,"sub":"stable-subject","aud":"gateway","typ":"Bearer","email_verified":true,"exp":time.Now().Unix()+60}
+    s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+        claims["iss"]=issuer
+        _=json.NewEncoder(w).Encode(claims)
+    }))
+    defer s.Close()
+    issuer=s.URL
+    v:=verifier{issuer,"gateway","secret","gateway",s.Client()}
+    id,err:=v.verify(context.Background(),"valid")
+    if err!=nil || id.AccountID!=hash(issuer+"\x00stable-subject")[:32] { t.Fatal("stable identity changed",err) }
+    for _,key:=range []string{"sub","email_verified"} {
+        old:=claims[key]
+        delete(claims,key)
+        if _,err:=v.verify(context.Background(),"token"); !errors.Is(err,errMissingClaims) { t.Fatalf("missing %s: %v",key,err) }
+        claims[key]=old
+    }
+    claims["email_verified"]=false
+    if _,err:=v.verify(context.Background(),"token"); !errors.Is(err,errEmailUnverified) { t.Fatal("unverified account accepted",err) }
+    claims["aud"]="wrong"
+    if _,err:=v.verify(context.Background(),"token"); !errors.Is(err,errUnauthorized) { t.Fatal("wrong audience not rejected",err) }
 }

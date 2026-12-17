@@ -1,5 +1,6 @@
 extends Control
 
+const Offline = preload("res://shared/offline_session.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const Config = preload("res://shared/runtime_config.gd")
 const OIDC = preload("res://applications/client/oidc_session.gd")
@@ -17,6 +18,9 @@ var _account_id := ""
 var _servers: Array[String] = []
 var _saves: Array[Dictionary] = []
 var _busy := false
+var _offline := false
+var _restore_pending := false
+var _remember_login: CheckBox
 var _oidc := OIDC.new()
 var _hosting := Hosting.new()
 var _history := History.new()
@@ -26,6 +30,18 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	get_tree().auto_accept_quit = false
 	_show_login()
+	_busy = true
+	_restore_pending = true
+	_status.text = "Checking for a remembered session..."
+	var identity := await _oidc.restore(self)
+	_restore_pending = false
+	if _offline:
+		return
+	_busy = false
+	if not identity.has("error"):
+		_accept_identity(identity, _oidc.access_token)
+	else:
+		_show_login("" if identity.get("error") == "no_saved_session" else _error(identity))
 
 
 func _process(_delta: float) -> void:
@@ -93,9 +109,34 @@ func _field(title: String, placeholder: String) -> LineEdit:
 func _show_login(message: String = "") -> void:
 	_new_page("ERELIA")
 	_status.text = message if not message.is_empty() else "Sign in with your Erelia account to play."
+	_remember_login = CheckBox.new()
+	_remember_login.text = "Keep me signed in on this device"
+	_remember_login.disabled = not OIDC.Remembered.supported()
+	_page.add_child(_remember_login)
 	_button(_page, "Sign in / Register", _authenticate)
+	_button(_page, "Play offline", _enter_offline)
 	_button(_page, "Cancel login", _oidc.cancel)
 	_button(_page, "Quit", _quit)
+
+
+func _enter_offline() -> void:
+	if _busy and not _restore_pending:
+		return
+	_offline = true
+	_busy = false
+	_session = ""
+	_account_id = Offline.OWNER
+	_name = Offline.NAME
+	_show_main()
+
+
+func _leave_offline() -> void:
+	# A restore in flight must not replace the menu after leaving offline mode.
+	if _restore_pending:
+		return
+	_offline = false
+	_clear_identity()
+	_show_login()
 
 
 func _authenticate() -> void:
@@ -103,7 +144,7 @@ func _authenticate() -> void:
 		return
 	_busy = true
 	_status.text = "Complete sign-in or registration in your browser."
-	var identity := await _oidc.sign_in(self)
+	var identity := await _oidc.sign_in(self, _remember_login.button_pressed)
 	_busy = false
 	if identity.has("error"):
 		_status.text = _error(identity)
@@ -115,19 +156,23 @@ func _accept_identity(identity: Dictionary, token: String) -> void:
 	_account_id = identity["account_id"]
 	_name = identity["name"]
 	_session = token
-	_show_main()
+	_show_main("Signed in, but this device could not securely save the session." if _oidc.storage_warning else "")
 
 
 func _show_main(message: String = "") -> void:
 	if _busy:
 		return
 	_new_page("ERELIA")
-	_status.text = message if not message.is_empty() else "Signed in as " + _name
+	_status.text = ("Offline mode — local worlds only." + (" " + message if not message.is_empty() else "")) if _offline else (message if not message.is_empty() else "Signed in as " + _name)
 	_button(_page, "New Game", _show_new_game)
 	_button(_page, "Continue Game", _show_saves)
-	_button(_page, "Online", _show_online)
+	if not _offline:
+		_button(_page, "Online", _show_online)
 	_button(_page, "Settings", _show_settings)
-	_button(_page, "Logout", _logout)
+	if _offline:
+		_button(_page, "Back to sign in", _leave_offline)
+	else:
+		_button(_page, "Logout", _logout)
 	_button(_page, "Quit", _quit)
 
 
@@ -193,6 +238,8 @@ func _continue(index: int) -> void:
 
 
 func _refresh_identity() -> bool:
+	if _offline:
+		return true
 	if _oidc.active():
 		if not await _oidc.refresh(self):
 			_clear_identity()
@@ -208,7 +255,7 @@ func _start_local(id: String) -> void:
 		_busy = false
 		return
 	_status.text = "Starting local server..."
-	var started := await _hosting.start(get_tree(), _account_id, id)
+	var started := await _hosting.start(get_tree(), _account_id, id, _offline)
 	_busy = false
 	if started.has("error"):
 		_status.text = started["error"]
@@ -217,7 +264,7 @@ func _start_local(id: String) -> void:
 
 
 func _show_online(message: String = "") -> void:
-	if _busy:
+	if _busy or _offline:
 		return
 	_new_page("Online")
 	_status.text = message
@@ -291,7 +338,7 @@ func _remove_server() -> void:
 
 
 func _join_endpoint(endpoint: String, private: bool) -> void:
-	if _busy:
+	if _busy or _offline:
 		return
 	if not Accounts.secure_game_endpoint(endpoint):
 		_status.text = "A valid secure server endpoint is required."
@@ -304,9 +351,15 @@ func _join_endpoint(endpoint: String, private: bool) -> void:
 
 
 func _play(endpoint: String, private: bool, local: bool) -> void:
+	if _offline and (not local or endpoint != _hosting.endpoint()):
+		_show_main("Multiplayer is disabled in offline mode.")
+		return
 	_clear_page()
 	var chat := ChatView.new()
-	chat.configure_direct(endpoint, _session)
+	if _offline:
+		chat.configure_offline(endpoint, _hosting.offline_secret())
+	else:
+		chat.configure_direct(endpoint, _session)
 	chat.left.connect(_left.bind(private, local))
 	if private:
 		chat.joined.connect(_remember.bind(endpoint))
@@ -339,7 +392,7 @@ func _left(reason: String, private: bool, local: bool) -> void:
 
 
 func _logout() -> void:
-	if _busy:
+	if _busy or _offline:
 		return
 	_busy = true
 	await _oidc.sign_out(self)
@@ -364,4 +417,4 @@ func _quit() -> void:
 
 
 func _error(result: Dictionary) -> String:
-	return str(result.get("error", "invalid_account_response")).replace("_", " ").capitalize()
+	return OIDC.login_error(str(result.get("error", "invalid_account_response")))

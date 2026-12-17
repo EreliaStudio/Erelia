@@ -11,6 +11,7 @@ const Exploration = preload("res://applications/server/world/exploration_stream.
 const WorldRegistry = preload("res://applications/server/world/world_registry.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const Metrics = preload("res://applications/server/runtime_metrics.gd")
+const Offline = preload("res://shared/offline_session.gd")
 const MAX_CONNECTIONS := 64
 const LOCAL_HEARTBEAT_TIMEOUT_MS := 20000
 const HANDSHAKE_TIMEOUT_MS := 15000
@@ -23,6 +24,9 @@ var _poll_cursor := 0
 var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _local_owner := ""
+var _local_auth_owner := ""
+var _offline_secret := ""
+var _offline_claimed := false
 var _local_control := ""
 var _heartbeat := ""
 var _heartbeat_seen := 0
@@ -38,10 +42,27 @@ var _exploration := Exploration.new()
 var _metrics := Metrics.new()
 
 
-func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "") -> Error:
+func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "", offline: bool = false, local_auth_owner: String = "") -> Error:
 	if address != "127.0.0.1":
 		push_error("A loopback listener is required. Use a WSS reverse proxy for remote access.")
 		return ERR_INVALID_PARAMETER
+	if not local_auth_owner.is_empty() and (local_id.is_empty() or offline or local_auth_owner == Offline.OWNER):
+		return ERR_INVALID_PARAMETER
+	if not offline and local_owner == Offline.OWNER and local_auth_owner.is_empty():
+		return ERR_INVALID_PARAMETER
+	_local_auth_owner = local_auth_owner if not local_auth_owner.is_empty() else local_owner
+	if offline:
+		# Only a client-launched private server may use offline authority.
+		if port != 0 or local_id.is_empty() or local_state.is_empty() or not DirAccess.dir_exists_absolute(local_control):
+			return ERR_INVALID_PARAMETER
+		var key_path := local_control.path_join("offline.key")
+		var key := FileAccess.open(key_path, FileAccess.READ)
+		if key == null or key.get_length() != 64:
+			return ERR_INVALID_PARAMETER
+		_offline_secret = key.get_as_text()
+		key.close()
+		if not Offline.valid_hex(_offline_secret) or DirAccess.remove_absolute(key_path) != OK:
+			return ERR_INVALID_PARAMETER
 	_local_owner = local_owner
 	_local_control = local_control
 	if not local_id.is_empty():
@@ -331,26 +352,38 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 		_send(session, Protocol.failure(id, "authentication_required", "Join with a valid ticket first."))
 		return
 	var params: Dictionary = message["params"]
-	var ticket: Variant = params.get("ticket")
-	var direct: bool = params.get("direct", false) == true
-	if session.authenticating or params.size() != (2 if direct else 1) or not ticket is String or ticket.length() != 43 or (not direct and _server_secret.is_empty()):
-		_send(session, Protocol.failure(id, "invalid_ticket", "Invalid join request."))
-		return
-	session.authenticating = true
 	var result: Dictionary
-	if direct:
-		result = await Accounts.post(self, "/direct-redeem", {"proof": session.proof, "ticket": ticket})
+	if not _offline_secret.is_empty():
+		# All other players are rejected, including a valid online account.
+		if session.authenticating or _offline_claimed or params.size() != 1 or not Offline.matches(_offline_secret, session.proof.sha256_text(), params.get("offline_proof")):
+			_send(session, Protocol.failure(id, "offline_mode", "This server is in offline mode and does not accept other players."))
+			return
+		_offline_claimed = true
+		result = {"account_id": _local_owner, "name": Offline.NAME}
 	else:
-		result = await Accounts.post(self, "/redeem", {"server_id": _server_id, "ticket": ticket}, _server_secret)
-	session.authenticating = false
-	if not _sessions.has(session) or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
-		return
-	if result.has("error") or not result.get("account_id") is String or not result.get("name") is String:
-		_send(session, Protocol.failure(id, "invalid_ticket", "Ticket rejected or authority unavailable."))
-		return
-	if not _local_owner.is_empty() and result["account_id"] != _local_owner:
-		_send(session, Protocol.failure(id, "access_denied", "This local game is private."))
-		return
+		var ticket: Variant = params.get("ticket")
+		var direct: bool = params.get("direct", false) == true
+		if session.authenticating or params.size() != (2 if direct else 1) or not ticket is String or ticket.length() != 43 or (not direct and _server_secret.is_empty()):
+			_send(session, Protocol.failure(id, "invalid_ticket", "Invalid join request."))
+			return
+		session.authenticating = true
+		if direct:
+			result = await Accounts.post(self, "/direct-redeem", {"proof": session.proof, "ticket": ticket})
+		else:
+			result = await Accounts.post(self, "/redeem", {"server_id": _server_id, "ticket": ticket}, _server_secret)
+		session.authenticating = false
+		if not _sessions.has(session) or session.socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+			return
+		if result.has("error") or not result.get("account_id") is String or not result.get("name") is String:
+			_send(session, Protocol.failure(id, "invalid_ticket", "Ticket rejected or authority unavailable."))
+			return
+	if not _local_owner.is_empty():
+		if _offline_secret.is_empty() and result["account_id"] != _local_auth_owner:
+			_send(session, Protocol.failure(id, "access_denied", "This local game is private."))
+			return
+		# Private local worlds keep their original persistent player key when
+		# switching between offline and verified online launch modes.
+		result["account_id"] = _local_owner
 	for other in _sessions:
 		if other.opened and other.account_id == result["account_id"]:
 			_send(session, Protocol.failure(id, "already_connected", "Account already connected."))

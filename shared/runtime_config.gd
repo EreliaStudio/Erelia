@@ -80,7 +80,7 @@ static func initialize(role: String, args: PackedStringArray) -> String:
 		return str(result["error"])
 	_data = result["data"]
 	# Existing source-only test harnesses may select an ephemeral authority.
-	if OS.has_feature("editor") and _data.get("development", false):
+	if OS.has_feature("editor") and _data.get("development", false) and not args.has("--offline-local"):
 		var override := OS.get_environment("ERELIA_ACCOUNT_URL")
 		if not override.is_empty():
 			if not valid_url(override, true, false):
