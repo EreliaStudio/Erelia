@@ -9,6 +9,13 @@ const Observer = preload("res://applications/server/world/exploration_observer.g
 const EntityRegistry = preload("res://applications/server/world/entity_registry.gd")
 const Follower = preload("res://applications/server/world/follower_controller.gd")
 var _followers: Dictionary = {}
+const Monster = preload("res://applications/server/world/monster_controller.gd")
+const Behavior = preload("res://shared/entities/monster_behavior.gd")
+const Profile = preload("res://shared/navigation/navigation_profile.gd")
+var _monsters: Dictionary = {}
+var _monster_config: Dictionary = {}
+var _actors_by_world: Dictionary = {}
+var _heroes_by_world: Dictionary = {}
 const HeroSquad = preload("res://applications/server/world/hero_squad.gd")
 const RuntimeEntity = preload("res://applications/server/world/runtime_entity.gd")
 const EntityDefinition = preload("res://shared/entities/entity_definition.gd")
@@ -89,6 +96,9 @@ var _city_content: Dictionary = {}
 
 func configure(root: String) -> String:
 	_root = root
+	_monster_config = Behavior.load_config(root)
+	if _monster_config.has("error"):
+		return str(_monster_config.error)
 	_catalog = Chunk.catalog(root)
 	if _catalog.has("error"):
 		return str(_catalog["error"])
@@ -657,7 +667,7 @@ func _neutral_squad_step(session: RefCounted, observer: Observer, store: Store) 
 		if not _followers.has(entity.id):
 			_followers[entity.id] = Follower.new(entity, store, navigation)
 		var follower: Follower = _followers[entity.id]
-		follower.step(observer.controlled, rank, squad.mode(slot) == HeroSquad.Mode.FOLLOW, _simulation_tick)
+		follower.step(observer.controlled, rank, squad.mode(slot) == HeroSquad.Mode.FOLLOW, _simulation_tick, _actors_by_world.get(entity.world_id, [] as Array[RuntimeEntity]))
 		rank += 1
 
 
@@ -694,6 +704,27 @@ func simulate(sessions: Array, worlds: RefCounted, send: Callable, transfer: Cal
 		_sync_max_ms = maxf(_sync_max_ms, float(Time.get_ticks_usec() - sync_started) / 1000.0)
 	# Spawn search can invoke relatively expensive capsule sweeps. Give one
 	# unready observer a turn per tick, separately from every ready player.
+	# Build the physical actor roster once per tick, never once per monster.
+	_actors_by_world.clear()
+	_heroes_by_world.clear()
+	for session in _observers:
+		var observer: Observer = _observers[session]
+		if not observer.ready or observer.portal_pending or _squad_pending.has(session):
+			continue
+		if not _actors_by_world.has(observer.world_id):
+			var actors: Array[RuntimeEntity] = _entities.in_world(observer.world_id)
+			_actors_by_world[observer.world_id] = actors
+			var heroes: Array[RuntimeEntity] = []
+			_heroes_by_world[observer.world_id] = heroes
+		var heroes: Array[RuntimeEntity] = _heroes_by_world[observer.world_id]
+		var squad: HeroSquad = _squads.get(session)
+		if squad == null:
+			heroes.append(observer.controlled)
+		else:
+			for slot in range(HeroSquad.SIZE):
+				var hero := _entities.hero_at(squad.account_id, slot)
+				if hero != null and hero.ready and squad.is_active(slot):
+					heroes.append(hero)
 	var roster := _observers.keys()
 	var spawn_session: RefCounted
 	for _i in range(roster.size()):
@@ -733,6 +764,11 @@ func simulate(sessions: Array, worlds: RefCounted, send: Callable, transfer: Cal
 				_spawn_step_max_ms = maxf(_spawn_step_max_ms, elapsed_ms)
 		if transfer.is_valid() and was_ready and observer.ready and previous != observer.position and previous.distance_squared_to(observer.position) <= 2.25:
 			_portal_entry(session, observer, worlds, previous, transfer, send)
+
+	for id in _monsters:
+		var actor := _entities.get_entity(id)
+		if actor != null:
+			_monsters[id].step(_heroes_by_world.get(actor.world_id, [] as Array[RuntimeEntity]), _simulation_tick, _actors_by_world.get(actor.world_id, [] as Array[RuntimeEntity]))
 
 
 # Service work is on the main thread (physics publication is not thread-safe),
@@ -796,6 +832,9 @@ func _retire_idle(worlds: RefCounted, now: int) -> void:
 			_idle_since[id] = now
 		elif now - int(_idle_since[id]) >= IDLE_USEC:
 			for entity in _entities.in_world(id):
+				if _monsters.has(entity.id):
+					_monsters[entity.id].close()
+					_monsters.erase(entity.id)
 				_entities.remove(entity.id)
 			navigation.detach_region(id)
 			var data := store.detach_layout()
@@ -1186,7 +1225,11 @@ func _ensure_fixtures(world_id: String) -> void:
 		if height <= 0:
 			continue
 		point = Vector3(x + 0.5, height + 0.04, z + 0.5)
-		_entities.spawn(EntityDefinition.new(fixture, fixture, fixture, fixture.capitalize()), world_id, point, "", store)
+		var profile := Profile.new() if fixture == "monster" else null
+		var actor := _entities.spawn(EntityDefinition.new(fixture, fixture, fixture, fixture.capitalize()), world_id, point, "", store, -1, profile)
+		if actor != null and fixture == "monster":
+			actor.facing = atan2(spawn.x - actor.position.x, spawn.z - actor.position.z)
+			_monsters[actor.id] = Monster.new(actor, store, navigation, _monster_config)
 
 
 # Presentation samples do not participate in authoritative reconciliation.
@@ -1335,7 +1378,7 @@ func runtime_stats() -> Dictionary:
 		dirty += store.dirty_count()
 	return {"observers": _observers.size(), "entities": _entities.size(), "ready": ready_count(), "worlds": _stores.size(),
 		"squads": _squads.size(), "owned_heroes": _squads.size() * HeroSquad.SIZE if _squad_enabled else _observers.size(),
-		"follower_controllers": _followers.size(), "navigation": navigation.stats(),
+		"follower_controllers": _followers.size(), "monster_controllers": _monsters.size(), "navigation": navigation.stats(),
 		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
 		"layout_pending": _layout_tasks.size(), "peak_layout_pending": _peak_layout_pending,
 		"layout_max_ms": _layout_max_ms, "service_max_ms": _service_max_ms,
@@ -1358,6 +1401,11 @@ func shutdown(worlds: RefCounted) -> void:
 	_layout_errors.clear()
 	for session in _observers.keys():
 		leave(session, worlds)
+	for monster in _monsters.values():
+		monster.close()
+	_monsters.clear()
+	_actors_by_world.clear()
+	_heroes_by_world.clear()
 	_entities.close()
 	navigation.close()
 	for store in _stores.values():

@@ -100,12 +100,12 @@ func _choose_workspace(create: bool) -> void:
 
 func _workspace_selected(path: String) -> void:
 	if _creating:
-		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures"]:
+		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures", "behaviors"]:
 			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
 		var names: Array[String] = ["servers/official.json"]
-		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures"]:
+		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures", "behaviors"]:
 			for filename in DirAccess.get_files_at("res://content/" + folder):
 				if filename.ends_with(".json"):
 					names.append(folder + "/" + filename)

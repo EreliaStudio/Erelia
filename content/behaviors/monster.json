@@ -1,0 +1,10 @@
+{
+  "vision_distance": 12.0,
+  "vision_angle": 120.0,
+  "loss_seconds": 1.0,
+  "search_seconds": 4.0,
+  "leash_radius": 20.0,
+  "engagement_distance": 1.4,
+  "alert_seconds": 0.2,
+  "patrol_offsets": [[0, 0, 2], [2, 0, 2]]
+}
