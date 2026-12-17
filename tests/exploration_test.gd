@@ -103,12 +103,21 @@ func _run() -> void:
 	if common < 10 or not nonempty:
 		_fail("common streamed terrain")
 		return
+	if not await _wait(func() -> bool: return not _remote.get("players", []).is_empty(), "reciprocal entity visibility"):
+		return
+	var entity_id: String = _remote.get("entity_id", "")
+	if entity_id.is_empty() or _remote["players"].is_empty() or _remote["players"][0].get("entity_id", "") in ["", entity_id]:
+		_fail("distinct server-generated entity identities")
+		return
 	var initial := _vec(_remote["position"])
 	var invalid := peer.request("exploration.input", {"x": 2, "z": 0, "jump": false})
 	if not await _wait(func() -> bool: return peer.answered(invalid, "invalid_arguments"), "reject oversized input"):
 		return
 	var spoof := peer.request("exploration.input", {"x": 0, "z": 0, "jump": false, "position": [999, 999, 999]})
 	if not await _wait(func() -> bool: return peer.answered(spoof, "invalid_arguments"), "reject position injection"):
+		return
+	var control_spoof := peer.request("exploration.input", {"x": 0, "z": 0, "jump": false, "entity_id": _remote["players"][0]["entity_id"]})
+	if not await _wait(func() -> bool: return peer.answered(control_spoof, "invalid_arguments"), "reject foreign entity control"):
 		return
 	var isolated := Probe.new(root)
 	if not await isolated.join(root, 2, "B"):
@@ -203,9 +212,25 @@ func _run() -> void:
 	if DisplayServer.get_name() != "headless":
 		if not await _capture("exploration-movement"):
 			return
+	if _remote.get("entity_id") != entity_id:
+		_fail("entity identity changed during ordinary movement")
+		return
 	peer.client.disconnect_from_server()
 	if not await _wait(func() -> bool: return not view._exploration._avatars.has(peer.identity), "remote despawn"):
 		return
+	_remote.clear()
+	var reconnect := Probe.new(root)
+	reconnect.client.received.connect(_record)
+	if not await reconnect.join(root, 1, "A") or not await _wait(func() -> bool: return not reconnect.identity.is_empty(), "reconnect welcome"):
+		_fail("reconnect authentication")
+		return
+	var resume := reconnect.request("exploration.enter", {"revision": _catalog["revision"]})
+	if not await _wait(func() -> bool: return reconnect.answered(resume, "") and _remote.get("ready", false), "reconnected entity ready", PREPARATION_TIMEOUT_MS):
+		return
+	if _remote.get("entity_id", "") in ["", entity_id]:
+		_fail("reconnect reused runtime lifetime")
+		return
+	reconnect.client.disconnect_from_server()
 	print("EXPLORATION_TEST_PASSED")
 	quit()
 
