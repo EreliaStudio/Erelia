@@ -2,7 +2,7 @@
 
 The authoritative exploration stream steps each companion independently using the existing character controller. The owner selects Follow or Stay through a revision-checked command; the controlled hero still uses the normal predicted input stream. The private roster conveys each hero's mode and status. Remote clients receive the regular entity transforms and locomotion animation state.
 
-Follow targets use a wedge behind the controlled hero, with a single-file fallback. Before a short direct movement, the physical surface probe certifies a bounded segment; longer detours use the streamed navigation service. Region and halo revisions guard route validity. Unknown or invalid terrain stops the companion rather than teleporting it. Blocked movement triggers a bounded delayed retry; Stay retains gravity and neutral input. Switching control resets the companion's transient route state without replacing its entity.
+Follow targets use a wedge behind the controlled hero, with a single-file fallback. The policy delegates movement to the [shared locomotion controller](shared-locomotion.md), also usable by NPCs and monsters. Before a short direct movement, the physical surface probe certifies a bounded segment; longer detours use the streamed navigation service. Region and halo revisions guard route validity. Unknown or invalid terrain stops the companion rather than teleporting it. Blocked movement triggers a bounded delayed retry; Stay retains gravity and neutral input. Switching control resets the companion's transient route state without replacing its entity.
 
 ## Validation
 

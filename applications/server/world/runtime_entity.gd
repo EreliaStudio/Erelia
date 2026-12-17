@@ -26,7 +26,7 @@ var position: Vector3:
 		return motion.position if motion != null else _stationary_position
 
 
-func _init(identifier: String, template: Definition, world: String, at: Vector3, owner: String, slot: int = -1) -> void:
+func _init(identifier: String, template: Definition, world: String, at: Vector3, owner: String, slot: int = -1, placed_motion: Motion = null) -> void:
 	id = identifier
 	definition = template
 	world_id = world
@@ -36,6 +36,9 @@ func _init(identifier: String, template: Definition, world: String, at: Vector3,
 		motion = Motion.new()
 		motion.position = at
 	else:
+		motion = placed_motion
+		if motion != null:
+			last_safe = at
 		_stationary_position = at
 		ready = true
 
