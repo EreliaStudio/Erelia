@@ -376,7 +376,7 @@ func _road_network(preview: Dictionary) -> bool:
 		var p: Vector2i = expected[id]
 		if not reached.has(p) or not roads.columns.has(p):
 			return false
-		var radius := 2 if id == "forward" else 1
+		var radius: int = roads.main_width / 2 if id == "forward" else 1
 		var height := int(roads.columns[p]["height"])
 		for z in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
@@ -463,7 +463,7 @@ func _portal_access(preview: Dictionary) -> bool:
 
 
 func _drop_connections() -> bool:
-	var room := {"clear_rim": true, "clear_landing": true, "footprint": {Vector2i.ZERO: true, Vector2i.RIGHT: true, Vector2i.RIGHT * 2: true}}
+	var room := {"clear_rim": true, "clear_landing": true, "occupied": [Vector3i.ZERO, Vector3i.RIGHT, Vector3i.RIGHT * 2], "footprint": {Vector2i.ZERO: true, Vector2i.RIGHT: true, Vector2i.RIGHT * 2: true}}
 	var rooms: Array[Dictionary] = [
 		{"room": room, "level": 0, "origin": Vector2i.ZERO, "turns": 0},
 		{"room": room, "level": 4, "origin": Vector2i.ZERO, "turns": 0},

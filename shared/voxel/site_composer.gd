@@ -5,6 +5,9 @@ const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
+const Octotile = preload("res://shared/voxel/dungeon_octotile.gd")
+const Camp = preload("res://shared/voxel/camp_definition.gd")
+
 const FORT_SIDE := 32
 const CASTLE_SIDE := 64
 
@@ -26,72 +29,103 @@ func asset(reference: String) -> Dictionary:
 	return assets[reference]
 
 
-# Four modules surround the open central aisles. A watch post is mandatory,
-# adjacent modules must differ and every camp needs shelter and provisions.
-func camp(origin: Vector3i, seed: String) -> String:
-	var random := RandomNumberGenerator.new()
-	random.seed = seed.hash()
-	var choices := ["tent", "watch", "cache"]
-	var order := [0, 1, 2]
-	for i in range(2, 0, -1):
-		var j := random.randi_range(0, i)
-		var temp: int = order[i]
-		order[i] = order[j]
-		order[j] = temp
-	var repeated: int = order[0] if order[0] != 1 else order[1]
-	var layout := [repeated, order[2], order[1] if repeated == order[0] else order[0], repeated]
-	if random.randi_range(0, 1):
-		layout.reverse()
-	for i in range(4):
-		var module := asset("prefabs/camp-%s.json" % choices[layout[i]])
-		if module.is_empty():
-			return "Missing camp module."
-		var size := Prefab.coordinate(module.size)
-		if size.x != 4 or size.z != 4 or size.y > 7 or Prefab.coordinate(module.anchor) != Vector3i(2, 1, 2):
-			return "Camp module exceeds its reserved slot or has an invalid anchor."
-		var offset := Vector3i((i % 2) * 4 - 2, 0, (i / 2) * 4 - 2)
-		placements.append({"origin": origin + offset, "prefab": module})
+func camp_kit(reference: String) -> Dictionary:
+	return Camp.load_file(_root, reference)
+
+
+func camp(origin: Vector3i, seed: String, kit: Dictionary) -> String:
+	var result := Camp.compose(kit, origin, seed)
+	if result.has("error"):
+		return result.error
+	placements.append_array(result.placements)
 	return ""
 
 
 func dungeon(reference: String) -> Dictionary:
+	if not JsonFile.valid_reference(reference, "dungeons"):
+		return {"error": "Invalid dungeon definition reference."}
 	var source := JsonFile.read(_root.path_join(reference))
 	if source.has("error") or not source.get("data") is Dictionary:
 		return {"error": "Invalid dungeon definition."}
-	var data: Dictionary = source["data"]
+	return dungeon_definition(source.data)
+
+
+func dungeon_definition(data: Dictionary) -> Dictionary:
 	var amount: Variant = data.get("room_count")
-	if not (amount is int or amount is float) or int(amount) != amount:
-		return {"error": "Expected an integer room count."}
+	if not Prefab._integer(amount, 1, 64):
+		return {"error": "Invalid dungeon room count."}
 	var count := int(amount)
-	if count < 1 or count > 64 or not data.get("rooms") is Array or data["rooms"].is_empty():
-		return {"error": "Invalid dungeon room count or pool."}
 	var sequence: Variant = data.get("sequence", [])
-	if not sequence is Array or sequence.size() >= count:
-		return {"error": "Invalid required room sequence."}
+	var required: Variant = data.get("required", [])
+	var filler: Variant = data.get("rooms", [])
+	var end: Variant = data.get("end")
+	if end is String:
+		end = [end]
+	if not sequence is Array or not required is Array or not filler is Array or not end is Array or end.is_empty():
+		return {"error": "Invalid dungeon room pools."}
+	var mandatory: int = sequence.size() + required.size() + 1
+	if mandatory > count or (mandatory < count and filler.is_empty()):
+		return {"error": "Room count must accommodate every required slot, the final room and enough filler rooms."}
 	if not Prefab._integer(data.get("floors", 1), 1, count):
 		return {"error": "Invalid dungeon floor count."}
-	var kit := {"count": count, "floors": int(data.get("floors", 1)), "sequence": [], "pool": []}
+	var octotiles := Octotile.load_pools(_root, data)
+	if octotiles.has("error"):
+		return octotiles
+	var kit := {"octotiles": octotiles, "count": count, "floors": int(data.get("floors", 1)), "sequence": [], "required": [], "pool": [], "end_pool": []}
 	var loaded: Dictionary = {}
-	for key in ["rooms", "sequence", "end"]:
-		var references: Array = [data.get("end")] if key == "end" else data.get(key, [])
-		for path in references:
-			if not loaded.has(path):
-				if JsonFile.valid_reference(path, "rooms"):
-					var group: Variant = JsonFile.read(_root.path_join(path)).get("data")
-					if not group is Dictionary or group.get("id") != path.get_file().get_basename() or not JsonFile.valid_reference(group.get("unit"), "prefabs"):
-						return {"error": "Invalid room definition."}
-					loaded[path] = Room.read(asset(group.unit), group)
-				elif JsonFile.valid_reference(path, "prefabs"):
-					loaded[path] = Room.read(asset(path))
-				else:
-					return {"error": "Invalid room reference."}
-				if loaded[path].has("error"):
-					return loaded[path]
-			if key == "end":
-				kit.end = loaded[path]
-			else:
-				kit["pool" if key == "rooms" else key].append(loaded[path])
+	for path in sequence:
+		var room := _load_room(path, loaded)
+		if room.has("error"):
+			return room
+		kit.sequence.append(room)
+	for slot in required:
+		# Each entry is one mandatory slot. Repeating a slot requests an
+		# additional room, while its variants are alternatives, not quota.
+		if not slot is Dictionary or not JsonFile.valid_id(slot.get("id")) or not slot.get("variants") is Array or slot.variants.is_empty():
+			return {"error": "Required room slots need an ID and a nonempty variant list."}
+		var variants := _load_pool(slot.variants, loaded)
+		if variants.has("error"):
+			return variants
+		kit.required.append({"id": slot.id, "variants": variants.rooms})
+	var fillers := _load_pool(filler, loaded)
+	if fillers.has("error"):
+		return fillers
+	var endings := _load_pool(end, loaded)
+	if endings.has("error"):
+		return endings
+	kit.pool = fillers.rooms
+	kit.end_pool = endings.rooms
+	kit.end = kit.end_pool[0] # Legacy callers still inspect the first end.
 	return kit
+
+
+func _load_pool(references: Array, loaded: Dictionary) -> Dictionary:
+	if references.size() > 128:
+		return {"error": "Dungeon variant pool exceeds 128 rooms."}
+	var result: Array = []
+	var seen: Dictionary = {}
+	for path in references:
+		var room := _load_room(path, loaded)
+		if room.has("error"):
+			return room
+		if seen.has(path):
+			return {"error": "Duplicate room variant: " + path}
+		seen[path] = true
+		result.append(room)
+	return {"rooms": result}
+
+
+func _load_room(path: Variant, loaded: Dictionary) -> Dictionary:
+	if not path is String:
+		return {"error": "Invalid room reference."}
+	if not loaded.has(path):
+		if JsonFile.valid_reference(path, "rooms"):
+			loaded[path] = Room.load_file(_root, path)
+		elif JsonFile.valid_reference(path, "prefabs"):
+			loaded[path] = Room.read(asset(path))
+		else:
+			return {"error": "Invalid room reference."}
+	return loaded[path]
 
 
 # Every exterior gate faces north. Its pad provides a continuous stone floor

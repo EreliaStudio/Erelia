@@ -43,7 +43,13 @@ func _run() -> void:
 	if not await _drops():
 		_fail("four-level shafts")
 		return
-	for name in ["ruins", "vault", "gallery", "cloister", "sanctum", "citadel"]:
+	if not await _authored_volume():
+		_fail("authored multi-level volume and sealed sockets")
+		return
+	if not await _detour_corridor():
+		_fail("physical detour corridor")
+		return
+	for name in ["ruins", "vault", "gallery", "cloister", "sanctum", "citadel", "octotile-demo"]:
 		var reference := "dungeons/%s.json" % name
 		for seed in ["ere-21", "ere-21-alternate"]:
 			if not await _generated(reference, seed):
@@ -173,7 +179,7 @@ func _drops() -> bool:
 	# Match the obstructing reserved unit with actual passage geometry.
 	composer.placements.append({"origin": START + Vector3i(14, 14, 0), "prefab": Passage.tile([Vector3i.LEFT, Vector3i.RIGHT]), "in_void": true})
 	await _mount(composer.placements)
-	for drop in site.drops:
+	for drop in site.drops + site.get("internal_drops", []):
 		var top: Vector3i = drop.top
 		var bottom: Vector3i = drop.bottom
 		var rim := top + Vector3i.BACK * 2
@@ -204,6 +210,72 @@ func _drops() -> bool:
 	return _motion.grounded and absf(_motion.position.y - START.y - 28.0) < 0.05
 
 
+func _authored_volume() -> bool:
+	var composer := Composer.new(ROOT)
+	var room := Room.load_definition(ROOT, {"version": 2, "id": "test-volume", "unit": "prefabs/room-floor.json",
+		"occupied_cells": [[0, 0, 0], [0, 1, 0], [1, 1, 0]], "openings": [[1, 1, 0, "east"], [0, 0, 0, "south"], [1, 1, 0, "up"]]})
+	if room.has("error"):
+		return false
+	for turns in range(4):
+		composer.placements.clear()
+		var entry := {"room": room, "origin": Vector2i.ZERO, "level": 0, "turns": turns, "used": {}}
+		var site := _compose(composer, {"rooms": [entry], "edges": [], "graph": {0: []}, "drops": []})
+		if site.has("error"):
+			return false
+		await _mount(composer.placements)
+		var upper := START + Vector3i.UP * 7
+		var side := Room.Prefab.rotate(Vector3i.RIGHT, turns)
+		var approach := upper + side * 7
+		var rim := upper + side * 2
+		if not _place(approach) or not _walk(rim):
+			return false
+		# The unused horizontal socket and unused upward socket are solid.
+		if _cell(approach + side * 3) == 0 or _cell(approach + Vector3i.UP * 5) == 0:
+			return false
+		var center := Vector2(upper.x + 0.5, upper.z + 0.5)
+		for tick in range(200):
+			var offset := center - Vector2(_motion.position.x, _motion.position.z)
+			_motion.step(offset.limit_length(Motion.SPEED * DELTA) / (Motion.SPEED * DELTA), false, DELTA)
+			if _motion.grounded and absf(_motion.position.y - START.y) < 0.05:
+				break
+		if not _motion.grounded or absf(_motion.position.y - START.y) > 0.05:
+			return false
+	print("DUNGEON_AUTHORED_VOLUME_PASSED")
+	return true
+
+
+func _detour_corridor() -> bool:
+	var composer := Composer.new(ROOT)
+	var room := Room.read(composer.asset("prefabs/room-hall.json"))
+	var dungeon := Dungeon.new()
+	dungeon._occupied[Vector3i.ZERO] = Dungeon.PASSAGE
+	dungeon._occupied[Vector3i(2, 0, 0)] = Dungeon.PASSAGE
+	dungeon._frontier.append({"at": Vector2i.ZERO, "direction": Vector2i.RIGHT, "owner": -1, "level": 0})
+	if not dungeon._choose(room, true, 0).is_empty():
+		return false
+	var best := dungeon._detour(room, true, 0)
+	if best.is_empty() or best.link.get("prefix", []).is_empty():
+		return false
+	dungeon._add(best, true)
+	var plan := {"rooms": dungeon._rooms, "edges": dungeon._edges, "graph": dungeon._graph, "drops": []}
+	var site := _compose(composer, plan)
+	if site.has("error"):
+		return false
+	composer.placements.append({"origin": START, "turns": 3, "prefab": composer.asset("prefabs/dungeon-gate.json")})
+	await _mount(composer.placements)
+	var link: Dictionary = dungeon._edges[0]
+	if not _place(START + Vector3i.RIGHT * 2):
+		return false
+	for tile: Vector2i in link.prefix:
+		if not _walk(START + Vector3i(tile.x, 0, tile.y) * Room.SIDE):
+			return false
+	var tile: Vector2i = link.at + link.direction
+	if not _walk(START + Vector3i(tile.x, 0, tile.y) * Room.SIDE) or not _walk(site.chambers[0].center):
+		return false
+	print("DUNGEON_DETOUR_CORRIDOR_PASSED")
+	return true
+
+
 func _cell(point: Vector3i) -> int:
 	var coordinate := Chunk.coordinate(Vector3(point))
 	if not _store.chunks.has(coordinate):
@@ -220,7 +292,7 @@ func _walkable(point: Vector3i) -> bool:
 # either direction. A successful graph search alone never passes the test.
 func _routes(start: Vector3i, site: Dictionary) -> Dictionary:
 	var falls: Dictionary = {}
-	for drop in site.drops:
+	for drop in site.drops + site.get("internal_drops", []):
 		for direction: Vector2i in DIRECTIONS:
 			falls[drop.top + Vector3i(direction.x, 0, direction.y) * 2] = drop.bottom
 	var queue: Array[Vector3i] = [start]

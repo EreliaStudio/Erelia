@@ -12,6 +12,8 @@ func _initialize() -> void:
 			continue
 		var path := ROOT + "/rooms/" + name
 		var group: Dictionary = JsonFile.read(path).get("data", {})
+		if group.get("version") == 2:
+			continue
 		group.erase("occupied_cells")
 		var asset: Dictionary = Prefab.load_file(ROOT, group.get("unit", "")).get("data", {})
 		var room := Room.read(asset, group)

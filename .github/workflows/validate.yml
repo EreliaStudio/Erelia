@@ -492,6 +492,15 @@ jobs:
           - case: dungeon-motion
             script: tests/dungeon_motion_test.gd
             marker: DUNGEON_MOTION_TEST_PASSED
+          - case: world-authoring
+            script: tests/world_authoring_test.gd
+            marker: WORLD_AUTHORING_TEST_PASSED
+          - case: octotile
+            script: tests/octotile_test.gd
+            marker: OCTOTILE_TEST_PASSED
+          - case: dungeon-room-editor
+            script: tests/dungeon_room_editor_test.gd
+            marker: DUNGEON_ROOM_EDITOR_TEST_PASSED
           - case: site-allocation
             script: tests/site_allocation_test.gd
             marker: SITE_ALLOCATION_TEST_PASSED

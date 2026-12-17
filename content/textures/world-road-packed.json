@@ -1,0 +1,10 @@
+{
+  "id": "world-road-packed",
+  "image": "textures/images/sample.png",
+  "rect": [
+    64,
+    0,
+    16,
+    16
+  ]
+}

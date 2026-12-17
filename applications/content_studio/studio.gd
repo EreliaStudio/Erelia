@@ -6,14 +6,21 @@ const TextureEditor = preload("res://applications/content_studio/texture_editor.
 const VoxelEditor = preload("res://applications/content_studio/voxel_editor.gd")
 const TextureAsset = preload("res://shared/voxel/texture.gd")
 const PrefabEditor = preload("res://applications/content_studio/prefab_editor.gd")
+const RoomEditor = preload("res://applications/content_studio/dungeon_room_editor.gd")
 const BiomeEditor = preload("res://applications/content_studio/biome_editor.gd")
 const WorldEditor = preload("res://applications/content_studio/world_editor.gd")
 const WorldGeneration = preload("res://applications/content_studio/world_generation.gd")
 
+const OctotileEditor = preload("res://applications/content_studio/octotile_editor.gd")
+const DungeonDefinitionEditor = preload("res://applications/content_studio/dungeon_definition_editor.gd")
+
+var _octotile_editor := OctotileEditor.new()
+var _dungeon_editor := DungeonDefinitionEditor.new()
 var _world_editor := WorldEditor.new()
 var _world_generation := WorldGeneration.new()
 var _biome_editor := BiomeEditor.new()
 var _prefab_editor := PrefabEditor.new()
+var _room_editor := RoomEditor.new()
 var _shape_editor := ShapeEditor.new()
 var _texture_editor := TextureEditor.new()
 var _voxel_editor := VoxelEditor.new()
@@ -57,6 +64,11 @@ func _ready() -> void:
 		tabs.add_child(editor)
 	_world_generation.configure(_status)
 	tabs.add_child(_world_generation)
+	_room_editor.configure(_status, _ask)
+	tabs.add_child(_room_editor)
+	for editor in [_octotile_editor, _dungeon_editor]:
+		editor.configure(_status, _ask)
+		tabs.add_child(editor)
 	tabs.tab_changed.connect(_refresh_dependencies)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status)
@@ -84,12 +96,12 @@ func _choose_workspace(create: bool) -> void:
 
 func _workspace_selected(path: String) -> void:
 	if _creating:
-		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms"]:
+		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles"]:
 			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
 		var names: Array[String] = ["servers/official.json"]
-		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms"]:
+		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles"]:
 			for filename in DirAccess.get_files_at("res://content/" + folder):
 				if filename.ends_with(".json"):
 					names.append(folder + "/" + filename)
@@ -114,7 +126,7 @@ func _workspace_selected(path: String) -> void:
 
 
 func _guard(action: Callable) -> void:
-	if _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty():
+	if _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty() or _room_editor.is_dirty() or _octotile_editor.is_dirty() or _dungeon_editor.is_dirty():
 		_ask("Discard unsaved configuration changes?", action)
 	else:
 		action.call()
@@ -146,6 +158,9 @@ func _open_workspace(path: String) -> void:
 	_prefab_editor.open_workspace(path)
 	_biome_editor.open_workspace(path)
 	_world_generation.open_workspace(path)
+	_room_editor.open_workspace(path)
+	_octotile_editor.open_workspace(path)
+	_dungeon_editor.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."
 
 
@@ -158,3 +173,5 @@ func _refresh_dependencies(index: int) -> void:
 		_biome_editor.refresh_dependencies()
 	if index == 6:
 		_world_generation.refresh_templates()
+	if index == 7:
+		_room_editor.refresh_dependencies()

@@ -21,7 +21,7 @@ func _run() -> void:
 	var shapes := studio._shape_editor
 	var textures := studio._texture_editor
 	var voxels := studio._voxel_editor
-	if shapes.files.item_count != 4 or textures.files.item_count != 4 or voxels.files.item_count != 12:
+	if shapes.files.item_count != 4 or textures.files.item_count != 6 or voxels.files.item_count != 14:
 		_fail("sample workspace")
 		return
 	for id in ["cube", "slab", "slope", "stair"]:
@@ -75,7 +75,7 @@ func _run() -> void:
 		return
 	shapes.load_asset("slope.json")
 	var atlas := TextureAsset.load_image(workspace.path_join("textures/images/sample.png"))
-	if atlas == null or atlas.get_size() != Vector2i(64, 16):
+	if atlas == null or atlas.get_size() != Vector2i(96, 16):
 		_fail("PNG atlas")
 		return
 	textures.new_asset()
@@ -96,7 +96,7 @@ func _run() -> void:
 		_fail("texture save")
 		return
 	var invalid_texture := textures.data.duplicate(true)
-	invalid_texture["rect"] = [60, 0, 16, 16]
+	invalid_texture["rect"] = [92, 0, 16, 16]
 	if TextureAsset.validate(workspace, invalid_texture).is_empty():
 		_fail("invalid region accepted")
 		return

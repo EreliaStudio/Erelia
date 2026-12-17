@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "corridor-stone",
+  "type": "corridor",
+  "materials": {
+    "floor": "voxels/wood-block.json",
+    "wall": "voxels/stone-block.json",
+    "ceiling": "voxels/stone-block.json",
+    "rim": "voxels/wood-block.json"
+  },
+  "quadrants": {
+    "closed-closed": [
+      "prefabs/ot-c-s-q-0.json"
+    ],
+    "door-closed": [
+      "prefabs/ot-c-s-q-1.json"
+    ],
+    "closed-door": [
+      "prefabs/ot-c-s-q-2.json"
+    ],
+    "door-door": [
+      "prefabs/ot-c-s-q-3.json"
+    ]
+  },
+  "octants": {
+    "shaft-bottom": [
+      "prefabs/ot-c-s-o-0.json"
+    ],
+    "shaft-top": [
+      "prefabs/ot-c-s-o-1.json"
+    ],
+    "bottom-door-closed-open": [
+      "prefabs/ot-c-s-o-2.json"
+    ],
+    "top-door-closed-open": [
+      "prefabs/ot-c-s-o-3.json"
+    ]
+  }
+}

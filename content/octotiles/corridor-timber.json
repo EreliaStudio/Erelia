@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "corridor-timber",
+  "type": "corridor",
+  "materials": {
+    "floor": "voxels/stone-block.json",
+    "wall": "voxels/wood-block.json",
+    "ceiling": "voxels/stone-block.json",
+    "rim": "voxels/wood-block.json"
+  },
+  "quadrants": {
+    "closed-closed": [
+      "prefabs/ot-c-t-q-0.json"
+    ],
+    "door-closed": [
+      "prefabs/ot-c-t-q-1.json"
+    ],
+    "closed-door": [
+      "prefabs/ot-c-t-q-2.json"
+    ],
+    "door-door": [
+      "prefabs/ot-c-t-q-3.json"
+    ]
+  },
+  "octants": {
+    "shaft-bottom": [
+      "prefabs/ot-c-t-o-0.json"
+    ],
+    "shaft-top": [
+      "prefabs/ot-c-t-o-1.json"
+    ],
+    "bottom-door-closed-open": [
+      "prefabs/ot-c-t-o-2.json"
+    ],
+    "top-door-closed-open": [
+      "prefabs/ot-c-t-o-3.json"
+    ]
+  }
+}
