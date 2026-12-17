@@ -40,6 +40,9 @@ var _peak_bytes := 0
 var _peak_service_us := 0
 var _peak_probe_us := 0
 var _peak_snapshot_us := 0
+var _service_samples := PackedInt32Array()
+var _service_sample_cursor := 0
+var _service_over_budget := 0
 
 func attach_region(id: String, store: RefCounted) -> void:
 	if _regions.has(id):
@@ -50,6 +53,9 @@ func attach_region(id: String, store: RefCounted) -> void:
 func detach_region(id: String) -> void:
 	for request in _requests.keys():
 		if _requests[request].region == id:
+			cancel(request)
+	for request in _results.keys():
+		if _results[request].region == id:
 			cancel(request)
 	for key in _cache.keys():
 		if key[0] == id:
@@ -105,7 +111,13 @@ func _scope(region: String, from: Vector3, to: Vector3) -> Array[Vector3i]:
 		for z in range(low.z, high.z + 1):
 			for x in range(low.x, high.x + 1):
 				result.append(Vector3i(x, y, z))
+	var core_low := a.min(b)
+	var core_high := a.max(b)
 	result.sort_custom(func(c: Vector3i, d: Vector3i) -> bool:
+		var c_core := c == c.clamp(core_low, core_high)
+		var d_core := d == d.clamp(core_low, core_high)
+		if c_core != d_core:
+			return c_core
 		var dc := (c - a).length_squared()
 		var dd := (d - a).length_squared()
 		return dc < dd or (dc == dd and c < d))
@@ -159,7 +171,11 @@ func request_path(region: String, profile: Profile, from: Vector3, to: Vector3, 
 	# At most one outstanding request/result per owner. A displaced goal
 	# cancels the previous generation; no per-tick path request required.
 	if _owners.has(entity):
-		cancel(_owners[entity])
+		var old: int = _owners[entity]
+		var existing: Dictionary = _requests.get(old, {})
+		if not existing.is_empty() and existing.region == region and existing.generation == generation and existing.profile.key() == profile.key() and existing.from.distance_to(from) <= 0.1 and existing.to.distance_to(to) <= 0.1:
+			return old
+		cancel(old)
 	if _requests.size() + _results.size() >= MAX_REQUESTS:
 		return -1
 	var scope := _scope(region, from, to)
@@ -169,7 +185,7 @@ func request_path(region: String, profile: Profile, from: Vector3, to: Vector3, 
 			interest[neighbor] = true
 	_serial += 1
 	var physical := Profile.new(profile.radius, profile.height, profile.step_height, profile.floor_normal)
-	var request := {"id": _serial, "region": region, "life": _regions[region].lifetime, "profile": physical, "from": from, "to": to, "entity": entity, "generation": generation, "scope": scope, "interest": interest, "deadline": Time.get_ticks_msec() + REQUEST_MS}
+	var request := {"id": _serial, "region": region, "life": _regions[region].lifetime, "profile": physical, "from": from, "to": to, "entity": entity, "generation": generation, "scope": scope, "interest": interest, "deadline": Time.get_ticks_msec() + REQUEST_MS, "searched_count": 0}
 	_requests[_serial] = request
 	_owners[entity] = _serial
 	if _interest_count() > MAX_INTEREST:
@@ -280,13 +296,13 @@ func _dispatch_search(request: Dictionary, tiles: Array, tokens: Dictionary) -> 
 	var out: Array = []
 	_output = out
 	var full := _extent(request.region) + Vector3i.ONE
-	var complete: bool = request.scope.size() == full.x * full.y * full.z
+	var complete: bool = tiles.size() == full.x * full.y * full.z
 	var from: Vector3 = request.from
 	var to: Vector3 = request.to
 	var tile_tokens := {}
 	for tile in tiles:
 		tile_tokens[tile.coordinate] = tile.stamps
-	_job = {"kind": "search", "request": request, "stamps": tokens, "tile_tokens": tile_tokens}
+	_job = {"kind": "search", "request": request, "stamps": tokens, "tile_tokens": tile_tokens, "tile_count": tiles.size()}
 	_worker = WorkerThreadPool.add_task(func() -> void: out.append(Search.run(tiles, from, to, complete)), false, "Navigation bounded path")
 	_searches += 1
 
@@ -301,6 +317,8 @@ func _service(deadline: int) -> void:
 		var request: Dictionary = _job.request
 		if not _requests.has(request.id) or not _valid(request.region, request.life, _job.stamps):
 			_stale += 1
+			if _requests.has(request.id):
+				request.searched_count = 0
 			_job.clear()
 			_output.clear()
 			return
@@ -311,7 +329,11 @@ func _service(deadline: int) -> void:
 			for coordinate in data.get("used_tiles", []):
 				tokens.merge(_job.tile_tokens[coordinate], true)
 			data.tokens = tokens if not tokens.is_empty() else _job.stamps
-			_finish(request, data)
+			request.searched_count = _job.tile_count
+			if data.status == "ready" or _job.tile_count == request.scope.size():
+				_finish(request, data)
+			else:
+				request.last_partial = data
 			_job.clear()
 			return
 		if data.has("error"):
@@ -350,35 +372,69 @@ func _service(deadline: int) -> void:
 		_cursor = (_cursor + 1) % ids.size()
 		var request: Dictionary = _requests[id]
 		if Time.get_ticks_msec() >= request.deadline:
-			_finish(request, {"status": "waiting", "reason": "deadline", "points": PackedVector3Array()})
+			var partial: Dictionary = request.get("last_partial", {})
+			if partial.get("status") == "partial" and _valid(request.region, request.life, partial.get("tokens", {})):
+				_finish(request, partial)
+			else:
+				_finish(request, {"status": "waiting", "reason": "deadline", "points": PackedVector3Array()})
 			return
 		var tiles: Array = []
 		var tokens := {}
+		var first_missing: Variant = null
+		var missing_stamps := {}
 		for coordinate in request.scope:
+			if Time.get_ticks_usec() >= deadline:
+				return
 			var key := _key(request.region, request.profile.key(), coordinate)
 			if _cache.has(key) and not _valid(request.region, request.life, _cache[key].tile.stamps):
 				_evict(key)
+				request.searched_count = 0
 			if not _cache.has(key):
-				var stamps := _stamps(request.region, coordinate)
-				if not stamps.is_empty() and _dispatch_build(request, coordinate, stamps):
-					return
-				break
+				if first_missing == null:
+					var stamps := _stamps(request.region, coordinate)
+					if not stamps.is_empty():
+						first_missing = coordinate
+						missing_stamps = stamps
+				continue
 			var cached: Dictionary = _cache[key]
 			cached.used = Time.get_ticks_usec()
 			tiles.append(cached.tile)
 			tokens.merge(cached.tile.stamps, true)
 			_hits += 1
-		if tiles.size() == request.scope.size():
+		# Search as soon as both endpoint tiles are present. A failed
+		# partial-scope query only retries after a new tile or invalidation.
+		var from_tile := Chunk.coordinate(request.from - Vector3(0, 0.05, 0)).clamp(Vector3i.ZERO, _extent(request.region))
+		var to_tile := Chunk.coordinate(request.to - Vector3(0, 0.05, 0)).clamp(Vector3i.ZERO, _extent(request.region))
+		var endpoints := false
+		var source_ready := false
+		var target_ready := false
+		for tile in tiles:
+			source_ready = source_ready or tile.coordinate == from_tile
+			target_ready = target_ready or tile.coordinate == to_tile
+		endpoints = source_ready and target_ready
+		if tiles.size() == request.scope.size() or (endpoints and tiles.size() > request.searched_count):
 			_dispatch_search(request, tiles, tokens)
+			return
+		if first_missing != null and _dispatch_build(request, first_missing, missing_stamps):
 			return
 
 func service(deadline_usec: int) -> void:
 	var started := Time.get_ticks_usec()
 	_service(deadline_usec)
-	_peak_service_us = maxi(_peak_service_us, Time.get_ticks_usec() - started)
+	var duration := Time.get_ticks_usec() - started
+	_peak_service_us = maxi(_peak_service_us, duration)
+	if duration > deadline_usec - started:
+		_service_over_budget += 1
+	if _service_samples.size() < 2048:
+		_service_samples.append(duration)
+	else:
+		_service_samples[_service_sample_cursor] = duration
+		_service_sample_cursor = (_service_sample_cursor + 1) % 2048
 
 func stats() -> Dictionary:
-	return {"queued": _requests.size(), "results": _results.size(), "tiles": _cache.size(), "accounted_cache_bytes": _bytes, "peak_cache_bytes": _peak_bytes, "peak_requests": _peak_requests, "in_flight": int(_worker >= 0 or _builder != null), "stale": _stale, "builds": _builds, "searches": _searches, "hits": _hits, "peak_service_us": _peak_service_us, "peak_probe_us": _peak_probe_us, "peak_snapshot_us": _peak_snapshot_us}
+	var samples := _service_samples.duplicate()
+	samples.sort()
+	return {"service_p95_us": samples[mini(samples.size() - 1, floori(samples.size() * 0.95))] if not samples.is_empty() else 0, "service_p99_us": samples[mini(samples.size() - 1, floori(samples.size() * 0.99))] if not samples.is_empty() else 0, "service_over_budget": _service_over_budget, "queued": _requests.size(), "results": _results.size(), "tiles": _cache.size(), "accounted_cache_bytes": _bytes, "peak_cache_bytes": _peak_bytes, "peak_requests": _peak_requests, "in_flight": int(_worker >= 0 or _builder != null), "stale": _stale, "builds": _builds, "searches": _searches, "hits": _hits, "peak_service_us": _peak_service_us, "peak_probe_us": _peak_probe_us, "peak_snapshot_us": _peak_snapshot_us}
 
 func close() -> void:
 	_closed = true
