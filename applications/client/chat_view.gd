@@ -5,6 +5,7 @@ const Connection = preload("res://applications/client/connection.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const Protocol = preload("res://shared/protocol.gd")
 const Exploration = preload("res://applications/client/exploration_view.gd")
+const PartyPanel = preload("res://applications/client/party_panel.gd")
 const WorldPanel = preload("res://applications/client/world_panel.gd")
 
 var _connection := Connection.new()
@@ -30,6 +31,7 @@ var _identity := ""
 var _world_panel := WorldPanel.new()
 var _exploration := Exploration.new()
 var _tabs := TabContainer.new()
+var _party := PartyPanel.new()
 var _exploration_id := ""
 
 
@@ -76,6 +78,9 @@ func _ready() -> void:
 	body.add_child(logs)
 	_add_log(logs, "GLOBAL CHAT", _chat, 3.0)
 	_add_log(logs, "CONSOLE", _console, 1.0)
+	_party.name = "Party"
+	_party.configure(_connection)
+	_tabs.add_child(_party)
 	var entry := HBoxContainer.new()
 	layout.add_child(entry)
 	_input.placeholder_text = "Enter a message or /command"
@@ -220,6 +225,8 @@ func _on_message(message: Dictionary) -> void:
 				_send.disabled = false
 				_append(_console, "Assigned identity: " + _identity)
 				_exploration_id = _exploration.enter(_identity)
+			"party.changed":
+				_party.apply(data)
 			"players.changed":
 				_status.text = "Connected as %s | %d online" % [_identity, data["players"].size()]
 			"world.catalog", "world.changed", "world.presence":

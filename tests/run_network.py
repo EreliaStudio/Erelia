@@ -136,7 +136,7 @@ with tempfile.TemporaryDirectory() as temp:
         env["TEST_SERVER_A"] = a["server_id"]
         env["TEST_SERVER_B"] = b["server_id"]
         authority = start(account_cmd + ["serve"], "account", "ACCOUNT_READY")
-        for index in range(3):
+        for index in range(5 if squads_only else 3):
             data = {"email": f"player{index}@example.test", "password": password}
             registered = post("/register", data)
             env[f"TEST_SESSION_{index}"] = registered["session"]
@@ -169,7 +169,7 @@ with tempfile.TemporaryDirectory() as temp:
         post("/ticket", {"server_id": a["server_id"]}, revoked, 401)
         post("/redeem", dict(redeem, ticket=unused), a["server_secret"], 403)
         with sqlite3.connect(db) as conn:
-            assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
+            assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == (5 if squads_only else 3)
             assert conn.execute("SELECT COUNT(*) FROM accounts WHERE password=?", (password,)).fetchone()[0] == 0
         print("ACCOUNT_API_TESTS_PASSED")
         if not visual and not town_only and not portal_only and not squads_only:
@@ -228,6 +228,8 @@ with tempfile.TemporaryDirectory() as temp:
                 server_a = server
         if squads_only:
             check_script("tests/squad_network_test.gd", "SQUAD_NETWORK_TEST_PASSED", env, graphical=visual)
+            check_script("tests/party_registry_test.gd", "PARTY_REGISTRY_PASSED", env)
+            check_script("tests/party_network_test.gd", "PARTY_NETWORK_PASSED", env)
             sys.exit(0)
         if hosting_only and not visual:
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env)
