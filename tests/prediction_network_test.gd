@@ -101,6 +101,8 @@ func _wait(condition: Callable, timeout_ms: int) -> bool:
 func _peer_ready(i: int) -> bool:
 	var peer := peers[i]
 	var view := views[i]
+	if OS.get_environment("TEST_PERF_SQUADS") == "1" and view._squad_slots.size() != 3:
+		return false
 	return peer["ready"] and peer["chunks"].size() >= peer["expected_chunks"] and view._dirty_chunks.is_empty() and view._ready_to_move and view._region_known(view._position)
 
 

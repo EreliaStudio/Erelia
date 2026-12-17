@@ -18,6 +18,7 @@ var _retry_at: Dictionary = {}
 # Dirty revisions invalidate any worker result whose neighbor data changed.
 var _dirty: Dictionary = {}
 var _revision := 0
+var _nav_serial := 0
 var _mesher: Geometry
 var _mesh_task := -1
 var _mesh_output: Array[Dictionary] = []
@@ -244,7 +245,8 @@ func _publish(coordinate: Vector3i, bytes: PackedByteArray, wire: String, faces:
 		PhysicsServer3D.body_add_shape(body, shape.get_rid())
 		PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis.IDENTITY, Vector3(coordinate * Chunk.SIDE)))
 		PhysicsServer3D.body_set_space(body, physics.space)
-	chunks[coordinate] = {"bytes": bytes, "wire": wire, "body": body, "shape": shape, "empty": Chunk.is_empty(bytes)}
+	_nav_serial += 1
+	chunks[coordinate] = {"bytes": bytes, "wire": wire, "body": body, "shape": shape, "empty": Chunk.is_empty(bytes), "nav_stamp": _nav_serial}
 
 
 func _unload(coordinate: Vector3i) -> void:
@@ -282,6 +284,21 @@ func dirty_count() -> int:
 
 func is_ready(coordinate: Vector3i) -> bool:
 	return chunks.has(coordinate) and not _dirty.has(coordinate)
+
+
+# A stamp is assigned on every collision publication (including empty chunks).
+# Unloaded/dirty geometry is never considered a valid navigation input.
+func nav_stamp(coordinate: Vector3i) -> int:
+	if not is_ready(coordinate):
+		return -1
+	return int(chunks[coordinate].get("nav_stamp", -1))
+
+
+func nav_faces(coordinate: Vector3i) -> PackedVector3Array:
+	if not is_ready(coordinate):
+		return PackedVector3Array()
+	var shape: ConcavePolygonShape3D = chunks[coordinate]["shape"]
+	return shape.get_faces() if shape != null else PackedVector3Array()
 
 
 func _mark(coordinate: Vector3i) -> void:

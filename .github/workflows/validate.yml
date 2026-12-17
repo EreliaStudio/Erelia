@@ -219,6 +219,20 @@ jobs:
           timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_clearance_test.gd 2>&1 | tee navigation-clearance.log
           grep -q '^NAVIGATION_CLEARANCE_PASSED$' navigation-clearance.log
           if grep -E "SCRIPT ERROR|Parse Error" navigation-clearance.log; then exit 1; fi
+      - name: Test streamed navigation, cache and lifetime invalidation
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/navigation_stream_test.gd 2>&1 | tee navigation-stream.log
+          grep -q '^NAVIGATION_STREAM_PASSED$' navigation-stream.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-stream.log; then exit 1; fi
+      - name: Test stacked navigation and XYZ chunk seams
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 75s "$GODOT" --headless --script tests/navigation_multilevel_test.gd 2>&1 | tee navigation-multilevel.log
+          grep -q '^NAVIGATION_MULTILEVEL_PASSED$' navigation-multilevel.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-multilevel.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |
@@ -230,6 +244,9 @@ jobs:
         run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6
       - name: Smoke-test real movement prediction with TCP delay and jitter
         run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6 --prediction-rtt-ms 50 --jitter-ms 5
+      - name: Run three-Hero squad network scenario
+        timeout-minutes: 3
+        run: python3 tests/run_network.py "$GODOT" --squads-only
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Assert no automatic evidence images
