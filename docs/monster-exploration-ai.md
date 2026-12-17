@@ -48,3 +48,23 @@ shared locomotion tests cover detours, loaded geometry and bounded requests.
 Full capacity qualification, integrated squad transfer (ERE-53), exact
 two-client evidence and 60 Hz measurements must not be inferred from these
 focused tests alone; see ERE-57 for the integrated qualification matrix.
+
+### Local verification
+
+Godot 4.5.1 (f62fdbde1): focused monster fixture (including dirty
+collision and retained target), shared motor fixture, squad and party
+network tests, and a graphical two-client native animation scenario passed.
+The latter drives ordinary client movement and verifies the same moving
+monster's native animation on both clients. Reproduce with
+`python tests/run_network.py "$GODOT" --monsters-only`, or under a graphical
+display with `ERELIA_MONSTER_CAPTURE=1 ... --monsters-only --visual`.
+The capture is produced by Godot, not a synthetic renderer.
+
+Preliminary local 10-player / 30-Hero / 1-monster flat, clustered
+10-second smoke (no RTT/jitter): minimum 59.984 Hz, worst tick-work
+p99 14.492 ms, two overruns, peak monster work 2.456 ms. The nominal
+frequency held, but the 10 ms p99 target did **not** pass. There were
+no completed graph searches. See `monster-load-smoke-evidence.json`.
+This is not representative many-monster qualification. ERE-57 still
+requires generated terrain, distributed actors, multiple monsters,
+matched baseline, RTT/jitter and endurance.

@@ -54,8 +54,8 @@ func _eligible(hero: Entity) -> bool:
 func can_see(hero: Entity) -> bool:
 	if not _eligible(hero):
 		return false
-	var from := _actor.position + Vector3.UP * _actor.motion.navigation_profile().height * 0.85
-	var to := hero.position + Vector3.UP * hero.motion.navigation_profile().height * 0.65
+	var from := _actor.position + Vector3.UP * _actor.motion.capsule_height() * 0.85
+	var to := hero.position + Vector3.UP * hero.motion.capsule_height() * 0.65
 	var delta := to - from
 	if delta.length_squared() > pow(float(_config.vision_distance), 2):
 		return false

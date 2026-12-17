@@ -120,6 +120,16 @@ func _run() -> void:
 	if not controller.can_see(hero) or controller.can_see(rear) or controller.can_see(hidden):
 		_finish("FOV or authoritative wall LOS")
 		return
+	store._dirty[Vector3i.ZERO] = true
+	if controller.can_see(hero):
+		_finish("dirty/unknown collision must occlude")
+		return
+	store._dirty.erase(Vector3i.ZERO)
+	hero.world_id = "other-world"
+	if controller.can_see(hero):
+		_finish("wrong World visible")
+		return
+	hero.world_id = "world"
 	var heroes: Array[Entity] = [rear, hidden, hero]
 	var home := monster.position
 	for i in range(240):
@@ -134,6 +144,20 @@ func _run() -> void:
 	if controller.target != hero or monster.position.distance_to(hero.position) > 1.6 or monster.position.distance_to(home) < 1.0:
 		_finish("chase failed %s state %s" % [monster.position, controller.state])
 		return
+	# A second visible Hero may be closer, but must not steal a retained target.
+	var rival := _hero("rival", monster.position + Vector3(0.1, 0.04, 0.75))
+	if rival == null:
+		_finish("rival placement")
+		return
+	heroes.append(rival)
+	for i in range(24):
+		await _next()
+		controller.step(heroes, tick)
+		if controller.target != hero:
+			_finish("target thrashing")
+			return
+	registry.remove(rival.id)
+	heroes.erase(rival)
 	# A target outside the current World cannot be retained even between decisions.
 	hero.world_id = "other-world"
 	for i in range(240):
@@ -144,7 +168,7 @@ func _run() -> void:
 			return
 		if monster.position.distance_to(home) < 0.7:
 			break
-	if monster.position.distance_to(home) > 0.7 or controller.decisions > 42:
+	if monster.position.distance_to(home) > 0.7 or controller.decisions > 45:
 		_finish("home return or decision budget")
 		return
 	_finish()

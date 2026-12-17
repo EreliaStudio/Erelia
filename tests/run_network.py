@@ -14,11 +14,12 @@ import urllib.request
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
 creatures_only = "--creatures-only" in sys.argv[2:]
-squads_only = "--squads-only" in sys.argv[2:]
+squads_only = "--squads-only" in sys.argv[2:] or "--monsters-only" in sys.argv[2:]
+monsters_only = "--monsters-only" in sys.argv[2:]
 town_only = "--town-only" in sys.argv[2:]
 hosting_only = "--hosting-only" in sys.argv[2:]
 portal_only = "--portal-only" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only", "--creatures-only", "--squads-only")] or [godot, "--headless", "--", "--server"]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only", "--creatures-only", "--squads-only", "--monsters-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -39,9 +40,10 @@ def wait_for(process, path, marker, seconds=20):
 def check_script(script, marker, env, graphical=False):
     command = [godot] + ([] if graphical else ["--headless"]) + ["--script", script]
     if graphical:
-        if town_only or portal_only:
+        if town_only or portal_only or monsters_only:
             command[1:1] = ["--max-fps", "30", "--audio-driver", "Dummy"]
-        command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
+        if not os.environ.get("DISPLAY"):
+            command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     timeout = 90
     if script == "tests/world_network_test.gd":
         timeout = 600
@@ -227,6 +229,9 @@ with tempfile.TemporaryDirectory() as temp:
             if key == "A":
                 server_a = server
         if squads_only:
+            check_script("tests/monster_network_test.gd", "MONSTER_NETWORK_PASSED", env, graphical=visual)
+            if monsters_only:
+                sys.exit(0)
             check_script("tests/squad_network_test.gd", "SQUAD_NETWORK_TEST_PASSED", env, graphical=visual)
             check_script("tests/party_registry_test.gd", "PARTY_REGISTRY_PASSED", env)
             check_script("tests/party_network_test.gd", "PARTY_NETWORK_PASSED", env)

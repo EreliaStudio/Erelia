@@ -303,7 +303,7 @@ func _avoid(intent: Vector2) -> Vector2:
 		delta.y = 0
 		if delta.length_squared() > 2.7:
 			continue
-		var radius := _profile.radius + (other.motion.navigation_profile().radius if other.motion != null else _profile.radius)
+		var radius := _profile.radius + (other.motion.capsule_radius() if other.motion != null else _profile.radius)
 		if delta.length_squared() < pow(radius + 0.12, 2) and advance.dot(delta) > 0:
 			# Allow actors already overlapping to separate rather than push.
 			return Vector2.ZERO
