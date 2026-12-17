@@ -329,6 +329,9 @@ func _travel(config: Dictionary) -> bool:
 	var stream := Stream.new()
 	var session := Session.new(WebSocketPeer.new())
 	session.account_id = "test"
+	# This direct server fixture bypasses authentication; explicitly model
+	# the authenticated state required by the production entry boundary.
+	session.opened = true
 	var send := func(_session: RefCounted, _message: Dictionary) -> void: pass
 	if not stream.configure(ROOT).is_empty():
 		return false

@@ -5,6 +5,8 @@ const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Motion = preload("res://applications/server/world/character_motion.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
+const Registry = preload("res://applications/server/world/entity_registry.gd")
+const Definition = preload("res://shared/entities/entity_definition.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Shape = preload("res://shared/voxel/shape.gd")
 const JsonFile = preload("res://shared/content_json.gd")
@@ -156,7 +158,9 @@ func _run() -> void:
 	if peak < initial + 0.6 or absf(_motion.position.y - initial) > 0.12:
 		_fail("jump and landing")
 		return
-	var observer := Observer.new()
+	var registry := Registry.new()
+	var entity := registry.spawn(Definition.new("hero", Definition.HERO, "hero", "Hero"), "test", Vector3(8.5, 1.05, 8.5), "course-account", _store)
+	var observer := Observer.new(entity)
 	observer.reset("test", Vector3(8.5, 1.05, 8.5), _store)
 	observer.motion.position = Vector3(15.6, 1.03, 5.5)
 	observer.ready = true
@@ -167,10 +171,10 @@ func _run() -> void:
 		if not observer.ready:
 			break
 	if observer.ready or observer.position.distance_to(Vector3(8.5, 1.05, 8.5)) > 0.1:
-		observer.close()
+		registry.close()
 		_fail("void respawn")
 		return
-	observer.close()
+	registry.close()
 	if DisplayServer.get_name() != "headless":
 		if not await _capture([slope_position, stair_position, slab_position]):
 			return

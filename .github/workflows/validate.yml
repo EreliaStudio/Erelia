@@ -19,6 +19,33 @@ permissions:
 env:
   GODOT_VERSION: 4.5.1
 jobs:
+  creature-evidence:
+    name: Requested creature evidence (ERE-35–38)
+    if: github.event_name == 'pull_request' && (github.head_ref == 'dev/ere-35-38-creatures' || github.head_ref == 'delivery/v0.0.14-auth')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Install GIF encoder
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Capture actual animated client and Creatures editor
+        run: |
+          set -o pipefail
+          python3 tests/run_network.py "$GODOT" --creatures-only --visual
+          xvfb-run -a -s "-screen 0 1280x800x24" "$GODOT" --audio-driver Dummy --script tests/creature_studio_capture.gd
+          ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 9 -i build/evidence/creature-motion-%03d.png -filter_complex "fps=9,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 build/evidence/creature-motion.gif
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 1
+          name: Erelia-Creatures-Visual-Evidence
+          path: |
+            build/evidence/exploration-*.png
+            build/evidence/creature-motion.gif
+            build/evidence/creature-motion-*.png
+            build/evidence/creature-studio.png
+          if-no-files-found: warn
   hosting:
     name: Authentication and local hosting
     runs-on: ubuntu-latest
@@ -172,10 +199,17 @@ jobs:
           "$GODOT" --headless --script tests/city_commands_test.gd 2>&1 | tee city-commands.log
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
-      - name: Test async collision invalidation, diagnostics and input budgets
+      - name: Test native creature import, animation and visibility
         run: |
           set -o pipefail
-          "$GODOT" --headless --script tests/performance_regression_test.gd 2>&1 | tee performance-regression.log
+          timeout --kill-after=5s 45s "$GODOT" --headless --script tests/creature_test.gd 2>&1 | tee creatures.log
+          grep -q CREATURE_TEST_PASSED creatures.log
+          if grep -E 'SCRIPT ERROR|Parse Error' creatures.log; then exit 1; fi
+      - name: Test async collision invalidation, diagnostics and input budgets
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 120s "$GODOT" --headless --script tests/performance_regression_test.gd 2>&1 | tee performance-regression.log
           grep -q PERFORMANCE_REGRESSION_PASSED performance-regression.log
           if grep -E "SCRIPT ERROR|Parse Error" performance-regression.log; then exit 1; fi
       - name: Smoke-test authoritative tick rate and streaming with four active clients

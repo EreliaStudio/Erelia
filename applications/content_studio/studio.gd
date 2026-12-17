@@ -14,6 +14,9 @@ const WorldGeneration = preload("res://applications/content_studio/world_generat
 const OctotileEditor = preload("res://applications/content_studio/octotile_editor.gd")
 const DungeonDefinitionEditor = preload("res://applications/content_studio/dungeon_definition_editor.gd")
 
+const CreatureEditor = preload("res://applications/content_studio/creature_editor.gd")
+var _creature_editor := CreatureEditor.new()
+
 var _octotile_editor := OctotileEditor.new()
 var _dungeon_editor := DungeonDefinitionEditor.new()
 var _world_editor := WorldEditor.new()
@@ -43,7 +46,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	margin.add_child(layout)
 	var heading := Label.new()
-	heading.text = "ERELIA CONTENT STUDIO  |  0.0.11"
+	heading.text = "ERELIA CONTENT STUDIO  |  %s" % ProjectSettings.get_setting("application/config/version")
 	heading.add_theme_font_size_override("font_size", 24)
 	layout.add_child(heading)
 	var toolbar := HBoxContainer.new()
@@ -69,6 +72,7 @@ func _ready() -> void:
 	for editor in [_octotile_editor, _dungeon_editor]:
 		editor.configure(_status, _ask)
 		tabs.add_child(editor)
+	tabs.add_child(_creature_editor)
 	tabs.tab_changed.connect(_refresh_dependencies)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_status)
@@ -96,12 +100,12 @@ func _choose_workspace(create: bool) -> void:
 
 func _workspace_selected(path: String) -> void:
 	if _creating:
-		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles"]:
+		for folder in ["servers", "worlds", "shapes", "textures", "textures/images", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures"]:
 			if DirAccess.make_dir_recursive_absolute(path.path_join(folder)) not in [OK, ERR_ALREADY_EXISTS]:
 				_status.text = "Cannot create workspace directories."
 				return
 		var names: Array[String] = ["servers/official.json"]
-		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles"]:
+		for folder in ["worlds", "shapes", "textures", "voxels", "prefabs", "biomes", "cities", "dungeons", "rooms", "camps", "octotiles", "creatures"]:
 			for filename in DirAccess.get_files_at("res://content/" + folder):
 				if filename.ends_with(".json"):
 					names.append(folder + "/" + filename)
@@ -118,6 +122,18 @@ func _workspace_selected(path: String) -> void:
 			if source.has("error") or not JsonFile.write(path.path_join(name), source["data"], "  ", limit).is_empty():
 				_status.text = "Cannot create sample workspace."
 				return
+		for filename in DirAccess.get_files_at("res://content/creatures"):
+			if filename.get_extension() in ["glb", "gltf"] or filename.ends_with(".gltf.txt"):
+				var source := FileAccess.open("res://content/creatures/" + filename, FileAccess.READ)
+				var destination := path.path_join("creatures/" + filename)
+				if source == null or FileAccess.file_exists(destination):
+					_status.text = "Cannot copy creature asset."
+					return
+				var target := FileAccess.open(destination, FileAccess.WRITE)
+				if target == null:
+					_status.text = "Cannot write creature asset."
+					return
+				target.store_buffer(source.get_buffer(source.get_length()))
 		var image := TextureAsset.load_image("res://content/textures/images/sample.png")
 		if image == null or image.save_png(path.path_join("textures/images/sample.png")) != OK:
 			_status.text = "Cannot copy sample atlas."
@@ -126,7 +142,7 @@ func _workspace_selected(path: String) -> void:
 
 
 func _guard(action: Callable) -> void:
-	if _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty() or _room_editor.is_dirty() or _octotile_editor.is_dirty() or _dungeon_editor.is_dirty():
+	if _creature_editor.is_dirty() or _world_editor.is_dirty() or _shape_editor.is_dirty() or _texture_editor.is_dirty() or _voxel_editor.is_dirty() or _prefab_editor.is_dirty() or _biome_editor.is_dirty() or _room_editor.is_dirty() or _octotile_editor.is_dirty() or _dungeon_editor.is_dirty():
 		_ask("Discard unsaved configuration changes?", action)
 	else:
 		action.call()
@@ -161,6 +177,7 @@ func _open_workspace(path: String) -> void:
 	_room_editor.open_workspace(path)
 	_octotile_editor.open_workspace(path)
 	_dungeon_editor.open_workspace(path)
+	_creature_editor.open_workspace(path)
 	_status.text = "Bundled example — create a workspace to edit." if path.begins_with("res://") else "Workspace opened."
 
 
