@@ -145,3 +145,11 @@ zero active overruns, and maximum settled divergence 0.000389 m. This is a
 short headless development run, not a graphics benchmark or matched baseline.
 The graphical X server cannot open a socket locally; a targeted PR evidence
 job is configured for the requested native game/Studio captures and movement GIF.
+
+To test a customized Hero in a packaged client, create a Content Studio
+workspace, select the `hero` profile, adjust the model proportions or import a
+replacement and save it under the same ID. Run
+`python tools/package_content.py --creature-workspace /path/to/workspace`
+after building the executables. Distribute that client package to all players;
+server packages are unchanged. This is a static content release, not live
+network transfer of arbitrary visual assets.

@@ -1,4 +1,5 @@
 """Install role-specific content alongside the exported executables."""
+import argparse
 import hashlib
 import json
 import pathlib
@@ -20,13 +21,13 @@ def inventory(root):
             for p in sorted(root.rglob("*")) if p.is_file() and p.name != "manifest.json"}
 
 
-def install(directory, role, folders):
+def install(directory, role, folders, creature_workspace=None):
     target = ROOT / "build" / directory / "content"
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
     for folder in folders:
-        source = SOURCE / folder
+        source = (creature_workspace / "creatures" if folder == "creatures" and creature_workspace else SOURCE / folder)
         if not source.is_dir():
             if folder in ("biomes", "prefabs", "cities", "dungeons", "rooms", "camps", "octotiles"):
                 continue
@@ -41,7 +42,14 @@ def install(directory, role, folders):
 
 
 if __name__ == "__main__":
-    install("client", "client", CLIENT)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--creature-workspace", type=pathlib.Path,
+                        help="Use the Creatures folder of a Content Studio workspace for the client package")
+    args = parser.parse_args()
+    if args.creature_workspace and not all((args.creature_workspace / "creatures" / (name + ".json")).is_file()
+                                           for name in ("hero", "npc", "monster")):
+        parser.error("Creature workspace must include hero, npc and monster definitions.")
+    install("client", "client", CLIENT, args.creature_workspace)
     install("server-windows", "server", SERVER)
     install("server-linux", "server", SERVER)
     for directory, role in (("client", "client"), ("server-windows", "server"), ("server-linux", "server")):
