@@ -11,6 +11,7 @@ const Protocol = preload("res://shared/protocol.gd")
 const Config = preload("res://shared/world_config.gd")
 const ChunkChecks = preload("res://tests/chunk_optimization_checks.gd")
 const PredictionChecks = preload("res://tests/movement_prediction_checks.gd")
+const EntityChecks = preload("res://tests/entity_lifecycle_checks.gd")
 
 var store := Store.new()
 
@@ -112,7 +113,12 @@ func _run() -> void:
 		return
 	var x := a.x * Chunk.SIDE + 8
 	var z := a.z * Chunk.SIDE + 8
-	var prediction_error := PredictionChecks.run(store, Vector3(x + 0.5, store.surface_at(x, z) + 0.04, z + 0.5))
+	var at := Vector3(x + 0.5, store.surface_at(x, z) + 0.04, z + 0.5)
+	var entity_error := EntityChecks.run(store, at)
+	if not entity_error.is_empty():
+		_fail(entity_error)
+		return
+	var prediction_error := PredictionChecks.run(store, at)
 	if not prediction_error.is_empty():
 		_fail(prediction_error)
 		return
