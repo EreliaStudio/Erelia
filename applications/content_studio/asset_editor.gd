@@ -1,5 +1,6 @@
 extends HBoxContainer
 
+const Dependencies = preload("res://applications/content_studio/dependency_validation.gd")
 const References = preload("res://applications/content_studio/asset_references.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
@@ -207,6 +208,10 @@ func save() -> void:
 	var path := directory.path_join(target)
 	if target != filename and FileAccess.file_exists(path):
 		status.text = "Asset ID already exists."
+		return
+	error = Dependencies.check(workspace, folder + "/" + target, payload(candidate))
+	if not error.is_empty():
+		status.text = error
 		return
 	error = JsonFile.write(path, payload(candidate), serialization_indent(), file_size_limit())
 	if not error.is_empty():
