@@ -18,6 +18,7 @@ var request_pending := false
 var preparing_exploration := false
 var deferred_requests: Array[Dictionary] = []
 var opened := false
+var party_view: Dictionary = {}
 var metrics_rx := 0
 var metrics_tx := 0
 var metrics_rx_messages := 0

@@ -332,7 +332,7 @@ func await_entry_slot(session: RefCounted, tree: SceneTree) -> bool:
 	return false
 
 
-func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null) -> String:
+func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null, active_mask: int = 7) -> String:
 	if _closing or not session.opened or session.account_id.is_empty():
 		return "not_exploring"
 	if not matches_content(revision):
@@ -352,11 +352,16 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 	var entity: RuntimeEntity
 	if _squad_enabled:
 		var positions: Array[Vector3] = [store.spawn(), store.spawn(), store.spawn()]
-		var squad := _entities.reserve_squad(_hero_definition, world.definition.id, positions, session.account_id, store)
+		var squad := _entities.reserve_squad(_hero_definition, world.definition.id, positions, session.account_id, store, active_mask)
 		if squad == null:
 			return "invalid_entity_spawn"
 		_squads[session] = squad
-		_squad_pending[session] = {"slot": 1, "candidate": 0, "deadline": 0}
+		var remaining: Array[int] = []
+		for slot in range(HeroSquad.SIZE):
+			if squad.is_active(slot) and slot != squad.controlled_slot:
+				remaining.append(slot)
+		if not remaining.is_empty():
+			_squad_pending[session] = {"remaining": remaining, "candidate": 0, "deadline": 0}
 		entity = _entities.get_entity(squad.controlled_id())
 	else:
 		entity = _entities.spawn(_hero_definition, world.definition.id, store.spawn(), session.account_id, store)
@@ -445,7 +450,7 @@ func select_hero(session: RefCounted, params: Dictionary) -> String:
 		return "invalid_control_target"
 	var slot := int(params["slot"])
 	var target := _entities.hero_at(session.account_id, slot)
-	if target == null or target.id != squad.hero_id(slot):
+	if target == null or target.id != squad.hero_id(slot) or not squad.is_active(slot):
 		return "invalid_control_target"
 	var error := observer.bind_controlled(target)
 	if not error.is_empty():
@@ -462,51 +467,168 @@ func select_hero(session: RefCounted, params: Dictionary) -> String:
 # Place one pending companion with bounded, physically validated candidates.
 # Spawn near the leader's real feet, not the topmost column (saved positions
 # may be inside a dungeon). Never expose a partly initialized squad.
+func _companion_candidate(origin: Vector3, index: int) -> Vector3:
+	var radius := 1
+	while index >= 8 * radius:
+		index -= 8 * radius
+		radius += 1
+	var offset: Vector2i
+	if index < 2 * radius:
+		offset = Vector2i(-radius + index, -radius)
+	elif index < 4 * radius:
+		offset = Vector2i(radius, -radius + index - 2 * radius)
+	elif index < 6 * radius:
+		offset = Vector2i(radius - (index - 4 * radius), radius)
+	else:
+		offset = Vector2i(-radius, radius - (index - 6 * radius))
+	return origin + Vector3(offset.x, 0.1, offset.y)
+
+
+func _place_companion(entity: RuntimeEntity, observer: Observer, store: Store, index: int, nearby: Array) -> bool:
+	var at := _companion_candidate(observer.position, index)
+	if not store.region_known(at):
+		return false
+	for other in nearby:
+		if other != entity and other.ready and other.position.distance_squared_to(at) < 0.64:
+			return false
+	if not entity.motion.place(at):
+		return false
+	for other in nearby:
+		if other != entity and other.ready and other.position.distance_squared_to(entity.position) < 0.64:
+			return false
+	entity.last_safe = entity.position
+	entity.ready = true
+	entity.facing = observer.controlled.facing
+	return true
+
+
 func _advance_squad_spawn(session: RefCounted, observer: Observer, store: Store) -> void:
 	var squad: HeroSquad = _squads[session]
 	var pending: Dictionary = _squad_pending[session]
-	var slot := int(pending["slot"])
+	var slot := int(pending["remaining"][0])
 	var entity := _entities.hero_at(squad.account_id, slot)
 	if entity == null:
 		return
 	if int(pending["candidate"]) == 0:
 		entity.motion.attach(store.physics.space)
+	var nearby := _entities.in_world(observer.world_id)
 	for _attempt in range(3):
 		var index := int(pending["candidate"])
 		pending["candidate"] = (index + 1) % 80
-		# Deterministic expanding candidate rings; exclude the leader cell.
-		var radius := 1
-		while index >= 8 * radius:
-			index -= 8 * radius
-			radius += 1
-		var offset: Vector2i
-		if index < 2 * radius:
-			offset = Vector2i(-radius + index, -radius)
-		elif index < 4 * radius:
-			offset = Vector2i(radius, -radius + index - 2 * radius)
-		elif index < 6 * radius:
-			offset = Vector2i(radius - (index - 4 * radius), radius)
-		else:
-			offset = Vector2i(-radius, radius - (index - 6 * radius))
-		var at := observer.position + Vector3(offset.x, 0.1, offset.y)
-		if not store.region_known(at):
+		if not _place_companion(entity, observer, store, index, nearby):
 			continue
-		var clear := true
-		for previous in range(slot):
-			var other := _entities.hero_at(squad.account_id, previous)
-			if other != null and other.ready and other.position.distance_squared_to(at) < 0.64:
-				clear = false
-				break
-		if not clear or not entity.motion.place(at):
-			continue
-		entity.last_safe = entity.position
-		entity.ready = true
-		entity.facing = observer.controlled.facing
-		pending["slot"] = slot + 1
+		pending["remaining"].pop_front()
 		pending["candidate"] = 0
-		if slot + 1 == HeroSquad.SIZE:
+		if pending["remaining"].is_empty():
 			_squad_pending.erase(session)
 		return
+
+
+# The capacity callback and physical mutation are synchronous on the
+# authoritative thread. No invitation acceptance can interleave them.
+func set_hero_active(session: RefCounted, params: Dictionary, permits: Callable) -> String:
+	if params.size() != 3 or not Movement.integer(params.get("slot"), 0, HeroSquad.SIZE - 1) or not params.get("active") is bool or not Movement.integer(params.get("revision"), 1, Movement.MAX_SEQUENCE):
+		return "invalid_arguments"
+	var squad: HeroSquad = _squads.get(session)
+	var observer: Observer = _observers.get(session)
+	if squad == null or observer == null or not session.opened or squad.account_id != session.account_id or _squad_pending.has(session) or not observer.ready or observer.portal_pending:
+		return "not_exploring"
+	if int(params.revision) != squad.revision:
+		return "stale_squad"
+	var slot := int(params.slot)
+	var active: bool = params.active
+	if slot == squad.controlled_slot:
+		return "controlled_hero_required"
+	if squad.is_active(slot) == active:
+		return ""
+	var entity := _entities.hero_at(squad.account_id, slot)
+	if entity == null or entity.id != squad.hero_id(slot) or entity.world_id != observer.world_id:
+		return "invalid_hero_slot"
+	var mask := (squad.active_mask() | (1 << slot)) if active else (squad.active_mask() & ~(1 << slot))
+	if not permits.call(mask):
+		return "party_full"
+	if active:
+		var store: Store = _stores[observer.world_id]
+		var old_position := entity.position
+		var old_vertical := entity.motion.vertical
+		var old_grounded := entity.motion.grounded
+		entity.motion.attach(store.physics.space)
+		var nearby := _entities.in_world(observer.world_id)
+		# Bounded synchronous placement: first ring only. Failed placement
+		# does not consume group capacity or change the dormant hero.
+		for index in range(8):
+			if _place_companion(entity, observer, store, index, nearby):
+				break
+		if not entity.ready:
+			entity.motion.close()
+			entity.motion.position = old_position
+			entity.motion.vertical = old_vertical
+			entity.motion.grounded = old_grounded
+			return "no_safe_companion_placement"
+	else:
+		_retire_companion(entity)
+	var error := squad.set_active(slot, active, squad.revision)
+	assert(error.is_empty())
+	_interest_dirty = true
+	return error
+
+
+func has_squad(session: RefCounted) -> bool:
+	return _squads.has(session)
+
+
+func squad_controlled_slot(session: RefCounted) -> int:
+	var squad: HeroSquad = _squads.get(session)
+	return squad.controlled_slot if squad != null else 0
+
+
+func can_trim_squad(session: RefCounted, mask: int) -> bool:
+	var squad: HeroSquad = _squads.get(session)
+	var observer: Observer = _observers.get(session)
+	if squad == null:
+		return true
+	if observer == null or observer.portal_pending or _squad_pending.has(session) or not observer.ready:
+		return false
+	if (mask & squad.active_mask()) != mask or (mask & (1 << squad.controlled_slot)) == 0:
+		return false
+	for slot in range(HeroSquad.SIZE):
+		if squad.is_active(slot) and (mask & (1 << slot)) == 0:
+			var entity := _entities.hero_at(squad.account_id, slot)
+			if entity == null or entity.id != squad.hero_id(slot) or not entity.ready:
+				return false
+	return true
+
+
+# Call only after every affected squad passed can_trim_squad, without await.
+func trim_squad(session: RefCounted, mask: int) -> void:
+	var squad: HeroSquad = _squads.get(session)
+	if squad == null:
+		return
+	for slot in range(HeroSquad.SIZE):
+		if squad.is_active(slot) and (mask & (1 << slot)) == 0:
+			var entity := _entities.hero_at(squad.account_id, slot)
+			_retire_companion(entity)
+			var error := squad.set_active(slot, false, squad.revision)
+			assert(error.is_empty())
+	_interest_dirty = true
+
+
+func _retire_companion(entity: RuntimeEntity) -> void:
+	if _followers.has(entity.id):
+		_followers[entity.id].close()
+		_followers.erase(entity.id)
+	entity.ready = false
+	entity.animation_speed = 0.0
+	entity.motion.close()
+
+
+func squad_mask(session: RefCounted) -> int:
+	var squad: HeroSquad = _squads.get(session)
+	return squad.active_mask() if squad != null else 1
+
+
+func checkpoint_squad(session: RefCounted, worlds: RefCounted) -> void:
+	_checkpoint(session, worlds)
 
 
 func set_hero_mode(session: RefCounted, params: Dictionary) -> String:
@@ -515,6 +637,8 @@ func set_hero_mode(session: RefCounted, params: Dictionary) -> String:
 	var squad: HeroSquad = _squads.get(session)
 	if squad == null or not session.opened or squad.account_id != session.account_id or _squad_pending.has(session):
 		return "not_exploring"
+	if not squad.is_active(int(params.slot)):
+		return "inactive_hero"
 	var error := squad.set_mode(int(params.slot), int(params.mode), int(params.revision))
 	if error.is_empty() and _followers.has(squad.hero_id(int(params.slot))):
 		_followers[squad.hero_id(int(params.slot))].reset()
@@ -545,10 +669,10 @@ func _squad_view(session: RefCounted) -> Dictionary:
 	for slot in range(HeroSquad.SIZE):
 		var entity := _entities.hero_at(squad.account_id, slot)
 		if entity != null:
-			var status := "controlled" if slot == squad.controlled_slot else ("spawning" if not entity.ready else "following")
+			var status := "controlled" if slot == squad.controlled_slot else ("inactive" if not squad.is_active(slot) else ("spawning" if not entity.ready else "following"))
 			if slot != squad.controlled_slot and _followers.has(entity.id):
 				status = _followers[entity.id].status
-			slots.append({"slot": slot, "entity_id": entity.id, "ready": entity.ready and not _squad_pending.has(session), "mode": squad.mode(slot), "status": status})
+			slots.append({"slot": slot, "entity_id": entity.id, "ready": entity.ready and not _squad_pending.has(session), "mode": squad.mode(slot), "active": squad.is_active(slot), "status": status})
 	return {"revision": squad.revision, "controlled_slot": squad.controlled_slot, "slots": slots}
 
 
@@ -593,7 +717,7 @@ func simulate(sessions: Array, worlds: RefCounted, send: Callable, transfer: Cal
 			if pending["deadline"] == 0:
 				pending["deadline"] = Time.get_ticks_msec() + 15000
 			if Time.get_ticks_msec() >= pending["deadline"]:
-				_send(send, session, "exploration.error", {"message": "No safe placement for all three Heroes."})
+				_send(send, session, "exploration.error", {"message": "No safe placement for all active Heroes."})
 				leave(session, worlds)
 				continue
 			if session == spawn_session or spawn_session == null:
@@ -1168,7 +1292,7 @@ func _publish_players(send: Callable) -> void:
 func _checkpoint(session: RefCounted, worlds: RefCounted) -> void:
 	var observer: Observer = _observers.get(session)
 	if observer != null and observer.last_safe is Vector3:
-		worlds.checkpoint(session.account_id, observer.world_id, observer.last_safe)
+		worlds.checkpoint(session.account_id, observer.world_id, observer.last_safe, squad_mask(session) if _squads.has(session) else -1)
 
 
 func leave(session: RefCounted, worlds: RefCounted) -> void:
@@ -1208,6 +1332,8 @@ func runtime_stats() -> Dictionary:
 		pending += store.pending.size()
 		dirty += store.dirty_count()
 	return {"observers": _observers.size(), "entities": _entities.size(), "ready": ready_count(), "worlds": _stores.size(),
+		"squads": _squads.size(), "owned_heroes": _squads.size() * HeroSquad.SIZE if _squad_enabled else _observers.size(),
+		"follower_controllers": _followers.size(), "navigation": navigation.stats(),
 		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
 		"layout_pending": _layout_tasks.size(), "peak_layout_pending": _peak_layout_pending,
 		"layout_max_ms": _layout_max_ms, "service_max_ms": _service_max_ms,

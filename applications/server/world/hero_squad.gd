@@ -9,12 +9,18 @@ var account_id: String
 var _hero_ids: Array[String]
 var controlled_slot := 0
 var revision := 1
+var _active_mask := 7
 var _modes: Array[int] = [Mode.FOLLOW, Mode.FOLLOW, Mode.FOLLOW]
 
 
-func _init(owner: String, ids: Array[String]) -> void:
+func _init(owner: String, ids: Array[String], mask: int = 7) -> void:
 	account_id = owner
 	_hero_ids = ids.duplicate()
+	_active_mask = mask if mask in range(1, 8) else 7
+	for slot in range(SIZE):
+		if is_active(slot):
+			controlled_slot = slot
+			break
 
 
 func hero_id(slot: int) -> String:
@@ -23,6 +29,31 @@ func hero_id(slot: int) -> String:
 
 func controlled_id() -> String:
 	return hero_id(controlled_slot)
+
+
+func active_mask() -> int:
+	return _active_mask
+
+
+static func count_mask(mask: int) -> int:
+	return int((mask & 1) != 0) + int((mask & 2) != 0) + int((mask & 4) != 0)
+
+
+func is_active(slot: int) -> bool:
+	return slot >= 0 and slot < SIZE and (_active_mask & (1 << slot)) != 0
+
+
+func set_active(slot: int, active: bool, expected_revision: int) -> String:
+	if expected_revision != revision:
+		return "stale_squad"
+	if slot < 0 or slot >= SIZE or hero_id(slot).is_empty():
+		return "invalid_hero_slot"
+	if not active and slot == controlled_slot:
+		return "controlled_hero_required"
+	if is_active(slot) != active:
+		_active_mask = (_active_mask | (1 << slot)) if active else (_active_mask & ~(1 << slot))
+		revision += 1
+	return ""
 
 
 func mode(slot: int) -> int:
@@ -34,7 +65,7 @@ func mode(slot: int) -> int:
 func select(slot: int, expected_revision: int) -> String:
 	if expected_revision != revision:
 		return "stale_squad"
-	if slot < 0 or slot >= SIZE or hero_id(slot).is_empty():
+	if slot < 0 or slot >= SIZE or hero_id(slot).is_empty() or not is_active(slot):
 		return "invalid_hero_slot"
 	if slot != controlled_slot:
 		controlled_slot = slot

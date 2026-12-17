@@ -65,6 +65,7 @@ func join(account_id: String, label: String) -> Error:
 	var destination: String = result["world_id"]
 	var player := Player.new(account_id, label, destination)
 	player.saved_position = result.get("position")
+	player.saved_active_mask = int(result.get("active_mask", 7))
 	_players[account_id] = player
 	_worlds[destination].members[account_id] = player
 	return OK
@@ -88,10 +89,14 @@ func world(id: String) -> World:
 	return _worlds.get(id) as World
 
 
-func checkpoint(account_id: String, world_id: String, position: Vector3) -> void:
+func checkpoint(account_id: String, world_id: String, position: Vector3, active_mask: int = -1) -> void:
 	var member := player(account_id)
 	if member != null and member.world_id == world_id and not _pending.has(account_id):
-		_state.queue_position(account_id, world_id, position)
+		_state.queue_position(account_id, world_id, position, active_mask)
+
+
+func checkpoint_squad_selection(account_id: String, mask: int) -> void:
+	_state.queue_squad_selection(account_id, mask)
 
 
 func collect_positions() -> void:
