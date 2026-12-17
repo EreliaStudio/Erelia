@@ -4,6 +4,9 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Navigation = preload("res://applications/server/world/navigation/navigation_service.gd")
+const Motion = preload("res://shared/character_motion.gd")
+const Overlay = preload("res://applications/server/world/city_overlay.gd")
+const CityState = preload("res://applications/server/world/city_state.gd")
 const Profile = preload("res://shared/navigation/navigation_profile.gd")
 
 var store := Store.new()
@@ -81,8 +84,40 @@ func _run() -> void:
 	if cached.get("status") != "ready" or cached.points != path.points or nav.stats().builds != before:
 		_fail("deterministic cache reuse")
 		return
-	# Cancellation and a detached region lifetime must never republish.
+	# Traverse the actual certified waypoints with the authoritative controller.
+	var motion := Motion.new()
+	motion.attach(store.physics.space)
+	motion.position = cached.points[0]
+	motion.grounded = true
+	for index in range(1, cached.points.size()):
+		var goal: Vector3 = cached.points[index]
+		var offset := Vector2(goal.x - motion.position.x, goal.z - motion.position.z)
+		for tick in range(15):
+			motion.step(offset.normalized(), false, 1.0 / 60.0)
+		if motion.position.distance_to(goal) > 0.18:
+			motion.close()
+			_fail("actor failed to traverse certified path")
+			return
+	motion.close()
+	# Dispatch a cached search, then edit the terrain before collecting it.
 	id = nav.request_path("world", profile, a, b, "moving", 4)
+	nav.service(Time.get_ticks_usec() + 3000)
+	var overlay := Overlay.new()
+	var cells := {}
+	for y in range(8, 16):
+		for z in range(16):
+			cells[Chunk.index(Vector3i(0, y, z))] = catalog.codes["voxels/stone-block.json"]
+	overlay.patches[Vector3i.RIGHT] = {"columns": {}, "cells": cells, "stone": catalog.codes["voxels/stone-block.json"]}
+	store.replace_city(overlay, CityState.initial())
+	if nav.valid_result(cached):
+		_fail("overlay must invalidate prior route immediately")
+		return
+	var blocked := await _wait(id)
+	if blocked.get("status") != "unreachable" or nav.stats().stale == 0:
+		_fail("overlay search race or wall path: " + str(blocked))
+		return
+	# Cancellation and a detached region lifetime must never republish.
+	id = nav.request_path("world", profile, a, b, "moving", 5)
 	nav.service(Time.get_ticks_usec() + 3000)
 	nav.detach_region("world")
 	nav.attach_region("world", store)

@@ -51,3 +51,24 @@ This is not a 60 Hz production qualification; the probe exceeds the 1 ms
 service target on this machine. Additional multilevel, moving actor,
 overlay-race and load fixtures are required before closing the story.
 
+
+## Expanded validation
+
+`tests/navigation_stream_test.gd` now drives the actual controller along
+the certified seam path and edits a city overlay while a cached path search
+is in flight. The dirty/unloaded halo invalidates the old route immediately;
+the stale worker result is rejected and the wall makes the target unreachable.
+Observed stale result count: 1, total builds 6; initial route 3,478,126 µs.
+
+`tests/navigation_multilevel_test.gd` builds eight collision chunks containing
+two stacked floors, a ramp crossing X/Y seams, Z seams and a disconnected
+balcony. All five queries pass: ground, upper, upper reverse, inaccessible
+upper from ground, and inaccessible balcony across a gap. The fixture
+exposed a real slope-controller deceleration: fixed flat travel time was
+insufficient. Directed validation now adapts to actual horizontal progress
+with a bounded step count. A plain full-block ledge is not assumed walkable
+just because its height equals nominal STEP_HEIGHT. Local sample: eight
+tiles, 93,696 accounted bytes; five searches; maximum service call
+6,520 µs, probe 4,662 µs. Full ten-player performance, arbitrary custom
+shape aliases, graphical evidence and long-duration generated-world
+qualification remain outstanding.
