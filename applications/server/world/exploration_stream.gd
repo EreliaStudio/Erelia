@@ -6,6 +6,8 @@ const Store = preload("res://applications/server/world/chunk_store.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
+const EntityRegistry = preload("res://applications/server/world/entity_registry.gd")
+const EntityDefinition = preload("res://shared/entities/entity_definition.gd")
 const CityOverlay = preload("res://applications/server/world/city_overlay.gd")
 const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 const CityState = preload("res://applications/server/world/city_state.gd")
@@ -39,6 +41,8 @@ var _preparing := 0
 var _retire_task := -1
 var _idle_since := {}
 var _observers: Dictionary = {}
+var _entities := EntityRegistry.new()
+var _hero_definition := EntityDefinition.new("hero", EntityDefinition.HERO, "hero", "Hero")
 var _world_interests: Dictionary = {}
 var _interest_dirty := true
 var _stream_due := 0
@@ -309,6 +313,8 @@ func await_entry_slot(session: RefCounted, tree: SceneTree) -> bool:
 
 
 func enter(session: RefCounted, world: RefCounted, revision: String, send: Callable, saved: Variant = null, worlds: RefCounted = null) -> String:
+	if _closing or not session.opened or session.account_id.is_empty():
+		return "not_exploring"
 	if not matches_content(revision):
 		return "content_mismatch"
 	if _observers.has(session):
@@ -322,9 +328,13 @@ func enter(session: RefCounted, world: RefCounted, revision: String, send: Calla
 		if not error.is_empty():
 			push_warning(error)
 			return "invalid_portal_layout"
-	var observer := Observer.new()
+	var store: Store = result["store"]
+	var entity := _entities.spawn(_hero_definition, world.definition.id, store.spawn(), session.account_id, store)
+	if entity == null:
+		return "invalid_entity_spawn"
+	var observer := Observer.new(entity)
 	_observers[session] = observer
-	_reset(session, observer, result["store"], world.definition.id, send, saved)
+	_reset(session, observer, store, world.definition.id, send, saved)
 	return ""
 
 
@@ -347,7 +357,7 @@ func _reset(session: RefCounted, observer: Observer, store: Store, id: String, s
 			spawn = store.spawn()
 	observer.reset(id, spawn, store, saved)
 	_interest_dirty = true
-	var reset := {"world_id": id, "position": _position(observer.position),
+	var reset := {"world_id": id, "entity_id": observer.controlled.id, "position": _position(observer.position),
 		"epoch": observer.epoch, "tick": _simulation_tick, "size": Chunk.components(store.terrain.extent()), "radius": Chunk.components(_radius)}
 	for link in store.terrain.exterior.links:
 		if observer.position == link.arrival:
@@ -378,6 +388,8 @@ func input(session: RefCounted, params: Dictionary) -> String:
 	if not Movement.valid(params):
 		return "invalid_arguments"
 	var observer: Observer = _observers[session]
+	if not session.opened or observer.controlled.owner_account_id != session.account_id or _entities.get_entity(observer.controlled.id) != observer.controlled:
+		return "not_exploring"
 	if params.has("sequence"):
 		return observer.enqueue(params)
 	if observer.sequenced:
@@ -491,6 +503,8 @@ func _retire_idle(worlds: RefCounted, now: int) -> void:
 		if not _idle_since.has(id):
 			_idle_since[id] = now
 		elif now - int(_idle_since[id]) >= IDLE_USEC:
+			for entity in _entities.in_world(id):
+				_entities.remove(entity.id)
 			var data := store.detach_layout()
 			data.append(_city_content.get(id))
 			_city_content.erase(id)
@@ -792,7 +806,7 @@ func _publish_players(send: Callable) -> void:
 		var buckets: Dictionary = occupied[observer.world_id]
 		if not buckets.has(coordinate):
 			buckets[coordinate] = []
-		buckets[coordinate].append({"session": session, "data": {"name": session.name, "position": _position(observer.position), "epoch": observer.epoch}})
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "position": _position(observer.position), "epoch": observer.epoch}})
 	var now := Time.get_ticks_msec()
 	for session in _observers:
 		# Transient snapshots need not grow a reliable WebSocket backlog.
@@ -808,7 +822,7 @@ func _publish_players(send: Callable) -> void:
 			for remote in buckets[coordinate]:
 				if remote["session"] != session:
 					players.append(remote["data"])
-		var snapshot := {"world_id": observer.world_id, "position": _position(observer.position), "ready": observer.ready and not observer.portal_pending, "players": players,
+		var snapshot := {"world_id": observer.world_id, "entity_id": observer.controlled.id, "position": _position(observer.position), "ready": observer.ready and not observer.portal_pending, "players": players,
 			"epoch": observer.epoch, "ack": observer.acknowledged, "vertical": observer.motion.vertical, "grounded": observer.motion.grounded}
 		if snapshot == observer.last_snapshot and now - observer.snapshot_at < SNAPSHOT_HEARTBEAT_MS:
 			continue
@@ -828,8 +842,9 @@ func leave(session: RefCounted, worlds: RefCounted) -> void:
 	if not _observers.has(session):
 		return
 	_checkpoint(session, worlds)
-	_observers[session].close()
+	var observer: Observer = _observers[session]
 	_observers.erase(session)
+	_entities.remove(observer.controlled.id)
 	_interest_dirty = true
 
 
@@ -848,7 +863,7 @@ func runtime_stats() -> Dictionary:
 		chunks += store.chunks.size()
 		pending += store.pending.size()
 		dirty += store.dirty_count()
-	return {"observers": _observers.size(), "ready": ready_count(), "worlds": _stores.size(),
+	return {"observers": _observers.size(), "entities": _entities.size(), "ready": ready_count(), "worlds": _stores.size(),
 		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
 		"layout_pending": _layout_tasks.size(), "peak_layout_pending": _peak_layout_pending,
 		"layout_max_ms": _layout_max_ms, "service_max_ms": _service_max_ms,
@@ -871,6 +886,7 @@ func shutdown(worlds: RefCounted) -> void:
 	_layout_errors.clear()
 	for session in _observers.keys():
 		leave(session, worlds)
+	_entities.close()
 	for store in _stores.values():
 		store.shutdown()
 	_stores.clear()

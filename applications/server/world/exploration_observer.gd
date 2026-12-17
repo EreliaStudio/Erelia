@@ -3,14 +3,20 @@ extends RefCounted
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Motion = preload("res://shared/character_motion.gd")
+const Entity = preload("res://applications/server/world/runtime_entity.gd")
 const Movement = preload("res://shared/movement_input.gd")
 const RADIUS := Vector3i(2, 1, 2)
 
-var world_id := ""
-var motion := Motion.new()
+var controlled: Entity
+var world_id: String:
+	get:
+		return controlled.world_id
+var motion: Motion:
+	get:
+		return controlled.motion
 var position: Vector3:
 	get:
-		return motion.position
+		return controlled.position
 var direction := Vector2.ZERO
 var jump := false
 var last_input := 0
@@ -19,7 +25,11 @@ var acknowledged := 0
 var _received := 0
 var sequenced := false
 var _pending: Array[Dictionary] = []
-var ready := false
+var ready: bool:
+	get:
+		return controlled.ready
+	set(value):
+		controlled.ready = value
 var recover_after_edit := false
 var portal_pending := false
 var wanted: Dictionary = {}
@@ -42,8 +52,12 @@ var _spawn_cursor := 0
 const SPAWN_COLUMNS_PER_TICK := 3
 
 
+func _init(entity: Entity) -> void:
+	controlled = entity
+
+
 func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> void:
-	world_id = id
+	controlled.world_id = id
 	reset_inputs()
 	_spawn_position = spawn
 	_reset_spawn_search()
@@ -69,10 +83,6 @@ func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> v
 	last_snapshot.clear()
 	snapshot_at = 0
 	_interest_center = null
-
-
-func close() -> void:
-	motion.close()
 
 
 func interest(store: Store, radius: Vector3i = RADIUS) -> void:
@@ -239,6 +249,8 @@ func step(store: Store, delta: float) -> void:
 	if Time.get_ticks_msec() - last_input > 350:
 		direction = Vector2.ZERO
 		jump = false
+	if direction.length_squared() > 0.000001:
+		controlled.facing = atan2(direction.x, direction.y)
 	motion.step(direction, jump, delta)
 	jump = false
 	if position.y < -6.0:
