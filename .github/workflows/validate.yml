@@ -219,6 +219,13 @@ jobs:
           timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_clearance_test.gd 2>&1 | tee navigation-clearance.log
           grep -q '^NAVIGATION_CLEARANCE_PASSED$' navigation-clearance.log
           if grep -E "SCRIPT ERROR|Parse Error" navigation-clearance.log; then exit 1; fi
+      - name: Test streamed navigation, cache and lifetime invalidation
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/navigation_stream_test.gd 2>&1 | tee navigation-stream.log
+          grep -q '^NAVIGATION_STREAM_PASSED$' navigation-stream.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-stream.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |

@@ -34,6 +34,10 @@ var _catalog: Dictionary = {}
 var _geometry := Geometry.new()
 var _radius := Observer.RADIUS
 var _stores: Dictionary = {}
+const Navigation = preload("res://applications/server/world/navigation/navigation_service.gd")
+var navigation := Navigation.new()
+var _nav_interest_revision := -1
+var _nav_generation_cursor := 0
 var _layout_tasks: Dictionary = {}
 var _layout_errors: Dictionary = {}
 var _closing := false
@@ -163,6 +167,7 @@ func _publish_layout(snapshot: Dictionary, result: Dictionary) -> Dictionary:
 		if snapshot["city"]:
 			_city_content[id] = result["content"]
 		_stores[id] = store
+		navigation.attach_region(id, store)
 	return {"store": _stores[id]}
 
 
@@ -466,6 +471,7 @@ func service(worlds: RefCounted, send: Callable) -> void:
 		_retire_idle(worlds, started)
 		for session in _observers:
 			_checkpoint(session, worlds)
+	navigation.service(Time.get_ticks_usec() + 1000)
 	_service_max_ms = maxf(_service_max_ms, float(Time.get_ticks_usec() - started) / 1000.0)
 
 
@@ -506,6 +512,7 @@ func _retire_idle(worlds: RefCounted, now: int) -> void:
 		elif now - int(_idle_since[id]) >= IDLE_USEC:
 			for entity in _entities.in_world(id):
 				_entities.remove(entity.id)
+			navigation.detach_region(id)
 			var data := store.detach_layout()
 			data.append(_city_content.get(id))
 			_city_content.erase(id)
@@ -560,6 +567,9 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 		observer.interest(store, _radius)
 		if not is_same(previous, observer.ordered_interest):
 			_interest_dirty = true
+	if _nav_interest_revision != navigation.interest_revision:
+		_nav_interest_revision = navigation.interest_revision
+		_interest_dirty = true
 	if _interest_dirty:
 		_world_interests.clear()
 		for session in sessions:
@@ -569,6 +579,15 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 			var union: Dictionary = _world_interests[observer.world_id]
 			for coordinate in observer.wanted:
 				union[coordinate] = mini(int(union.get(coordinate, 999999)), int(observer.wanted[coordinate]))
+		for region in _stores:
+			var retained := navigation.interests(region)
+			if retained.is_empty():
+				continue
+			if not _world_interests.has(region):
+				_world_interests[region] = {}
+			var union: Dictionary = _world_interests[region]
+			for coordinate in retained:
+				union[coordinate] = mini(int(union.get(coordinate, 999999)), int(retained[coordinate]))
 		for union: Dictionary in _world_interests.values():
 			union.make_read_only()
 		_interest_dirty = false
@@ -602,6 +621,24 @@ func _stream_chunks(worlds: RefCounted, send: Callable, deadline: int) -> void:
 	var in_flight := 0
 	for store: Store in _stores.values():
 		in_flight += store.pending.size()
+	if in_flight < MAX_IN_FLIGHT and not ids.is_empty():
+		for offset in range(ids.size()):
+			if Time.get_ticks_usec() >= deadline:
+				break
+			var id: String = ids[_nav_generation_cursor % ids.size()]
+			_nav_generation_cursor = (_nav_generation_cursor + 1) % ids.size()
+			var store: Store = _stores[id]
+			var requested := false
+			for coordinate in navigation.interests(id):
+				if Time.get_ticks_usec() >= deadline:
+					break
+				if store.can_request(coordinate):
+					store.request(coordinate)
+					in_flight += 1
+					requested = true
+					break
+			if requested:
+				break
 	if sessions.is_empty():
 		return
 	# At most one job per observer turn, with a persistent rotating cursor.
@@ -960,6 +997,7 @@ func shutdown(worlds: RefCounted) -> void:
 	for session in _observers.keys():
 		leave(session, worlds)
 	_entities.close()
+	navigation.close()
 	for store in _stores.values():
 		store.shutdown()
 	_stores.clear()
