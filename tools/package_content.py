@@ -67,12 +67,14 @@ if __name__ == "__main__":
         if reference != "behaviors/monster.json" and not (root / reference).is_file():
             parser.error(f"Missing monster behavior: {reference}")
     install("client", "client", CLIENT, args.creature_workspace, args.workspace)
+    install("client-linux", "client", CLIENT, args.creature_workspace, args.workspace)
     install("server-windows", "server", SERVER, args.creature_workspace, args.workspace)
     install("server-linux", "server", SERVER, args.creature_workspace, args.workspace)
-    for directory, role in (("client", "client"), ("server-windows", "server"), ("server-linux", "server")):
+    for directory, role in (("client", "client"), ("client-linux", "client"), ("server-windows", "server"), ("server-linux", "server")):
         shutil.copyfile(ROOT / "config" / (role + ".json"), ROOT / "build" / directory / "config.json")
     # Keep server-side content, binary and native libraries separate from client content.
-    server_bundle = ROOT / "build" / "client" / "server"
-    if server_bundle.exists():
-        shutil.rmtree(server_bundle)
-    shutil.copytree(ROOT / "build" / "server-windows", server_bundle)
+    for client, server in (("client", "server-windows"), ("client-linux", "server-linux")):
+        server_bundle = ROOT / "build" / client / "server"
+        if server_bundle.exists():
+            shutil.rmtree(server_bundle)
+        shutil.copytree(ROOT / "build" / server, server_bundle)

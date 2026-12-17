@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
       publish_packages:
-        description: Publish compiled applications (expires after one day)
+        description: Publish compiled applications (expires after seven days)
         type: boolean
         default: false
 permissions:
@@ -547,60 +547,85 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
           retention-days: 1
-          name: EreliaAccountServer-Python
+          name: EreliaAccountServer-Dev-Python
           path: build/account-server/
           if-no-files-found: error
       - name: Export applications
         run: |
-          mkdir -p build/client build/server-windows build/server-linux build/content-studio
-          "$GODOT" --headless --export-release "Windows Client" build/client/Erelia.exe
+          set -euo pipefail
+          mkdir -p build/client build/client-linux build/server-windows build/server-linux build/content-studio build/content-studio-linux
+          "$GODOT" --headless --export-release "Windows Client" build/client/EreliaClient.exe
+          "$GODOT" --headless --export-release "Linux Client" build/client-linux/EreliaClient
           "$GODOT" --headless --export-release "Windows Server" build/server-windows/EreliaServer.exe
-          "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer.x86_64
-          "$GODOT" --headless --export-release "Windows Content Studio" build/content-studio/EreliaContentStudio.exe
-          test -s build/content-studio/EreliaContentStudio.exe
-          mkdir -p build/content-studio-linux
-          "$GODOT" --headless --export-release "Linux Content Studio" build/content-studio-linux/EreliaContentStudio.x86_64
+          "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer
+          "$GODOT" --headless --export-release "Windows Content Creator" build/content-studio/EreliaContentCreator.exe
+          "$GODOT" --headless --export-release "Linux Content Creator" build/content-studio-linux/EreliaContentCreator
           workspace=$(mktemp -d)
-          timeout 90s build/content-studio-linux/EreliaContentStudio.x86_64 --headless -- --studio-smoke-workspace="$workspace" 2>&1 | tee exported-studio.log
+          trap 'rm -rf "$workspace"' EXIT
+          timeout 90s build/content-studio-linux/EreliaContentCreator --headless -- --studio-smoke-workspace="$workspace" 2>&1 | tee exported-studio.log
           grep -q STUDIO_EXPORTED_SMOKE_PASSED exported-studio.log
           if grep -E "SCRIPT ERROR|Parse Error" exported-studio.log; then exit 1; fi
-          rm -rf "$workspace"
-          test -s build/client/Erelia.exe
-          test -s build/server-windows/EreliaServer.exe
-          test -s build/server-linux/EreliaServer.x86_64
       - name: Assemble and verify role-specific installed content
         run: |
           python3 tools/package_content.py
           python3 tests/check_content_packages.py "$GODOT"
       - name: Test packaged Linux server
-        run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer.x86_64" --headless
+        run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer" --headless
+      - name: Smoke test exported Linux client
+        run: |
+          set -euo pipefail
+          timeout 30s build/client-linux/EreliaClient --headless --quit-after 60 2>&1 | tee installed-client.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:" installed-client.log; then exit 1; fi
+      - name: Verify the six distribution inventories and Linux archives
+        run: |
+          set -euo pipefail
+          python3 tools/verify_distribution.py build/client EreliaClient windows
+          python3 tools/verify_distribution.py build/client-linux EreliaClient linux --archive build/dist/EreliaClient-Linux-x64.tar.gz
+          python3 tools/verify_distribution.py build/server-windows EreliaServer windows
+          python3 tools/verify_distribution.py build/server-linux EreliaServer linux --archive build/dist/EreliaServer-Linux-x64.tar.gz
+          python3 tools/verify_distribution.py build/content-studio EreliaContentCreator windows
+          python3 tools/verify_distribution.py build/content-studio-linux EreliaContentCreator linux --archive build/dist/EreliaContentCreator-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && github.head_ref == 'dev/windows-auth-installer') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
-          name: Erelia-Windows-x64
+          name: EreliaClient-Windows-x64
           path: build/client/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && github.head_ref == 'dev/windows-auth-installer') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
+        with:
+          retention-days: 7
+          name: EreliaClient-Linux-x64
+          path: build/dist/EreliaClient-Linux-x64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaServer-Windows-x64
           path: build/server-windows/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
         with:
-          retention-days: 1
+          retention-days: 7
           name: EreliaServer-Linux-x64
-          path: build/server-linux/
+          path: build/dist/EreliaServer-Linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
         with:
-          retention-days: 1
-          name: EreliaContentStudio-Windows-x64
+          retention-days: 7
+          name: EreliaContentCreator-Windows-x64
           path: build/content-studio/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
+        with:
+          retention-days: 7
+          name: EreliaContentCreator-Linux-x64
+          path: build/dist/EreliaContentCreator-Linux-x64.tar.gz
           if-no-files-found: error
   # Assembly and coastal tests also verify Studio/server generation parity.
   # Run them once here, not in the Studio catalog authoring harness.

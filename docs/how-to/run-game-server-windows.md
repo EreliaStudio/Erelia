@@ -1,7 +1,9 @@
 # How to run Erelia locally (Windows)
 
 Use the client, game-server and account-server archives from the same
-successful CI run. Extract each archive completely; do not move an executable
+commit (game and account workflows run separately). This guide uses the legacy
+Python development account fixture; for the native OIDC gateway, see
+[Account Server setup](../../applications/account_server/OIDC.md). Extract each archive completely; do not move an executable
 away from its installed content or native libraries.
 
 ## 1. Start the account authority
@@ -49,9 +51,9 @@ SERVER_READY confirms the listener is ready, not that its credentials are valid.
 In a third terminal (or open the executable directly):
 
 ```powershell
-Set-Location (Join-Path $HOME 'Downloads\Erelia-Windows-x64')
+Set-Location (Join-Path $HOME 'Downloads\EreliaClient-Windows-x64')
 $env:ERELIA_ACCOUNT_URL = 'http://127.0.0.1:8080'
-.\Erelia.exe
+.\EreliaClient.exe
 ```
 
 Register with an email and a password of 15 to 128 characters, or log in with

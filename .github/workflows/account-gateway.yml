@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_packages:
-        description: Publish account server binaries (expires after one day)
+        description: Publish account server binaries (expires after seven days)
         type: boolean
         default: false
 permissions:
@@ -77,19 +77,25 @@ jobs:
           ../../../build/account-linux/EreliaAccountServer --config="$PWD/../config.example.json" &
           gateway_pid=$!
           python3 ../test_keycloak.py
+      - name: Verify both native distributions
+        working-directory: .
+        run: |
+          build/account-linux/EreliaAccountServer --help
+          python3 tools/verify_distribution.py build/account-windows EreliaAccountServer windows
+          python3 tools/verify_distribution.py build/account-linux EreliaAccountServer linux --archive build/dist/EreliaAccountServer-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
-          name: EreliaAccountServer-Windows-x64-Installer
+          name: EreliaAccountServer-Windows-x64
           path: build/account-windows/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) || (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) }}
         with:
-          retention-days: 1
+          retention-days: 7
           name: EreliaAccountServer-Linux-x64
-          path: build/account-linux/
+          path: build/dist/EreliaAccountServer-Linux-x64.tar.gz
           if-no-files-found: error
   windows_credentials:
     name: Windows remembered-session DPAPI

@@ -6,3 +6,5 @@
 
 These are manual operating instructions for local testing. No new launcher,
 runtime configuration mechanism or authentication policy is introduced.
+
+- [Download and unpack the Windows and Linux applications](download-applications.md)
