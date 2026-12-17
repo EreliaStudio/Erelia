@@ -113,5 +113,64 @@ func _run() -> void:
 	local._select_hero(2)
 	if not await _wait(func() -> bool: return local._local_entity_id == ids[2] and local._ready_to_move, "third-Hero control"):
 		return
+	# Drive the same prediction path as the real exploration input handler.
+	# Keep the other two Heroes idle; only slot 3 may change its position.
+	var movement_count := 0
+	var movement_deadline := Time.get_ticks_msec() + 5000
+	while movement_count < 30 and Time.get_ticks_msec() < movement_deadline:
+		await physics_frame
+		if not local._region_known(local._prediction.motion.position):
+			continue
+		var command: Dictionary = local._prediction.command(Vector2(1.0, 0.0), false)
+		if command.is_empty():
+			continue
+		if view._connection.send_request("exploration.input", command).is_empty():
+			_fail("predicted movement not sent")
+			return
+		local._prediction.record(command, local._region_known, local._collision_revision)
+		movement_count += 1
+	if movement_count != 30:
+		_fail("predicted movement budget")
+		return
+	if not await _wait(func() -> bool:
+		var actual: Variant = _remote_position(ids[2])
+		return actual is Vector3 and actual.distance_to(initial[ids[2]]) > 0.8 and local._prediction.pending.is_empty(), "authoritative movement and acknowledged prediction"):
+		return
+	var moved: Vector3 = _remote_position(ids[2])
+	for index in range(2):
+		if _remote_position(ids[index]).distance_to(initial[ids[index]]) > 0.1:
+			_fail("movement affected another owned Hero")
+			return
+	local._select_hero(0)
+	if not await _wait(func() -> bool: return local._local_entity_id == ids[0] and local._ready_to_move, "switch back after movement"):
+		return
+	if _remote_position(ids[2]).distance_to(moved) > 0.1:
+		_fail("previously controlled Hero did not retain its position")
+		return
+	view._connection.disconnect_from_server()
+	if not await _wait(func() -> bool:
+		for id in ids:
+			if _remote_position(id) != null:
+				return false
+		return true, "disconnect removes all three runtime entities"):
+		return
+	var reconnect := Probe.new(root)
+	if not await reconnect.join(root, 0, "A") or not await _wait(func() -> bool: return not reconnect.identity.is_empty(), "reconnect welcome"):
+		_fail("reconnect")
+		return
+	var reenter := reconnect.request("exploration.enter", {"revision": catalog["revision"]})
+	if not await _wait(func() -> bool: return reconnect.answered(reenter, ""), "re-enter after disconnect"):
+		return
+	var new_snapshot: Dictionary = {}
+	reconnect.client.received.connect(func(message: Dictionary) -> void:
+		if message.get("event") == "exploration.players":
+			new_snapshot.clear()
+			new_snapshot.merge(message["data"]))
+	if not await _wait(func() -> bool: return new_snapshot.get("ready", false) and new_snapshot.get("squad", {}).get("slots", []).size() == 3, "new three-Hero lifetime"):
+		return
+	for slot in new_snapshot.squad.slots:
+		if slot.entity_id in ids or not slot.ready:
+			_fail("reconnect resurrected a stale lifetime or failed to place a Hero")
+			return
 	print("SQUAD_NETWORK_TEST_PASSED")
 	quit()
