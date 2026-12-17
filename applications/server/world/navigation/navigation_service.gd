@@ -242,18 +242,29 @@ func _finish(request: Dictionary, result: Dictionary) -> void:
 	_requests.erase(request.id)
 	interest_revision += 1
 
-# Capture the authoritative collision halo for a short physically probed
-# segment. Consumers still certify the actual movement before proceeding.
+# Capture collision publications for a short physically certified segment.
+# A graph tile requires a full chunk halo, but a local probe does not. Its
+# bounded controller may travel up to 2.5 times the 1.5-voxel segment plus
+# four ticks of motion; the envelope also includes capsule radius, step,
+# support and recovery margins for every supported physical profile.
 func local_guard(region: String, from: Vector3, to: Vector3) -> Dictionary:
-	if not _regions.has(region):
+	if not _regions.has(region) or not from.is_finite() or not to.is_finite():
 		return {}
+	if Vector2(to.x - from.x, to.z - from.z).length() > 1.5 or absf(to.y - from.y) > 1.15:
+		return {}
+	var limit := _extent(region)
+	var low := Chunk.coordinate(from - Vector3(5.0, 3.0, 5.0)).clamp(Vector3i.ZERO, limit)
+	var high := Chunk.coordinate(from + Vector3(5.0, 6.0, 5.0)).clamp(Vector3i.ZERO, limit)
+	var store = _regions[region].store
 	var tokens := {}
-	for point in [from, to]:
-		var coordinate := Chunk.coordinate(point).clamp(Vector3i.ZERO, _extent(region))
-		var stamps := _stamps(region, coordinate)
-		if stamps.is_empty():
-			return {}
-		tokens.merge(stamps, true)
+	for y in range(low.y, high.y + 1):
+		for z in range(low.z, high.z + 1):
+			for x in range(low.x, high.x + 1):
+				var coordinate := Vector3i(x, y, z)
+				var stamp: int = store.nav_stamp(coordinate)
+				if stamp < 0:
+					return {}
+				tokens[coordinate] = stamp
 	return {"status": "ready", "region": region, "life": _regions[region].lifetime, "tokens": tokens}
 
 

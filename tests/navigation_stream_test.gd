@@ -50,6 +50,21 @@ func _run() -> void:
 	store.terrain.flat = true
 	store.terrain.codes = catalog.codes
 	nav.attach_region("world", store)
+	# A short walk inside one published chunk must not wait for an
+	# unrelated neighbor. A seam walk still requires both publications.
+	var local_wanted := {Vector3i.ZERO: 0}
+	store.request(Vector3i.ZERO)
+	var local_deadline := Time.get_ticks_msec() + 5000
+	while not store.is_ready(Vector3i.ZERO) and Time.get_ticks_msec() < local_deadline:
+		store.collect(local_wanted, Time.get_ticks_usec() + 3000)
+		await process_frame
+	var interior := nav.local_guard("world", Vector3(7.5, 8.003, 7.5), Vector3(8.5, 8.003, 7.5))
+	if not nav.valid_result(interior) or store.is_ready(Vector3i.RIGHT):
+		_fail("local walk waited for an unrelated chunk")
+		return
+	if not nav.local_guard("world", Vector3(15.0, 8.003, 7.5), Vector3(16.0, 8.003, 7.5)).is_empty():
+		_fail("local seam walk accepted unknown terrain")
+		return
 	var a := Vector3(14.5, 8.003, 5.5)
 	var b := Vector3(17.5, 8.003, 5.5)
 	if not nav.retain_origin("world", "stay", a):
@@ -65,10 +80,14 @@ func _run() -> void:
 	if not nav.valid_result(path) or not nav.validate_segment(path, profile, path.points[0], path.points[1]):
 		_fail("valid segment")
 		return
+	var seam := nav.local_guard("world", Vector3(15.0, 8.003, 7.5), Vector3(16.0, 8.003, 7.5))
+	if not nav.valid_result(seam):
+		_fail("local seam walk did not resume after publication")
+		return
 	var stamp := store.nav_stamp(Vector3i.RIGHT)
 	# Rebuild with the identical bytes: ABA must have a different stamp.
 	store._unload(Vector3i.RIGHT)
-	if nav.valid_result(path):
+	if nav.valid_result(path) or nav.valid_result(seam):
 		_fail("unload invalidation immediate")
 		return
 	var before: int = nav.stats().builds
