@@ -50,13 +50,13 @@ func apply(data: Dictionary) -> void:
 	var members: Array = data.get("members", [])
 	var names := PackedStringArray()
 	for member in members:
-		names.append("%s%s%s" % [member.name, " (leader)" if names.is_empty() else "", " — offline" if not member.online else ""])
-	_members.text = "Not in a party" if names.is_empty() else "%d / 4 party members\n%s" % [names.size(), "\n".join(names)]
-	_leave.disabled = members.is_empty()
+		names.append("%s · %d Heroes%s%s" % [member.name, member.get("heroes", 3), " (leader)" if names.is_empty() else "", " — offline" if not member.online else ""])
+	_members.text = "Connecting..." if names.is_empty() else "%d players · %d / %d Heroes\n%s" % [names.size(), data.get("heroes", 0), data.get("capacity", 12), "\n".join(names)]
+	_leave.disabled = members.size() <= 1
 	var previous: Variant = _candidates.get_item_metadata(_candidates.selected) if _candidates.selected >= 0 else null
 	_candidates.clear()
 	for candidate in data.get("candidates", []):
-		_candidates.add_item("%s · %s" % [candidate.name, candidate.handle.left(6)])
+		_candidates.add_item("%s · %d players / %d Heroes · %s" % [candidate.name, candidate.get("party_players", 1), candidate.get("party_heroes", 3), candidate.handle.left(6)])
 		var index := _candidates.item_count - 1
 		_candidates.set_item_metadata(index, candidate.handle)
 		if candidate.handle == previous:
@@ -64,6 +64,8 @@ func apply(data: Dictionary) -> void:
 	_invite.disabled = not data.get("leader", false) or _candidates.item_count == 0
 	var invitation: Dictionary = data.get("invite", {})
 	_token = invitation.get("token", "")
-	_incoming.text = "" if _token.is_empty() else "Invitation from " + str(invitation.from.name)
+	_incoming.text = "" if _token.is_empty() else "Invitation from " + str(invitation.from.name) + " · " + str(invitation.from.get("party_heroes", 3)) + " Heroes across " + str(invitation.from.get("party_players", 1)) + " players"
+	if not _token.is_empty() and int(invitation.get("trim", 0)) > 0:
+		_incoming.text += " — " + str(invitation.trim) + " companions will be retired to fit."
 	_accept.visible = not _token.is_empty()
 	_decline.visible = not _token.is_empty()

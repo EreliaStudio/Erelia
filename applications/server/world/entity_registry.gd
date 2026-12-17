@@ -56,7 +56,7 @@ func spawn(definition: Definition, world_id: String, position: Vector3, owner_ac
 
 # Reserve exactly three independent pending lifetimes, or none. The caller
 # must safely place all three before publishing readiness to clients.
-func reserve_squad(definition: Definition, world_id: String, positions: Array[Vector3], owner: String, store: Store = null) -> Squad:
+func reserve_squad(definition: Definition, world_id: String, positions: Array[Vector3], owner: String, store: Store = null, active_mask: int = 7) -> Squad:
 	if _closed or definition == null or definition.kind != Definition.HERO or owner.is_empty() or positions.size() != Squad.SIZE or _hero_slots.has(owner):
 		return null
 	var ids: Array[String] = []
@@ -67,7 +67,7 @@ func reserve_squad(definition: Definition, world_id: String, positions: Array[Ve
 				remove(id)
 			return null
 		ids.append(entity.id)
-	return Squad.new(owner, ids)
+	return Squad.new(owner, ids, active_mask)
 
 
 func hero_at(owner: String, slot: int) -> Entity:
