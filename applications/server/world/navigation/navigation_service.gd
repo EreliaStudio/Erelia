@@ -203,6 +203,10 @@ func cancel(id: int) -> void:
 		interest_revision += 1
 	_results.erase(id)
 
+func has_request(id: int) -> bool:
+	return _requests.has(id) or _results.has(id)
+
+
 func poll(id: int) -> Variant:
 	if not _results.has(id):
 		return null

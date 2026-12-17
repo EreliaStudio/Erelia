@@ -233,6 +233,13 @@ jobs:
           timeout --kill-after=5s 75s "$GODOT" --headless --script tests/navigation_multilevel_test.gd 2>&1 | tee navigation-multilevel.log
           grep -q '^NAVIGATION_MULTILEVEL_PASSED$' navigation-multilevel.log
           if grep -E "SCRIPT ERROR|Parse Error" navigation-multilevel.log; then exit 1; fi
+      - name: Test shared companion and NPC locomotion
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/shared_locomotion_test.gd 2>&1 | tee shared-locomotion.log
+          grep -q '^SHARED_LOCOMOTION_PASSED$' shared-locomotion.log
+          if grep -E "SCRIPT ERROR|Parse Error" shared-locomotion.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |
