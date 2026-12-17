@@ -13,11 +13,27 @@ const ChunkChecks = preload("res://tests/chunk_optimization_checks.gd")
 const PredictionChecks = preload("res://tests/movement_prediction_checks.gd")
 const EntityChecks = preload("res://tests/entity_lifecycle_checks.gd")
 
+const TEST_TIMEOUT_SECONDS := 90.0
+
 var store := Store.new()
+var _phase := "initialization"
 
 
 func _initialize() -> void:
+	# A script error can abort a coroutine without quitting the SceneTree.
+	# The external CI timeout also covers a blocked main thread or worker.
+	create_timer(TEST_TIMEOUT_SECONDS, true, false, true).timeout.connect(_on_timeout)
 	call_deferred("_run")
+
+
+func _on_timeout() -> void:
+	push_error("Performance regression timed out during: " + _phase)
+	quit(1)
+
+
+func _stage(label: String) -> void:
+	_phase = label
+	print("PERFORMANCE_REGRESSION_STAGE ", label)
 
 
 func _rates() -> bool:
@@ -82,12 +98,20 @@ func _faces_match(coordinate: Vector3i, neighbors: Dictionary) -> bool:
 
 
 func _run() -> void:
+	_stage("dependency compilation")
+	var helpers: Array[Script] = [ChunkChecks, PredictionChecks, EntityChecks]
+	for helper in helpers:
+		if not helper.can_instantiate():
+			_fail("regression helper failed to compile: " + helper.resource_path)
+			return
+	_stage("input budgets")
 	if Stream._next_due(0, 100000, 50000) != 150000 or Stream._next_due(50000, 221000, 50000) != 250000:
 		_fail("wall-clock service skips missed slots without catch-up")
 		return
 	if not _rates():
 		_fail("isolated input and ordinary request budgets")
 		return
+	_stage("terrain fixture and spawn cache")
 	var root_path := "res://content"
 	var catalog := Chunk.catalog(root_path)
 	store.geometry = Geometry.new()
@@ -103,6 +127,7 @@ func _run() -> void:
 		if store.surface_at(point.x, point.y) != store.terrain.surface_at(point.x, point.y):
 			_fail("prepared spawn heights preserve natural terrain")
 			return
+	_stage("initial collision seam")
 	var a := Vector3i(3, 0, 3)
 	var b := a + Vector3i.RIGHT
 	var interest := {a: 0, b: 1}
@@ -114,16 +139,19 @@ func _run() -> void:
 	var x := a.x * Chunk.SIDE + 8
 	var z := a.z * Chunk.SIDE + 8
 	var at := Vector3(x + 0.5, store.surface_at(x, z) + 0.04, z + 0.5)
+	_stage("entity lifecycle")
 	var entity_error := EntityChecks.run(store, at)
 	if not entity_error.is_empty():
 		_fail(entity_error)
 		return
+	_stage("movement prediction")
 	var prediction_error := PredictionChecks.run(store, at)
 	if not prediction_error.is_empty():
 		_fail(prediction_error)
 		return
 	# Removing a neighbor reopens its shared boundary. Dirty chunks are not
 	# considered collision-ready until the matching worker result is published.
+	_stage("collision invalidation and reload")
 	var reduced := {a: 0}
 	reduced.make_read_only()
 	store.collect(reduced)
@@ -140,10 +168,12 @@ func _run() -> void:
 	if not renderer.configure().is_empty():
 		_fail("renderer setup")
 		return
+	_stage("chunk optimization and idle world retirement")
 	var mesh_error := await ChunkChecks.run(self, renderer, catalog)
 	if not mesh_error.is_empty():
 		_fail(mesh_error)
 		return
+	_stage("diagnostic meshes and cleanup")
 	var node := renderer.build(a, store.chunks[a]["bytes"], {}, true, false)
 	if node == null or node.has_node("ColliderMesh") or Renderer.triangle_count(node, true) <= 0:
 		_fail("debug mesh must not exist during normal rendering")
@@ -170,6 +200,6 @@ func _run() -> void:
 
 
 func _fail(label: String) -> void:
-	push_error("Performance regression: " + label)
+	push_error("Performance regression [" + _phase + "]: " + label)
 	store.shutdown()
 	quit(1)
