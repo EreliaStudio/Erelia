@@ -19,6 +19,14 @@ var _renderer := Renderer.new()
 var _world_id := ""
 var _identity := ""
 var _local_entity_id := ""
+var _squad_revision := 0
+var _squad_slot := 0
+var _squad_slots: Array = []
+var _squad_buttons: Array[Button] = []
+var _squad_mode_buttons: Array[Button] = []
+var _squad_active_buttons: Array[Button] = []
+var _squad_row := HBoxContainer.new()
+var _squad_request := ""
 var _entity_states: Dictionary = {}
 var _local_visual_speed := 0.0
 var _snapshot_parts: Dictionary = {}
@@ -134,6 +142,29 @@ func _ready() -> void:
 	controls.text = "Click view · ZQSD / WASD · Space: jump · MMB: orbit · Wheel: zoom · F5: camera · F7: colliders · F: interact"
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(controls)
+	for slot in range(3):
+		var button := Button.new()
+		button.text = "Hero %d" % (slot + 1)
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(_select_hero.bind(slot))
+		_squad_buttons.append(button)
+		var group := VBoxContainer.new()
+		group.add_child(button)
+		var mode := Button.new()
+		mode.text = "Follow"
+		mode.focus_mode = Control.FOCUS_NONE
+		mode.pressed.connect(_toggle_hero_mode.bind(slot))
+		_squad_mode_buttons.append(mode)
+		group.add_child(mode)
+		var active := Button.new()
+		active.focus_mode = Control.FOCUS_NONE
+		active.text = "Remove"
+		active.pressed.connect(_toggle_hero_active.bind(slot))
+		_squad_active_buttons.append(active)
+		group.add_child(active)
+		_squad_row.add_child(group)
+	_squad_row.hide()
+	add_child(_squad_row)
 	add_child(_mode)
 	add_child(_triangle_status)
 	_update_mode()
@@ -187,6 +218,10 @@ func change_world(id: String) -> void:
 	_extent = Vector3i.ZERO
 	_avatars.clear()
 	_local_entity_id = ""
+	_squad_revision = 0
+	_squad_slots.clear()
+	_squad_request = ""
+	_squad_row.hide()
 	_entity_states.clear()
 	_local_visual_speed = 0.0
 	_snapshot_parts.clear()
@@ -280,7 +315,20 @@ func apply_event(event: String, data: Dictionary) -> void:
 			_snapshot = data
 			if not data.get("entity_id") is String or data["entity_id"].is_empty():
 				return
+			var previous_local := _local_entity_id
 			_local_entity_id = data["entity_id"]
+			if previous_local != _local_entity_id:
+				_remote_motion.erase(_local_entity_id)
+				_remote_motion.erase(previous_local)
+				_entity_states.erase(_local_entity_id)
+				_camera_valid = false
+				_local_visual_speed = 0.0
+				_last_direction = Vector2.ZERO
+				_jump_pending = false
+				_ready_to_move = false
+				if _avatars.has(previous_local):
+					_avatars[previous_local].show()
+			_apply_squad(data.get("squad", {}))
 			var wanted: Dictionary = {}
 			var labels: Dictionary = {}
 			var at := Vector3(data["position"][0], data["position"][1], data["position"][2])
@@ -308,10 +356,82 @@ func apply_event(event: String, data: Dictionary) -> void:
 			for name_key in wanted:
 				if not _avatars.has(name_key):
 					_avatars[name_key] = _avatar(labels[name_key], wanted[name_key], name_key == _local_entity_id, str(_entity_states.get(name_key, {}).get("model", "hero")))
+			for name_key in wanted:
+				var avatar: Node3D = _avatars[name_key]
+				var tag: Label3D = avatar.get_node_or_null("NameTag")
+				if tag != null:
+					tag.text = "You" if name_key == _local_entity_id else labels[name_key]
+				var debug: MeshInstance3D = avatar.get_node_or_null("ColliderMesh")
+				if debug != null and debug.material_override is StandardMaterial3D:
+					debug.material_override.albedo_color = Color("#f3d16b") if name_key == _local_entity_id else Color("#ff9063")
 			_targets = wanted
 			_update_mode()
 			_status.text = "%s | %d chunks | %d other entities | %.1f, %.1f, %.1f" % [_world_id, _chunk_bytes.size(),
 				maxi(0, _avatars.size() - int(data["ready"])), at.x, at.y, at.z]
+
+func _apply_squad(value: Variant) -> void:
+	if not value is Dictionary or not Movement.integer(value.get("revision"), 1, Movement.MAX_SEQUENCE) or not Movement.integer(value.get("controlled_slot"), 0, 2) or not value.get("slots") is Array or value["slots"].size() != 3:
+		_squad_revision = 0
+		_squad_slots.clear()
+		_squad_row.hide()
+		return
+	for index in range(3):
+		var entry: Variant = value["slots"][index]
+		if not entry is Dictionary or not Movement.integer(entry.get("slot"), index, index) or not entry.get("entity_id") is String or not entry.get("ready") is bool:
+			_squad_revision = 0
+			_squad_slots.clear()
+			_squad_row.hide()
+			return
+	_squad_revision = int(value["revision"])
+	_squad_slot = int(value["controlled_slot"])
+	_squad_slots = value["slots"]
+	for slot in range(3):
+		var button := _squad_buttons[slot]
+		button.text = "%sHero %d" % ["• " if slot == _squad_slot else "", slot + 1]
+		button.disabled = slot == _squad_slot or not _squad_slots[slot].get("ready", false) or not _squad_request.is_empty()
+		var active: bool = _squad_slots[slot].get("active", true)
+		var toggle := _squad_active_buttons[slot]
+		toggle.text = "Remove" if active else "Activate"
+		toggle.disabled = slot == _squad_slot or not _squad_request.is_empty() or (active and not _squad_slots[slot].get("ready", false))
+		var mode := _squad_mode_buttons[slot]
+		mode.text = ("Stay" if int(_squad_slots[slot].get("mode", 0)) == 1 else "Follow")
+		if slot != _squad_slot and _squad_slots[slot].get("status") in ["waiting", "blocked"]:
+			mode.text += " (" + str(_squad_slots[slot].status) + ")"
+		mode.disabled = slot == _squad_slot or not _squad_slots[slot].get("ready", false) or not _squad_request.is_empty()
+	_squad_row.show()
+
+
+func _toggle_hero_active(slot: int) -> void:
+	if _connection == null or _squad_revision == 0 or slot == _squad_slot or slot < 0 or slot >= _squad_slots.size() or not _squad_request.is_empty():
+		return
+	_squad_request = _connection.send_request("squad.active", {"slot": slot, "active": not _squad_slots[slot].get("active", true), "revision": _squad_revision})
+	if not _squad_request.is_empty():
+		for button in _squad_buttons + _squad_mode_buttons + _squad_active_buttons:
+			button.disabled = true
+		_view.grab_focus()
+
+
+func _toggle_hero_mode(slot: int) -> void:
+	if _connection == null or _squad_revision == 0 or slot < 0 or slot >= _squad_slots.size() or not _squad_request.is_empty():
+		return
+	var next := 1 - int(_squad_slots[slot].get("mode", 0))
+	_squad_request = _connection.send_request("squad.mode", {"slot": slot, "mode": next, "revision": _squad_revision})
+	if not _squad_request.is_empty():
+		for button in _squad_buttons + _squad_mode_buttons + _squad_active_buttons:
+			button.disabled = true
+		_view.grab_focus()
+
+
+func _select_hero(slot: int) -> void:
+	if _connection == null or _squad_revision == 0 or slot < 0 or slot >= _squad_slots.size() or slot == _squad_slot or not _squad_request.is_empty() or not _squad_slots[slot].get("ready", false):
+		return
+	_squad_request = _connection.send_request("squad.select", {"slot": slot, "revision": _squad_revision})
+	if not _squad_request.is_empty():
+		for button in _squad_buttons + _squad_mode_buttons + _squad_active_buttons:
+			button.disabled = true
+		_jump_pending = false
+		_view.grab_focus()
+
 
 func _create_city_hud() -> void:
 	var center := CenterContainer.new()
@@ -386,6 +506,13 @@ func _close_construction() -> void:
 
 
 func apply_response(message: Dictionary) -> void:
+	if not _squad_request.is_empty() and message.get("id") == _squad_request:
+		_squad_request = ""
+		if not _squad_slots.is_empty():
+			_apply_squad({"revision": _squad_revision, "controlled_slot": _squad_slot, "slots": _squad_slots})
+		if not message.get("ok", false):
+			_status.text = str(message.get("error", {}).get("message", "Hero unavailable."))
+		return
 	if _city_request.is_empty() or message.get("id") != _city_request:
 		return
 	_city_request = ""
@@ -430,6 +557,7 @@ func _avatar(label: String, at: Vector3, local: bool, model_id: String) -> Node3
 	debug.material_override = debug_material
 	node.add_child(debug)
 	var tag := Label3D.new()
+	tag.name = "NameTag"
 	tag.layers = 1
 	tag.text = "You" if local else label
 	tag.position.y = 2.15
@@ -450,7 +578,9 @@ func _update_mode() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if event.keycode == KEY_F and _view.has_focus() and not _construction.visible:
+	if event.keycode in [KEY_1, KEY_2, KEY_3] and _view.has_focus() and not _construction.visible and _squad_revision > 0:
+		_select_hero(event.keycode - KEY_1)
+	elif event.keycode == KEY_F and _view.has_focus() and not _construction.visible:
 		_interact()
 	elif event.keycode == KEY_ESCAPE and _construction.visible:
 		_close_construction()
@@ -577,7 +707,7 @@ func _simulate_local() -> void:
 		if not _ready_to_move:
 			_prediction_started = false
 			_jump_pending = false
-	if _ready_to_move and _connection != null:
+	if _ready_to_move and _connection != null and _squad_request.is_empty():
 		var direction := _movement_direction()
 		var jumping := _movement_jump()
 		if not jumping:

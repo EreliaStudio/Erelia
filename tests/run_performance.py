@@ -26,6 +26,7 @@ parser.add_argument("--jitter-ms", type=int, default=0, help="Maximum seeded per
 parser.add_argument("--congestion-ms", type=int, default=0, help="Periodic bounded queueing delay")
 parser.add_argument("--graphical", action="store_true", help="Render the primary real client using an available display")
 parser.add_argument("--legacy-comparison", action="store_true", help="Historical direction-only workload, not acceptance evidence")
+parser.add_argument("--squads", action="store_true", help="Enable three independently simulated Heroes per player")
 parser.add_argument("--strict", action="store_true", help="Fail when the 10-player timing targets are missed")
 parser.add_argument("--lifecycle", action="store_true", help="Exercise chunk traversal, jumps and rotating reconnects during the load (minimum 30 seconds)")
 args = parser.parse_args()
@@ -33,6 +34,8 @@ if args.prediction_rtt_ms is not None and not 0 <= args.prediction_rtt_ms <= 100
     parser.error("Prediction RTT must be between 0 and 1000 ms.")
 if not 0 <= args.congestion_ms <= 250 or not 0 <= args.jitter_ms <= 100 or (args.legacy_comparison and (args.graphical or args.prediction_rtt_ms is not None)):
     parser.error("Use bounded jitter and graphical mode only for the prediction scenario.")
+if args.squads and args.legacy_comparison:
+    parser.error("Squads require the predicted movement workload.")
 if args.seconds < 4 or (args.built_city and not args.generated) or (args.lifecycle and (args.seconds < 30 or args.legacy_comparison)):
     parser.error("Use at least four seconds; built-city requires generated terrain.")
 
@@ -45,6 +48,7 @@ with tempfile.TemporaryDirectory() as work:
                ERELIA_SERVER_SEED="performance-fixture", ERELIA_PERF_METRICS="1",
                ERELIA_WORLD_STATE=str(work / "world.sqlite3"),
                TEST_PERF_PLAYERS=str(args.players), TEST_PERF_SECONDS=str(args.seconds),
+               ERELIA_ENABLE_SQUADS="1" if args.squads else "0", TEST_PERF_SQUADS="1" if args.squads else "0",
                TEST_PERF_FLAT="0" if args.generated else "1",
                TEST_PERF_DISPERSED="1" if args.dispersed else "0",
                TEST_PERF_BUILT_CITY="1" if args.built_city else "0",
@@ -102,7 +106,7 @@ with tempfile.TemporaryDirectory() as work:
     try:
         print("LOAD_CONFIGURATION", json.dumps({"godot": subprocess.check_output([args.godot, "--version"], text=True).strip(),
               "os": platform.platform(), "cpu": platform.processor() or (next((line.split(":", 1)[1].strip() for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")), "unknown") if pathlib.Path("/proc/cpuinfo").exists() else "unknown"),
-              "logical_cpus": os.cpu_count(), "players": args.players, "duration": args.seconds,
+              "logical_cpus": os.cpu_count(), "players": args.players, "duration": args.seconds, "squads": args.squads,
               "generated": args.generated, "built_city": args.built_city, "dispersed": args.dispersed, "legacy_comparison": args.legacy_comparison, "graphical": args.graphical, "lifecycle": args.lifecycle,
               "seed": env["ERELIA_SERVER_SEED"], "nominal_rtt_ms": args.prediction_rtt_ms or 0, "jitter_ms": args.jitter_ms, "congestion_ms": args.congestion_ms}))
         server = json.loads(subprocess.check_output(account_cmd + ["add-server", "--name", "Performance",
@@ -196,6 +200,8 @@ with tempfile.TemporaryDirectory() as work:
                         and m["window_end_unix_ms"] - m["window_ms"] <= active_wall_ms + args.seconds * 1000 - 1000))]
         if not nominal:
             raise RuntimeError("No metrics window with the full active roster")
+        if args.squads and any(m.get("squads") != args.players or m.get("owned_heroes") != args.players * 3 for m in nominal):
+            raise RuntimeError("Full three-Hero roster was not simulated")
         clean = metrics[-1] if metrics else {}
         if any(clean.get(key, -1) != 0 for key in ("observers", "chunks", "generation_pending", "collision_dirty")):
             raise RuntimeError("Server did not release all observed chunks")
@@ -204,7 +210,7 @@ with tempfile.TemporaryDirectory() as work:
             "machine": platform.machine(), "logical_cpus": os.cpu_count(),
             "fixture": ("generated-built" if args.built_city else "generated") if args.generated else "flat",
             "dispersed": args.dispersed,
-            "players": args.players, "active_windows": len(nominal),
+            "players": args.players, "squads": args.squads, "owned_heroes": args.players * (3 if args.squads else 1), "active_windows": len(nominal),
             "active_payload_rx_bytes_per_second": 1000 * sum(m["rx_bytes"] for m in nominal) / sum(m["window_ms"] for m in nominal),
             "active_payload_tx_bytes_per_second": 1000 * sum(m["tx_bytes"] for m in nominal) / sum(m["window_ms"] for m in nominal),
             "min_hz": min(m["actual_hz"] for m in nominal),

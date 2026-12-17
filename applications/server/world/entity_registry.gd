@@ -4,8 +4,10 @@ const Definition = preload("res://shared/entities/entity_definition.gd")
 const Entity = preload("res://applications/server/world/runtime_entity.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Motion = preload("res://shared/character_motion.gd")
+const Squad = preload("res://applications/server/world/hero_squad.gd")
 
 var _entities: Dictionary[String, Entity] = {}
+var _hero_slots: Dictionary = {} # account ID -> slot -> runtime ID
 var _next_id := 1
 var _closed := false
 
@@ -13,7 +15,7 @@ var _closed := false
 # Heroes reserve a pending lifetime before the observer's bounded spawn
 # search (streamed collisions may not exist yet). Static fixtures must
 # already have known terrain and a physically supported landing.
-func spawn(definition: Definition, world_id: String, position: Vector3, owner_account_id: String = "", store: Store = null) -> Entity:
+func spawn(definition: Definition, world_id: String, position: Vector3, owner_account_id: String = "", store: Store = null, slot: int = -1) -> Entity:
 	if _closed or definition == null or not definition.is_valid() or world_id.is_empty() or not position.is_finite():
 		return null
 	if position.x < 0.0 or position.y < 0.0 or position.z < 0.0:
@@ -25,12 +27,14 @@ func spawn(definition: Definition, world_id: String, position: Vector3, owner_ac
 	if definition.kind == Definition.HERO:
 		if owner_account_id.is_empty():
 			return null
-		# v0.0.14 exposes just one Hero per account.
-		for existing: Entity in _entities.values():
-			if existing.owner_account_id == owner_account_id:
-				return null
+		# Legacy single-Hero callers reserve slot zero until the squad
+		# entry path is integrated. All slots are server-selected.
+		if slot == -1:
+			slot = 0
+		if slot < 0 or slot >= Squad.SIZE or _hero_slots.get(owner_account_id, {}).has(slot):
+			return null
 	else:
-		if not owner_account_id.is_empty() or store == null or not store.region_known(position):
+		if slot != -1 or not owner_account_id.is_empty() or store == null or not store.region_known(position):
 			return null
 		var probe := Motion.new()
 		probe.attach(store.physics.space)
@@ -41,9 +45,42 @@ func spawn(definition: Definition, world_id: String, position: Vector3, owner_ac
 			return null
 	var identifier := "entity-%d" % _next_id
 	_next_id += 1
-	var entity := Entity.new(identifier, definition, world_id, position, owner_account_id)
+	var entity := Entity.new(identifier, definition, world_id, position, owner_account_id, slot)
 	_entities[identifier] = entity
+	if definition.kind == Definition.HERO:
+		if not _hero_slots.has(owner_account_id):
+			_hero_slots[owner_account_id] = {}
+		_hero_slots[owner_account_id][slot] = identifier
 	return entity
+
+
+# Reserve exactly three independent pending lifetimes, or none. The caller
+# must safely place all three before publishing readiness to clients.
+func reserve_squad(definition: Definition, world_id: String, positions: Array[Vector3], owner: String, store: Store = null, active_mask: int = 7) -> Squad:
+	if _closed or definition == null or definition.kind != Definition.HERO or owner.is_empty() or positions.size() != Squad.SIZE or _hero_slots.has(owner):
+		return null
+	var ids: Array[String] = []
+	for slot in range(Squad.SIZE):
+		var entity := spawn(definition, world_id, positions[slot], owner, store, slot)
+		if entity == null:
+			for id in ids:
+				remove(id)
+			return null
+		ids.append(entity.id)
+	return Squad.new(owner, ids, active_mask)
+
+
+func hero_at(owner: String, slot: int) -> Entity:
+	return get_entity(_hero_slots.get(owner, {}).get(slot, ""))
+
+
+func release_squad(squad: Squad) -> void:
+	if squad == null:
+		return
+	for slot in range(Squad.SIZE):
+		var entity := hero_at(squad.account_id, slot)
+		if entity != null and entity.id == squad.hero_id(slot):
+			remove(entity.id)
 
 
 func get_entity(id: String) -> Entity:
@@ -55,6 +92,11 @@ func remove(id: String) -> void:
 	if entity == null:
 		return
 	_entities.erase(id)
+	if entity.definition.kind == Definition.HERO:
+		var slots: Dictionary = _hero_slots.get(entity.owner_account_id, {})
+		slots.erase(entity.hero_slot)
+		if slots.is_empty():
+			_hero_slots.erase(entity.owner_account_id)
 	entity.close()
 
 
