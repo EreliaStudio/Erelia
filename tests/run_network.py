@@ -221,10 +221,10 @@ with tempfile.TemporaryDirectory() as temp:
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
-        if squads_only:
+        if monsters_only:
             check_script("tests/monster_network_test.gd", "MONSTER_NETWORK_PASSED", env, graphical=visual)
-            if monsters_only:
-                sys.exit(0)
+            sys.exit(0)
+        if squads_only:
             check_script("tests/squad_network_test.gd", "SQUAD_NETWORK_TEST_PASSED", env, graphical=visual)
             check_script("tests/party_registry_test.gd", "PARTY_REGISTRY_PASSED", env)
             check_script("tests/party_network_test.gd", "PARTY_NETWORK_PASSED", env)
