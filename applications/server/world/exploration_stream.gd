@@ -1036,8 +1036,11 @@ func _publish_players(send: Callable) -> void:
 		var buckets: Dictionary = occupied[observer.world_id]
 		if not buckets.has(coordinate):
 			buckets[coordinate] = []
-		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _remote_position(observer.position), "epoch": observer.epoch, "facing": snappedf(observer.controlled.facing, 0.01), "pose": _animation_state(observer)}})
 		var squad: HeroSquad = _squads.get(session)
+		# The private input epoch changes on selection; the remote interpolation
+		# lifetime does not. Squad travel will explicitly rotate pose epochs.
+		var pose_epoch := observer.controlled.id if squad != null else observer.epoch
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _remote_position(observer.position), "epoch": pose_epoch, "facing": snappedf(observer.controlled.facing, 0.01), "pose": _animation_state(observer)}})
 		if squad != null:
 			for slot in range(HeroSquad.SIZE):
 				var entity := _entities.hero_at(squad.account_id, slot)
