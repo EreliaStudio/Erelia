@@ -23,6 +23,8 @@ var _squad_revision := 0
 var _squad_slot := 0
 var _squad_slots: Array = []
 var _squad_buttons: Array[Button] = []
+var _squad_mode_buttons: Array[Button] = []
+var _squad_active_buttons: Array[Button] = []
 var _squad_row := HBoxContainer.new()
 var _squad_request := ""
 var _entity_states: Dictionary = {}
@@ -146,7 +148,21 @@ func _ready() -> void:
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(_select_hero.bind(slot))
 		_squad_buttons.append(button)
-		_squad_row.add_child(button)
+		var group := VBoxContainer.new()
+		group.add_child(button)
+		var mode := Button.new()
+		mode.text = "Follow"
+		mode.focus_mode = Control.FOCUS_NONE
+		mode.pressed.connect(_toggle_hero_mode.bind(slot))
+		_squad_mode_buttons.append(mode)
+		group.add_child(mode)
+		var active := Button.new()
+		active.focus_mode = Control.FOCUS_NONE
+		active.text = "Remove"
+		active.pressed.connect(_toggle_hero_active.bind(slot))
+		_squad_active_buttons.append(active)
+		group.add_child(active)
+		_squad_row.add_child(group)
 	_squad_row.hide()
 	add_child(_squad_row)
 	add_child(_mode)
@@ -373,7 +389,37 @@ func _apply_squad(value: Variant) -> void:
 		var button := _squad_buttons[slot]
 		button.text = "%sHero %d" % ["• " if slot == _squad_slot else "", slot + 1]
 		button.disabled = slot == _squad_slot or not _squad_slots[slot].get("ready", false) or not _squad_request.is_empty()
+		var active: bool = _squad_slots[slot].get("active", true)
+		var toggle := _squad_active_buttons[slot]
+		toggle.text = "Remove" if active else "Activate"
+		toggle.disabled = slot == _squad_slot or not _squad_request.is_empty() or (active and not _squad_slots[slot].get("ready", false))
+		var mode := _squad_mode_buttons[slot]
+		mode.text = ("Stay" if int(_squad_slots[slot].get("mode", 0)) == 1 else "Follow")
+		if slot != _squad_slot and _squad_slots[slot].get("status") in ["waiting", "blocked"]:
+			mode.text += " (" + str(_squad_slots[slot].status) + ")"
+		mode.disabled = slot == _squad_slot or not _squad_slots[slot].get("ready", false) or not _squad_request.is_empty()
 	_squad_row.show()
+
+
+func _toggle_hero_active(slot: int) -> void:
+	if _connection == null or _squad_revision == 0 or slot == _squad_slot or slot < 0 or slot >= _squad_slots.size() or not _squad_request.is_empty():
+		return
+	_squad_request = _connection.send_request("squad.active", {"slot": slot, "active": not _squad_slots[slot].get("active", true), "revision": _squad_revision})
+	if not _squad_request.is_empty():
+		for button in _squad_buttons + _squad_mode_buttons + _squad_active_buttons:
+			button.disabled = true
+		_view.grab_focus()
+
+
+func _toggle_hero_mode(slot: int) -> void:
+	if _connection == null or _squad_revision == 0 or slot < 0 or slot >= _squad_slots.size() or not _squad_request.is_empty():
+		return
+	var next := 1 - int(_squad_slots[slot].get("mode", 0))
+	_squad_request = _connection.send_request("squad.mode", {"slot": slot, "mode": next, "revision": _squad_revision})
+	if not _squad_request.is_empty():
+		for button in _squad_buttons + _squad_mode_buttons + _squad_active_buttons:
+			button.disabled = true
+		_view.grab_focus()
 
 
 func _select_hero(slot: int) -> void:
@@ -381,7 +427,7 @@ func _select_hero(slot: int) -> void:
 		return
 	_squad_request = _connection.send_request("squad.select", {"slot": slot, "revision": _squad_revision})
 	if not _squad_request.is_empty():
-		for button in _squad_buttons:
+		for button in _squad_buttons + _squad_mode_buttons + _squad_active_buttons:
 			button.disabled = true
 		_jump_pending = false
 		_view.grab_focus()
@@ -462,6 +508,8 @@ func _close_construction() -> void:
 func apply_response(message: Dictionary) -> void:
 	if not _squad_request.is_empty() and message.get("id") == _squad_request:
 		_squad_request = ""
+		if not _squad_slots.is_empty():
+			_apply_squad({"revision": _squad_revision, "controlled_slot": _squad_slot, "slots": _squad_slots})
 		if not message.get("ok", false):
 			_status.text = str(message.get("error", {}).get("message", "Hero unavailable."))
 		return

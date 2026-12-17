@@ -138,6 +138,9 @@ func _initialize_database(db: Object, server_id: String, seed: String, world_ids
 	if not db.query("CREATE TABLE IF NOT EXISTS player_positions (account_id TEXT PRIMARY KEY NOT NULL REFERENCES players(account_id), world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id), x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL);"):
 		db.query("ROLLBACK;")
 		return ERR_CANT_CREATE
+	if not db.query("CREATE TABLE IF NOT EXISTS player_squad_selection (account_id TEXT PRIMARY KEY NOT NULL REFERENCES players(account_id), active_mask INTEGER NOT NULL CHECK(active_mask BETWEEN 1 AND 7));"):
+		db.query("ROLLBACK;")
+		return ERR_CANT_CREATE
 	if not db.query("CREATE TABLE IF NOT EXISTS site_events (world_id TEXT NOT NULL REFERENCES unlocked_worlds(world_id), site TEXT NOT NULL, PRIMARY KEY(world_id,site));") or not db.query("SELECT world_id,site FROM site_events ORDER BY rowid;"):
 		db.query("ROLLBACK;")
 		return ERR_INVALID_DATA
@@ -266,12 +269,12 @@ func _execute(operation: Callable, slot: Array[Dictionary]) -> void:
 
 
 func _restore(db: Object, account_id: String) -> Dictionary:
-	if not db.query_with_bindings("SELECT p.world_id, c.x, c.y, c.z FROM players p LEFT JOIN player_positions c ON c.account_id=p.account_id AND c.world_id=p.world_id WHERE p.account_id=?;", [account_id]):
+	if not db.query_with_bindings("SELECT p.world_id, c.x, c.y, c.z, s.active_mask FROM players p LEFT JOIN player_positions c ON c.account_id=p.account_id AND c.world_id=p.world_id LEFT JOIN player_squad_selection s ON s.account_id=p.account_id WHERE p.account_id=?;", [account_id]):
 		return {"error": ERR_INVALID_DATA}
 	if db.query_result.size() == 1:
 		var row: Dictionary = db.query_result[0]
 		var position: Variant = null if row["x"] == null else Vector3(row["x"], row["y"], row["z"])
-		return {"error": OK, "world_id": row["world_id"], "position": position}
+		return {"error": OK, "world_id": row["world_id"], "position": position, "active_mask": int(row["active_mask"]) if row["active_mask"] != null else 7}
 	if not db.query_with_bindings("INSERT INTO players VALUES (?,?);", [account_id, _starting_world]):
 		return {"error": ERR_CANT_CREATE}
 	return {"error": OK, "world_id": _starting_world}
@@ -306,9 +309,22 @@ func _unlock(db: Object, source: String, world_id: String, ordinal: int, fingerp
 
 
 # Coalesce checkpoints per account. Workers never touch live observers.
-func queue_position(account_id: String, world_id: String, position: Vector3) -> void:
+func queue_position(account_id: String, world_id: String, position: Vector3, active_mask: int = -1) -> void:
 	if position.is_finite():
-		_position_queue[account_id] = {"world_id": world_id, "position": position}
+		if active_mask == -1:
+			active_mask = int(_position_queue.get(account_id, {}).get("active_mask", -1))
+		_position_queue[account_id] = {"world_id": world_id, "position": position, "active_mask": active_mask}
+
+
+# A merge may trim the reserved roster of a disconnected member. Use
+# the same per-account queue/barrier, without overwriting its saved position.
+func queue_squad_selection(account_id: String, mask: int) -> void:
+	if mask < 1 or mask > 7:
+		return
+	if _position_queue.has(account_id):
+		_position_queue[account_id]["active_mask"] = mask
+	else:
+		_position_queue[account_id] = {"world_id": "", "position": null, "active_mask": mask}
 
 
 func collect_positions() -> void:
@@ -328,7 +344,7 @@ func collect_positions() -> void:
 		var value: Dictionary = _position_queue[account_id]
 		_position_queue.erase(account_id)
 		var slot: Array[Dictionary] = [{}]
-		var task := WorkerThreadPool.add_task(_execute.bind(_save_position.bind(account_id, value["world_id"], value["position"]), slot), true, "Position checkpoint")
+		var task := WorkerThreadPool.add_task(_execute.bind(_save_checkpoint.bind(account_id, value["world_id"], value["position"], value["active_mask"]), slot), true, "Position checkpoint")
 		_position_tasks[account_id] = {"task": task, "slot": slot}
 
 
@@ -350,6 +366,22 @@ func flush_positions() -> void:
 			if _position_tasks[account_id]["slot"][0].get("error") != OK:
 				push_warning("Position checkpoint failed during shutdown.")
 			_position_tasks.erase(account_id)
+
+
+# Persist the selected live roster with the existing position checkpoint.
+# A legacy single-Hero checkpoint does not overwrite the saved squad mask.
+func _save_checkpoint(db: Object, account_id: String, world_id: String, position: Variant, active_mask: int) -> Dictionary:
+	if position == null:
+		var success: bool = db.query_with_bindings("INSERT INTO player_squad_selection(account_id,active_mask) SELECT account_id,? FROM players WHERE account_id=? ON CONFLICT(account_id) DO UPDATE SET active_mask=excluded.active_mask;", [active_mask, account_id])
+		return {"error": OK if success else ERR_CANT_CREATE}
+	if active_mask == -1:
+		return _save_position(db, account_id, world_id, position)
+	if active_mask < 1 or active_mask > 7 or not db.query("BEGIN IMMEDIATE;"):
+		return {"error": ERR_CANT_CREATE}
+	if _save_position(db, account_id, world_id, position)["error"] != OK or not db.query_with_bindings("INSERT INTO player_squad_selection(account_id,active_mask) SELECT account_id,? FROM players WHERE account_id=? AND world_id=? ON CONFLICT(account_id) DO UPDATE SET active_mask=excluded.active_mask;", [active_mask, account_id, world_id]) or not db.query("COMMIT;"):
+		db.query("ROLLBACK;")
+		return {"error": ERR_CANT_CREATE}
+	return {"error": OK}
 
 
 func _save_position(db: Object, account_id: String, world_id: String, position: Vector3) -> Dictionary:

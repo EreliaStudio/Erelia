@@ -110,6 +110,7 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	_router.register("exploration.input", _exploration_input)
 	_router.register("squad.select", _select_hero)
 	_router.register("squad.mode", _hero_mode)
+	_router.register("squad.active", _hero_active)
 	_router.register("party.invite", _party_invite)
 	_router.register("party.respond", _party_respond)
 	_router.register("party.leave", _party_leave)
@@ -235,7 +236,9 @@ func _enter_exploration(account_id: String, id: String, params: Dictionary) -> D
 	if not preparation.is_empty():
 		push_warning(preparation)
 		return Protocol.failure(id, "invalid_terrain", preparation)
-	var error := _exploration.enter(session, world, params["revision"], _send, _worlds.player(account_id).saved_position, _worlds)
+	var error := _exploration.enter(session, world, params["revision"], _send, _worlds.player(account_id).saved_position, _worlds, _parties.active_mask(account_id))
+	if error.is_empty():
+		_parties.set_controlled(account_id, _exploration.squad_controlled_slot(session))
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 
@@ -252,7 +255,34 @@ func _select_hero(account_id: String, id: String, params: Dictionary) -> Diction
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	var error := _exploration.select_hero(session, params)
+	if error.is_empty():
+		_parties.set_controlled(account_id, _exploration.squad_controlled_slot(session))
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _hero_mode(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var error := _exploration.set_hero_mode(session, params)
+	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+# Capacity check, entity state change and party mask commit share one
+# synchronous authoritative dispatch; there is no await between them.
+func _hero_active(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var permits := func(mask: int) -> bool: return _parties.can_set_mask(account_id, mask)
+	var error := _exploration.set_hero_active(session, params, permits)
+	if not error.is_empty():
+		return Protocol.failure(id, error, error.replace("_", " "))
+	var committed := _parties.set_mask(account_id, _exploration.squad_mask(session))
+	assert(committed)
+	_exploration.checkpoint_squad(session, _worlds)
+	_publish_parties()
+	return Protocol.response(id, {})
 
 
 func _site_interact(account_id: String, id: String, params: Dictionary) -> Dictionary:
@@ -424,7 +454,7 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 		_send(session, Protocol.failure(id, "storage_unavailable", "Cannot restore player state."))
 		return
 	session.opened = true
-	_parties.connect_player(session.account_id, session.name, Time.get_ticks_msec())
+	_parties.connect_player(session.account_id, session.name, Time.get_ticks_msec(), _worlds.player(session.account_id).saved_active_mask if _exploration._squad_enabled else 1)
 	_send(session, Protocol.response(id, {}))
 	_send(session, Protocol.make_notification("session.welcome", {"name": session.name}))
 	_send(session, _catalog_notification())
@@ -470,7 +500,22 @@ func _party_invite(account_id: String, id: String, params: Dictionary) -> Dictio
 func _party_respond(account_id: String, id: String, params: Dictionary) -> Dictionary:
 	if params.size() != 2 or not params.get("token") is String or params.token.length() != 32 or not params.get("accept") is bool:
 		return Protocol.failure(id, "invalid_arguments", "Expected an invitation token and decision.")
-	return _party_result(id, _parties.respond(account_id, params.token, params.accept, Time.get_ticks_msec()))
+	return _party_result(id, _parties.respond(account_id, params.token, params.accept, Time.get_ticks_msec(), _apply_party_trim))
+
+
+# Validate all affected squads before removing any companions. The party
+# registry then commits the merged membership and masks on this same stack.
+func _apply_party_trim(changes: Dictionary) -> String:
+	for account in changes:
+		var session := _session_for(account)
+		if session != null and not _exploration.can_trim_squad(session, int(changes[account])):
+			return "squad_busy"
+	for account in changes:
+		var session := _session_for(account)
+		if session != null:
+			_exploration.trim_squad(session, int(changes[account]))
+		_worlds.checkpoint_squad_selection(account, int(changes[account]))
+	return ""
 
 
 func _party_leave(account_id: String, id: String, params: Dictionary) -> Dictionary:

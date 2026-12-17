@@ -4,55 +4,78 @@ const Registry = preload("res://applications/server/party_registry.gd")
 
 func _initialize() -> void:
 	var p := Registry.new()
-	for i in range(5):
+	for i in range(13):
 		p.connect_player(str(i), "Same name", 0)
-	var handles: Array[String] = []
-	for i in range(5):
-		handles.append(p.view(str(i)).self)
-	if not _check(handles[0] != handles[1], "opaque distinct handles"):
+	if not _check(p.view("0").members.size() == 1 and p.view("0").heroes == 3 and p.view("0").self != p.view("1").self, "solo party and opaque handles"):
 		return
-	if not _check(p.invite("0", handles[1], 0).is_empty(), "first invite"):
+	if not _check(_merge(p, "0", "1", 1) and _merge(p, "2", "3", 2) and _merge(p, "0", "3", 3), "redirect member invitation and merge two parties"):
 		return
-	var token: String = p.view("1").invite.token
-	if not _check(p.view("2").invite.is_empty() and p.respond("2", token, true, 1) == "invalid_invite", "private token"):
+	if not _check(p.view("0").members.size() == 4 and p.view("0").heroes == 12, "four full squads"):
 		return
-	if not _check(p.respond("1", token, true, 2).is_empty() and p.respond("1", token, true, 3) == "invalid_invite", "one-shot accept"):
+	p.set_controlled("4", 2)
+	if not _check(p.invite("0", p.view("4").self, 4).is_empty(), "invite despite hero cap"):
 		return
-	if not _check(p.invite("1", handles[2], 4) == "not_party_leader", "leader authority"):
+	var token: String = p.view("4").invite.token
+	if not _check(p.respond("5", token, true, 5) == "invalid_invite", "alien token"):
 		return
-	for i in range(2, 5):
-		if not _check(p.invite("0", handles[i], 4).is_empty(), "parallel invite"):
+	var reject := func(_changes: Dictionary) -> String: return "squad_busy"
+	if not _check(p.respond("4", token, true, 6, reject) == "squad_busy" and p.view("0").members.size() == 4 and p.view("4").heroes == 3, "reject trim atomically"):
+		return
+	if not _check(_merge(p, "0", "4", 7) and p.view("0").heroes == 12 and p.view("0").members.size() == 5 and (p.active_mask("4") & 4) != 0, "automatic fair trim preserves controlled slot"):
+		return
+	if not _check(not p.can_set_mask("4", 7) and not p.set_mask("4", 7), "capacity blocks activation"):
+		return
+	for i in range(5, 11):
+		if not _check(_merge(p, "0", str(i), 8 + i), "grow party"):
 			return
-	var losing: String = p.view("4").invite.token
-	for i in [2, 3]:
-		if not _check(p.respond(str(i), p.view(str(i)).invite.token, true, 5).is_empty(), "successful accept"):
-			return
-	if not _check(not p.respond("4", losing, true, 6).is_empty() and p.view("0").members.size() == 4 and p.view("4").members.is_empty(), "capacity race"):
+	if not _check(p.view("0").members.size() == 11 and p.view("0").heroes == 12, "eleven player capacity"):
 		return
-	p.disconnect_player("0", 10)
+	for i in [11, 12]:
+		if not _check(p.invite("0", p.view(str(i)).self, 20).is_empty(), "parallel final player invite"):
+			return
+	var rival: String = p.view("12").invite.token
+	if not _check(p.respond("11", p.view("11").invite.token, true, 21).is_empty() and p.respond("12", rival, true, 21) == "party_full", "concurrent final player cap"):
+		return
+	if not _check(p.view("0").heroes == 12 and p.view("0").members.size() == 12 and p.view("12").members.size() == 1, "12 distinct players and thirteen rejected"):
+		return
+	for member in p.view("0").members:
+		if not _check(member.heroes == 1, "all twelve have one Hero"):
+			return
+	p.disconnect_player("0", 22)
 	if not _check(not p.view("1").members[0].online, "offline leader retained"):
 		return
-	p.connect_player("0", "Same name", 20)
-	if not _check(p.view("0").self == handles[0] and p.view("0").members.size() == 4, "grace reconnect"):
+	p.connect_player("0", "Same name", 23, 7)
+	if not _check(p.view("0").heroes == 12 and p.active_mask("0") == 1, "grace holds composition"):
+		return
+	p.leave("11")
+	if not _check(p.view("11").members.size() == 1 and p.view("0").members.size() == 11, "leave creates solo party"):
+		return
+	if not _check(p.set_mask("1", 3) and not p.set_mask("2", 3), "last Hero slot race"):
 		return
 	p.disconnect_player("0", 30)
 	p.expire(30 + Registry.GRACE_MS)
-	if not _check(p.view("1").leader and p.view("1").members.size() == 3, "leader handoff on timeout"):
+	if not _check(p.view("1").leader, "leader handoff"):
 		return
-	if not _check(p.invite("1", handles[4], 70000).is_empty(), "invite after handoff"):
+	if not _check(p.invite("1", p.view("12").self, 70000).is_empty(), "invite after handoff"):
 		return
-	token = p.view("4").invite.token
-	if not _check(p.respond("4", token, true, 70000 + Registry.INVITE_MS) == "invalid_invite", "expiry"):
+	token = p.view("12").invite.token
+	if not _check(p.respond("12", token, true, 70000 + Registry.INVITE_MS) == "invalid_invite", "expiry"):
 		return
-	p.invite("1", handles[4], 110000)
-	if not _check(p.respond("4", p.view("4").invite.token, false, 110001).is_empty() and p.view("4").members.is_empty(), "decline"):
-		return
-	p.leave("2")
-	p.leave("3")
-	if not _check(p.view("1").members.is_empty(), "dissolve final member"):
+	p.invite("1", p.view("12").self, 110000)
+	if not _check(p.respond("12", p.view("12").invite.token, false, 110001).is_empty() and p.view("12").members.size() == 1, "decline remains solo"):
 		return
 	print("PARTY_REGISTRY_PASSED")
 	quit(0)
+
+func _merge(p: Registry, sender: String, member: String, now: int) -> bool:
+	if not p.invite(sender, p.view(member).self, now).is_empty():
+		return false
+	var leader: String = p.view(member).members[0].handle
+	for account in range(13):
+		var view := p.view(str(account))
+		if view.get("self") == leader:
+			return p.respond(str(account), view.invite.token, true, now).is_empty()
+	return false
 
 func _check(condition: bool, label: String) -> bool:
 	if not condition:

@@ -147,6 +147,51 @@ func _run() -> void:
 	if _remote_position(ids[2]).distance_to(moved) > 0.1:
 		_fail("previously controlled Hero did not retain its position")
 		return
+	# Restore Follow for both companions. Move the leader and confirm the
+	# remote observer sees each independently move, not a local animation.
+	for index in [1, 2]:
+		var revision: int = local._squad_revision
+		var request: String = view._connection.send_request("squad.mode", {"slot": index, "mode": 0, "revision": revision})
+		if not await _wait(func() -> bool: return _replies.get(request, {}).get("ok", false) and local._squad_revision > revision and local._squad_slots[index].get("mode") == 0, "resume Follow"):
+			return
+	var follower_start := [_remote_position(ids[1]), _remote_position(ids[2])]
+	movement_count = 0
+	movement_deadline = Time.get_ticks_msec() + 7000
+	while movement_count < 90 and Time.get_ticks_msec() < movement_deadline:
+		await physics_frame
+		if not local._region_known(local._prediction.motion.position):
+			continue
+		var command: Dictionary = local._prediction.command(Vector2(0, 1.0), false)
+		if command.is_empty():
+			continue
+		if view._connection.send_request("exploration.input", command).is_empty():
+			_fail("follow movement not sent")
+			return
+		local._prediction.record(command, local._region_known, local._collision_revision)
+		movement_count += 1
+	if movement_count != 90:
+		_fail("follow movement budget")
+		return
+	if not await _wait(func() -> bool:
+		var leader: Variant = _remote_position(ids[0])
+		var first: Variant = _remote_position(ids[1])
+		var second: Variant = _remote_position(ids[2])
+		return leader is Vector3 and first is Vector3 and second is Vector3 and first.distance_to(follower_start[0]) > 1.0 and second.distance_to(follower_start[1]) > 1.0 and first.distance_to(leader) < 3.0 and second.distance_to(leader) < 3.0, "both remote followers catch up", 15000):
+		return
+	# Retire through the actual HUD and verify the remote entity disappears.
+	var invalid_retire: String = view._connection.send_request("squad.active", {"slot": 0, "active": false, "revision": local._squad_revision})
+	if not await _wait(func() -> bool: return _replies.get(invalid_retire, {}).get("error", {}).get("code") == "controlled_hero_required", "controlled hero cannot retire"):
+		return
+	local._toggle_hero_active(2)
+	if not await _wait(func() -> bool: return not local._squad_slots[2].get("active", true) and _remote_position(ids[2]) == null and not local._avatars.has(ids[2]), "retire companion"):
+		return
+	local._toggle_hero_active(2)
+	if not await _wait(func() -> bool: return local._squad_slots[2].get("active", false) and local._squad_slots[2].entity_id == ids[2] and _remote_position(ids[2]) != null, "reactivate same slot"):
+		return
+	for index in [1, 2]:
+		local._toggle_hero_active(index)
+		if not await _wait(func() -> bool: return not local._squad_slots[index].get("active", true) and _remote_position(ids[index]) == null, "retire to single hero"):
+			return
 	view._connection.disconnect_from_server()
 	if not await _wait(func() -> bool:
 		for id in ids:
@@ -169,8 +214,13 @@ func _run() -> void:
 	if not await _wait(func() -> bool: return new_snapshot.get("ready", false) and new_snapshot.get("squad", {}).get("slots", []).size() == 3, "new three-Hero lifetime"):
 		return
 	for slot in new_snapshot.squad.slots:
-		if slot.entity_id in ids or not slot.ready:
+		if slot.entity_id in ids or bool(slot.ready) != (int(slot.slot) == 0) or bool(slot.active) != (int(slot.slot) == 0):
 			_fail("reconnect resurrected a stale lifetime or failed to place a Hero")
+			return
+	# Restore default roster for the subsequent existing party test.
+	for index in [1, 2]:
+		var req := reconnect.request("squad.active", {"slot": index, "active": true, "revision": new_snapshot.squad.revision})
+		if not await _wait(func() -> bool: return reconnect.answered(req, "") and new_snapshot.squad.slots[index].active, "reactivate after reconnect"):
 			return
 	print("SQUAD_NETWORK_TEST_PASSED")
 	quit()
