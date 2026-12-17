@@ -51,6 +51,8 @@ func build_fields() -> void:
 	_setup_image(view, _atlas, Vector2(320, 220))
 	_atlas.size_flags_vertical = SIZE_EXPAND_FILL
 	_atlas.mouse_filter = MOUSE_FILTER_STOP
+	# The two-pixel selection outline may cross the atlas edge.
+	_atlas.clip_contents = true
 	_atlas.gui_input.connect(_atlas_input)
 	_atlas.draw.connect(_draw_region)
 	label(view, "SELECTED TEXTURE")

@@ -1,6 +1,9 @@
 extends SceneTree
 
 const Studio = preload("res://applications/content_studio/studio.gd")
+const Sandbox = preload("res://applications/content_studio/behavior_sandbox.gd")
+const Behavior = preload("res://shared/entities/monster_behavior.gd")
+const Profile = preload("res://shared/navigation/navigation_profile.gd")
 const Output := "res://build/evidence/studio/"
 var _dry_run := "--dry-run" in OS.get_cmdline_user_args()
 var _failed := false
@@ -25,6 +28,80 @@ func _shot(filename: String) -> void:
 	var image := root.get_texture().get_image()
 	if image == null or image.is_empty() or image.save_png(Output + filename + ".png") != OK:
 		_fail("capture " + filename)
+
+
+# Render the real sandbox in an isolated viewport with a static background.
+# The hidden baseline proves no pixels outside the control are changed.
+# The unclipped positive control proves that the selected ranges actually
+# would overflow, rather than passing on a scene with nothing to clip.
+func _clip_regression(workspace: String, profile: Profile) -> bool:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1100, 1100)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	var background := ColorRect.new()
+	background.color = Color("#451652")
+	background.size = Vector2(viewport.size)
+	viewport.add_child(background)
+	var sandbox := Sandbox.new()
+	viewport.add_child(sandbox)
+	sandbox.position = Vector2(350, 350)
+	for index in range(2):
+		sandbox.size = Vector2(320, 320) if index == 0 else Vector2(460, 400)
+		var config := Behavior.defaults()
+		if index == 1:
+			config.leash_radius = 48.0
+			config.vision_distance = 32.0
+			config.vision_angle = 300.0
+		if not sandbox.clip_contents or not sandbox.start(workspace, config, profile).is_empty():
+			viewport.queue_free()
+			return false
+		for tick in range(120):
+			await physics_frame
+			if sandbox.controller != null:
+				break
+		if sandbox.controller == null or sandbox._config != config:
+			viewport.queue_free()
+			return false
+		sandbox.set_physics_process(false)
+		sandbox.hide()
+		var baseline := await _viewport_image(viewport)
+		sandbox.show()
+		sandbox.queue_redraw()
+		var clipped := await _viewport_image(viewport)
+		sandbox.clip_contents = false
+		sandbox.queue_redraw()
+		var unclipped := await _viewport_image(viewport)
+		sandbox.clip_contents = true
+		var bounds := Rect2i(Vector2i(sandbox.position), Vector2i(sandbox.size))
+		var strips: Array[Rect2i] = [
+			Rect2i(0, 0, viewport.size.x, bounds.position.y),
+			Rect2i(0, bounds.end.y, viewport.size.x, viewport.size.y - bounds.end.y),
+			Rect2i(0, bounds.position.y, bounds.position.x, bounds.size.y),
+			Rect2i(bounds.end.x, bounds.position.y, viewport.size.x - bounds.end.x, bounds.size.y)]
+		var overflow := false
+		for strip in strips:
+			var reference := baseline.get_region(strip).get_data()
+			if clipped.get_region(strip).get_data() != reference:
+				print("SANDBOX_CLIP_LEAK ", index, " ", strip)
+				viewport.queue_free()
+				return false
+			overflow = overflow or unclipped.get_region(strip).get_data() != reference
+		var inside := bounds.grow(-2)
+		if not overflow or clipped.get_region(inside).get_data() != unclipped.get_region(inside).get_data() or clipped.get_region(inside).get_data() == baseline.get_region(inside).get_data():
+			print("SANDBOX_CLIP_INVALID_CONTROL ", index, " overflow=", overflow)
+			viewport.queue_free()
+			return false
+		sandbox.stop()
+		print("SANDBOX_CLIP_PIXELS_PASSED size=", bounds.size, " leash=", config.leash_radius)
+	viewport.queue_free()
+	return true
+
+
+func _viewport_image(viewport: SubViewport) -> Image:
+	await process_frame
+	await RenderingServer.frame_post_draw
+	return viewport.get_texture().get_image()
 
 
 func _run() -> void:
@@ -119,7 +196,12 @@ func _run() -> void:
 	if behavior.sandbox.controller == null:
 		_fail("behavior sandbox")
 		return
+	await _shot("behavior-sandbox-clipped")
+	var profile: Profile = behavior.sandbox._profile
 	behavior.sandbox.stop()
+	if not _dry_run and not await _clip_regression(workspace, profile):
+		_fail("sandbox overflow pixel regression")
+		return
 
 	tabs.current_tab = 9
 	var dungeon := studio._dungeon_editor

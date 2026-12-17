@@ -19,6 +19,7 @@ func build_fields() -> void:
 	view.size_flags_horizontal = SIZE_EXPAND_FILL
 	add_child(view)
 	_diagram.custom_minimum_size = Vector2(280, 210)
+	_diagram.clip_contents = true
 	_diagram.size_flags_horizontal = SIZE_EXPAND_FILL
 	_diagram.draw.connect(_draw_diagram)
 	form.changed.connect(_diagram.queue_redraw)
