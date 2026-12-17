@@ -87,22 +87,43 @@ func _reference_graph(candidates: PackedVector3Array) -> void:
 						_links[id].append(other)
 
 
-func _bounded_reachable(start_id: int, end_id: int, limit: int) -> bool:
-	# Unweighted reachability oracle with an explicit visit budget; not a
-	# replacement for the production weighted path service.
-	var queue: Array[int] = [start_id]
-	var visited := {start_id: true}
-	var cursor := 0
-	while cursor < queue.size() and cursor < limit:
-		var id := queue[cursor]
-		cursor += 1
-		if id == end_id:
-			return true
-		for other in _links[id]:
-			if not visited.has(other):
-				visited[other] = true
-				queue.append(other)
-	return false
+func _bounded_cost(start_id: int, end_id: int, limit: int) -> float:
+	# Exhaustive weighted Dijkstra oracle on the same directed edge set.
+	# Stable ties; the bound covers the complete fixture, not runtime work.
+	var scores := {start_id: 0.0}
+	var frontier := {start_id: true}
+	var visited := {}
+	for iteration in range(limit):
+		if frontier.is_empty():
+			return INF
+		var best := -1
+		var cost := INF
+		for id in frontier:
+			if scores[id] < cost or (scores[id] == cost and id < best):
+				best = id
+				cost = scores[id]
+		if best == end_id:
+			return cost
+		frontier.erase(best)
+		visited[best] = true
+		for other in _links[best]:
+			if visited.has(other):
+				continue
+			var next := cost + _graph.get_point_position(best).distance_to(_graph.get_point_position(other))
+			if next < scores.get(other, INF):
+				scores[other] = next
+				frontier[other] = true
+	return INF
+
+
+func _astar_cost(start_id: int, end_id: int) -> float:
+	var path := _graph.get_point_path(start_id, end_id)
+	if path.is_empty():
+		return INF
+	var cost := 0.0
+	for i in range(1, path.size()):
+		cost += path[i - 1].distance_to(path[i])
+	return cost
 
 
 func _run() -> void:
@@ -218,7 +239,9 @@ func _run() -> void:
 	var deck_id := _graph.get_closest_point(deck)
 	var deck_goal_id := _graph.get_closest_point(deck_goal)
 	for pair in [[ground_id, ground_goal_id, true], [deck_id, deck_goal_id, true], [ground_id, deck_goal_id, false]]:
-		if (not _graph.get_id_path(pair[0], pair[1]).is_empty()) != pair[2] or _bounded_reachable(pair[0], pair[1], _graph.get_point_count()) != pair[2]:
+		var reference := _bounded_cost(pair[0], pair[1], _graph.get_point_count())
+		var native_cost := _astar_cost(pair[0], pair[1])
+		if is_finite(reference) != pair[2] or is_finite(native_cost) != pair[2] or (pair[2] and not is_equal_approx(reference, native_cost)):
 			_fail("reference graph stacked-floor reachability")
 			return
 	var queries: Array[int] = []
@@ -233,12 +256,18 @@ func _run() -> void:
 		_graph.get_id_path(ground_id, end_id)
 		astar_queries.append(Time.get_ticks_usec() - start)
 		start = Time.get_ticks_usec()
-		_bounded_reachable(ground_id, end_id, _graph.get_point_count())
+		_bounded_cost(ground_id, end_id, _graph.get_point_count())
 		bounded_queries.append(Time.get_ticks_usec() - start)
 	queries.sort()
 	astar_queries.sort()
 	bounded_queries.sort()
-	print("NAVIGATION_SURFACE_PROBE_METRICS ", JSON.stringify({"triangles": faces.size() / 3, "candidates": candidates.size(), "extract_us": extract_us, "validated_nodes": _graph.get_point_count(), "reference_graph_us": graph_us, "native_polygons": mesh.get_polygon_count(), "native_bake_us": bake_us, "native_query_p95_us": queries[94], "astar_query_p95_us": astar_queries[94], "bounded_reachability_p95_us": bounded_queries[94]}))
+	var graph_edges := 0
+	for id in _links:
+		graph_edges += _links[id].size()
+	var native_indices := 0
+	for i in range(mesh.get_polygon_count()):
+		native_indices += mesh.get_polygon(i).size()
+	print("NAVIGATION_SURFACE_PROBE_METRICS ", JSON.stringify({"native_packed_payload_bytes": mesh.get_vertices().size() * 12 + native_indices * 4, "graph_packed_payload_bytes": _graph.get_point_count() * 12 + graph_edges * 8, "graph_edges": graph_edges, "triangles": faces.size() / 3, "candidates": candidates.size(), "extract_us": extract_us, "validated_nodes": _graph.get_point_count(), "reference_graph_us": graph_us, "native_polygons": mesh.get_polygon_count(), "native_bake_us": bake_us, "native_query_p95_us": queries[94], "astar_query_p95_us": astar_queries[94], "bounded_dijkstra_p95_us": bounded_queries[94]}))
 	_cleanup()
 	print("NAVIGATION_SURFACE_PROBE_PASSED")
 	quit()
