@@ -190,11 +190,18 @@ with tempfile.TemporaryDirectory() as temp:
             if not packaged:
                 check_script("tests/local_hosting_test.gd", "LOCAL_HOSTING_TEST_PASSED", env)
                 saves = list((temp / "local-saves" / "unit").rglob("world-state.sqlite3"))
-                assert len(saves) == 2, saves
+                assert len(saves) == 3, saves
+                owners = [env["TEST_ACCOUNT_0"], env["TEST_ACCOUNT_0"], "offline-local"]
+                observed = []
                 for path in saves:
                     with sqlite3.connect(path) as state:
                         assert state.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-                        assert state.execute("SELECT account_id FROM players").fetchall() == [(env["TEST_ACCOUNT_0"],)]
+                        rows = state.execute("SELECT account_id FROM players").fetchall()
+                        assert len(rows) == 1, rows
+                        owner = rows[0][0]
+                        assert path.parent.parent.name == hashlib.sha256(owner.encode()).hexdigest()
+                        observed.append(owner)
+                assert sorted(observed) == sorted(owners), observed
         if town_only:
             env["ERELIA_ADMIN_ACCOUNT_IDS"] = identity["account_id"]
             env["ERELIA_STREAM_RADIUS_XZ"] = "4"

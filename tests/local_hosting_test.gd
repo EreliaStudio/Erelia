@@ -131,16 +131,16 @@ func _exercise() -> String:
 			return "Owner failed to join"
 		if not await _hosting.stop(self) or _hosting.active():
 			return "Graceful local shutdown failed"
-	# Offline saves use a disjoint identity and no reachable account authority.
+	# Local saves remain usable when switching authentication modes.
 	var offline_save := _hosting.create(Offline.OWNER, "Offline world")
-	if offline_save.has("error") or _hosting.saves(Offline.OWNER).size() != 1 or _hosting.saves(owner).size() != 2:
-		return "Offline save isolation failed"
+	if offline_save.has("error") or _hosting.saves(Offline.OWNER).size() != 3 or _hosting.saves(owner).size() != 3 or _hosting.saves(other).size() != 1:
+		return "Shared local save listing failed"
 	if not (await _hosting.start(self, Offline.OWNER, offline_save["id"])).has("error"):
 		return "Offline world accepted online launch"
 	if not (await _hosting.start(self, owner, first["id"], true)).has("error"):
 		return "Online world accepted offline launch"
-	for attempt in range(2):
-		var offline_started := await _hosting.start(self, Offline.OWNER, offline_save["id"], true)
+	for save in [offline_save, first, offline_save]:
+		var offline_started := await _hosting.start(self, Offline.OWNER, save["id"], true)
 		if offline_started.has("error"):
 			return "Offline launch failed: " + str(offline_started["error"])
 		var endpoint: String = offline_started["endpoint"]
@@ -155,4 +155,15 @@ func _exercise() -> String:
 			return "Second player was accepted by offline server"
 		if not await _hosting.stop(self) or not _hosting.offline_secret().is_empty():
 			return "Offline shutdown failed"
+	# Continue the same offline-created world while signed in. Online joins
+	# still require the account that launched it, not the save's player key.
+	var online_started := await _hosting.start(self, owner, offline_save["id"])
+	if online_started.has("error"):
+		return "Cannot resume offline world while signed in"
+	if not await _open(online_started["endpoint"], 1, "access_denied"):
+		return "Other account joined a private local world"
+	if not await _open(online_started["endpoint"], 0, ""):
+		return "Signed-in player failed to resume offline save"
+	if not await _hosting.stop(self):
+		return "Shared save shutdown failed"
 	return ""

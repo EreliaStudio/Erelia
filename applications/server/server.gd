@@ -24,6 +24,7 @@ var _poll_cursor := 0
 var _server_id := OS.get_environment("ERELIA_SERVER_ID")
 var _server_secret := OS.get_environment("ERELIA_SERVER_SECRET")
 var _local_owner := ""
+var _local_auth_owner := ""
 var _offline_secret := ""
 var _offline_claimed := false
 var _local_control := ""
@@ -41,12 +42,15 @@ var _exploration := Exploration.new()
 var _metrics := Metrics.new()
 
 
-func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "", offline: bool = false) -> Error:
+func start(port: int, address: String, local_id: String = "", local_state: String = "", local_owner: String = "", local_control: String = "", offline: bool = false, local_auth_owner: String = "") -> Error:
 	if address != "127.0.0.1":
 		push_error("A loopback listener is required. Use a WSS reverse proxy for remote access.")
 		return ERR_INVALID_PARAMETER
-	if offline != (local_owner == Offline.OWNER):
+	if not local_auth_owner.is_empty() and (local_id.is_empty() or offline or local_auth_owner == Offline.OWNER):
 		return ERR_INVALID_PARAMETER
+	if not offline and local_owner == Offline.OWNER and local_auth_owner.is_empty():
+		return ERR_INVALID_PARAMETER
+	_local_auth_owner = local_auth_owner if not local_auth_owner.is_empty() else local_owner
 	if offline:
 		# Only a client-launched private server may use offline authority.
 		if port != 0 or local_id.is_empty() or local_state.is_empty() or not DirAccess.dir_exists_absolute(local_control):
@@ -355,7 +359,7 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 			_send(session, Protocol.failure(id, "offline_mode", "This server is in offline mode and does not accept other players."))
 			return
 		_offline_claimed = true
-		result = {"account_id": Offline.OWNER, "name": Offline.NAME}
+		result = {"account_id": _local_owner, "name": Offline.NAME}
 	else:
 		var ticket: Variant = params.get("ticket")
 		var direct: bool = params.get("direct", false) == true
@@ -373,9 +377,13 @@ func _handle_join(session: Session, message: Dictionary) -> void:
 		if result.has("error") or not result.get("account_id") is String or not result.get("name") is String:
 			_send(session, Protocol.failure(id, "invalid_ticket", "Ticket rejected or authority unavailable."))
 			return
-	if not _local_owner.is_empty() and result["account_id"] != _local_owner:
-		_send(session, Protocol.failure(id, "access_denied", "This local game is private."))
-		return
+	if not _local_owner.is_empty():
+		if _offline_secret.is_empty() and result["account_id"] != _local_auth_owner:
+			_send(session, Protocol.failure(id, "access_denied", "This local game is private."))
+			return
+		# Private local worlds keep their original persistent player key when
+		# switching between offline and verified online launch modes.
+		result["account_id"] = _local_owner
 	for other in _sessions:
 		if other.opened and other.account_id == result["account_id"]:
 			_send(session, Protocol.failure(id, "already_connected", "Account already connected."))

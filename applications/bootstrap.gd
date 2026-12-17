@@ -24,6 +24,7 @@ func _ready() -> void:
 		var local_id := ""
 		var local_state := ""
 		var local_owner := ""
+		var local_auth_owner := ""
 		var local_control := ""
 		for arg in args:
 			if arg.begins_with("--local-id="):
@@ -32,6 +33,8 @@ func _ready() -> void:
 				local_state = arg.trim_prefix("--local-state=")
 			elif arg.begins_with("--local-owner="):
 				local_owner = arg.trim_prefix("--local-owner=")
+			elif arg.begins_with("--local-auth-owner="):
+				local_auth_owner = arg.trim_prefix("--local-auth-owner=")
 			elif arg.begins_with("--local-control="):
 				local_control = arg.trim_prefix("--local-control=")
 			elif arg.begins_with("--port="):
@@ -39,13 +42,13 @@ func _ready() -> void:
 			elif arg.begins_with("--bind="):
 				address = arg.trim_prefix("--bind=")
 		var local := not local_id.is_empty() and not local_state.is_empty() and not local_owner.is_empty() and not local_control.is_empty()
-		if (not local and not (local_id + local_state + local_owner + local_control).is_empty()) or port < (0 if local else 1) or port > 65535:
+		if (not local and not (local_id + local_state + local_owner + local_control + local_auth_owner).is_empty()) or port < (0 if local else 1) or port > 65535:
 			push_error("Invalid port")
 			get_tree().quit(1)
 			return
 		var server := Server.new()
 		add_child(server)
-		if server.start(port, address, local_id, local_state, local_owner, local_control, args.has("--offline-local")) != OK:
+		if server.start(port, address, local_id, local_state, local_owner, local_control, args.has("--offline-local"), local_auth_owner) != OK:
 			get_tree().quit(1)
 	else:
 		add_child(Menu.new())
