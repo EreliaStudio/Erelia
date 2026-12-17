@@ -67,3 +67,27 @@ narrow passage equivalence has not been demonstrated.
 - Add bounded, asynchronous per-chunk data generation, revisioned
   publication, hierarchical connectivity and path budgets in ERE-51 after
   the remaining ERE-50 correctness and comparison criteria pass.
+
+## Physical validation increment
+
+The shared `surface_probe.gd` now certifies standing and directed walking
+using the existing CharacterMotion controller with identical capsule defaults.
+It refuses unknown space and checks support along bounded no-jump transitions.
+A separate downward shaft query checks a supported landing and a continuous
+loaded vertical sweep; it cannot produce an upward or walking connection.
+A configurable capsule demonstrates a short creature under a roof that blocks
+the Hero. All eight transforms of slope and stair receive physical standing
+checks. A mixed grass/road X seam is traversed in both directions. Wall, void,
+low roof and reversed shaft are rejected. The default motion controller's
+constants remain unchanged; profiles change only explicitly configured probes.
+
+Run `godot --headless --script tests/navigation_clearance_test.gd`.
+The native benchmark was repeated on Godot 4.5.1 after switching the reference
+graph to the shared probe: 315 candidates, 292 nodes, 671 µs extraction,
+1,165,223 µs exhaustive graph build, 1,648 µs native bake, 10 µs native query
+p95, 23 µs AStar3D p95, 166 µs bounded reachability p95. These are measurements
+of one small fixture, not release thresholds. Native navmesh remains useful
+as a benchmark; the physically certified directed graph is the authoritative
+walking topology because native voxelization rounds the capsule and cannot
+represent the exact controller's directed transitions. ERE-51 schedules the
+expensive physics checks incrementally and reuses the result.

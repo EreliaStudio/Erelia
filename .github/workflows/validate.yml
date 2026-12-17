@@ -212,6 +212,13 @@ jobs:
           timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_surface_probe_test.gd 2>&1 | tee navigation-surface.log
           grep -q '^NAVIGATION_SURFACE_PROBE_PASSED$' navigation-surface.log
           if grep -E "SCRIPT ERROR|Parse Error" navigation-surface.log; then exit 1; fi
+      - name: Test directed walking, orientations, seams and profile clearance
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_clearance_test.gd 2>&1 | tee navigation-clearance.log
+          grep -q '^NAVIGATION_CLEARANCE_PASSED$' navigation-clearance.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-clearance.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |

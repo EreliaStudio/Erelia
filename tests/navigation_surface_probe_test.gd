@@ -5,6 +5,8 @@ const Geometry = preload("res://shared/voxel/collision_geometry.gd")
 const Candidates = preload("res://shared/navigation/voxel_surface_candidates.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Motion = preload("res://shared/character_motion.gd")
+const Probe = preload("res://shared/navigation/surface_probe.gd")
+const Profile = preload("res://shared/navigation/navigation_profile.gd")
 const Body = preload("res://shared/character_geometry.gd")
 
 var _store := Store.new()
@@ -13,6 +15,7 @@ var _map := RID()
 var _region := RID()
 var _graph := AStar3D.new()
 var _links: Dictionary = {}
+var _probe: Probe
 
 
 func _initialize() -> void:
@@ -31,6 +34,8 @@ func _fail(reason: String) -> void:
 
 
 func _cleanup() -> void:
+	if _probe != null:
+		_probe.close()
 	if _region.is_valid():
 		NavigationServer3D.free_rid(_region)
 		_region = RID()
@@ -58,9 +63,10 @@ func _reference_graph(candidates: PackedVector3Array) -> void:
 	# collision checks; do not construct this graph in a simulation tick.
 	var columns: Dictionary = {}
 	for candidate in candidates:
-		if not _motion.place(candidate + Vector3.UP * 0.4) or absf(_motion.position.y - candidate.y) > 0.4:
+		var supported: Variant = _probe.stand(candidate)
+		if supported == null:
 			continue
-		var point := _motion.position
+		var point: Vector3 = supported
 		var id := _graph.get_available_point_id()
 		_graph.add_point(id, point)
 		var column := Vector2i(floori(point.x), floori(point.z))
@@ -76,15 +82,7 @@ func _reference_graph(candidates: PackedVector3Array) -> void:
 					var goal := _graph.get_point_position(other)
 					if absf(at.y - goal.y) > Motion.STEP_HEIGHT + 0.15:
 						continue
-					# Replay real no-jump controller transitions in each direction.
-					_motion.position = at
-					_motion.grounded = true
-					_motion.vertical = 0.0
-					var direction := Vector2(offset.x, offset.y)
-					var steps := roundi(60.0 / Motion.SPEED)
-					for tick in range(steps):
-						_motion.step(direction, false, 1.0 / 60.0)
-					if _motion.position.distance_to(goal) <= 0.18 and _motion.grounded:
+					if _probe.walk(at, goal):
 						_graph.connect_points(id, other, false)
 						_links[id].append(other)
 
@@ -161,6 +159,13 @@ func _run() -> void:
 	if not _motion.place(Vector3(4.5, 1.1, 4.5)) or not _motion.place(Vector3(4.5, 5.1, 4.5)) or _motion.place(Vector3(10.5, 1.1, 4.5)):
 		_fail("native collision clearance oracle")
 		return
+	_probe = Probe.new(_store.physics.space, Profile.new(), func(_at: Vector3) -> bool: return true)
+	var small := Probe.new(_store.physics.space, Profile.new(0.20, 0.8), func(_at: Vector3) -> bool: return true)
+	if _probe.stand(Vector3(10.5, 1, 4.5)) != null or small.stand(Vector3(10.5, 1, 4.5)) == null:
+		small.close()
+		_fail("two physical profiles under low ceiling")
+		return
+	small.close()
 	start = Time.get_ticks_usec()
 	_reference_graph(candidates)
 	var graph_us := Time.get_ticks_usec() - start
