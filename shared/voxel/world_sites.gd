@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Decoration = preload("res://shared/voxel/dungeon_decoration.gd")
+const Octotile = preload("res://shared/voxel/dungeon_octotile.gd")
 const Passage = preload("res://shared/voxel/dungeon_passage.gd")
 const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Dungeon = preload("res://shared/voxel/dungeon_layout.gd")
@@ -75,13 +77,19 @@ func finish(terrain: RefCounted, config: Dictionary) -> String:
 		var area: Rect2i = portal.get("access_area", portal["footprint"])
 		if not reserved.has(area):
 			reserved.append(area)
-	for i in range(int(config.get("camps", 0))):
-		var site := _place("camp-%d" % i, i % _centers.size(), Rect2i(-4, -4, 8, 8), 7)
+	var count := int(config.get("camps", 0))
+	var camp_kit: Dictionary = {}
+	if count > 0:
+		camp_kit = _composer.camp_kit(config.get("camp_definition", Composer.Camp.DEFAULT))
+		if camp_kit.has("error"):
+			return camp_kit.error
+	for i in range(count):
+		var site := _place("camp-%d" % i, i % _centers.size(), camp_kit.area, camp_kit.height)
 		if site.is_empty():
 			return issues.back()
 		# The last column of each west module is the open aisle.
-		site["marker"] = Vector3(site["origin"]) + Vector3(-0.5, 0, -1.5)
-		var error := _composer.camp(site["origin"], _seed + site["id"])
+		site["marker"] = Vector3(site["origin"]) + Vector3(-0.5, 0, 0.5)
+		var error := _composer.camp(site["origin"], _seed + site["id"], camp_kit)
 		if not error.is_empty():
 			return error
 	var definitions: Array = config.get("minor_dungeons", []).duplicate()
@@ -348,14 +356,24 @@ func _dungeon(site: Dictionary, reference: String, building: Dictionary) -> Stri
 	site["marker"] = returning
 	_gate(site.id + "-in", building, outside, 0, inside)
 	var interior_start := _composer.placements.size()
-	_gate(site.id + "-out", gate, start, 3, returning)
+	_gate(site.id + "-out", interior_gate(gate), start, 3, returning)
 	site["interior"] = area
 	site["interior_reservation"] = lock
 	site["gate"] = start
-	site["floors"] = kit.floors
+	site["definition"] = reference
+	var levels: Dictionary = {}
+	for entry in plan.rooms:
+		for cell: Vector3i in entry.room.occupied:
+			levels[int(entry.level) + cell.y] = true
+	site["floors"] = levels.size()
 	var error := _interior(site, plan, start)
+	site["modules"] = []
 	for index in range(interior_start, _composer.placements.size()):
-		_composer.placements[index]["dungeon_interior"] = true
+		var module: Dictionary = _composer.placements[index]
+		module["dungeon_interior"] = true
+		# Origins identify the exact 7-voxel modules for Studio's chunk
+		# export without retaining duplicate prefab/voxel data.
+		site.modules.append({"origin": module.origin, "size": Prefab.coordinate(module.prefab.size), "cutaway": not module.prefab.get("id", "").is_empty(), "flight": module.prefab.get("flight", {})})
 	return error
 
 
@@ -365,31 +383,98 @@ func _interior(site: Dictionary, plan: Dictionary, start: Vector3i) -> String:
 	site["chambers"] = []
 	site["passages"] = []
 	site["drops"] = []
+	site["internal_drops"] = []
+	site["decorations"] = []
+	site["decoration_rejected"] = 0
 	for entry in plan.rooms:
 		var center := start + Vector3i(entry.origin.x, entry.level, entry.origin.y) * Room.SIDE
-		if center.y - 1 < 0 or center.y - 1 + Room.SIDE > _size.y:
-			return "Room exceeds world height."
-		for tile: Vector2i in entry.room.footprint:
-			var delta := Room.rotate(tile, entry.turns)
-			var origin := center + Vector3i(delta.x, 0, delta.y) * Room.SIDE
-			var unit := Room.fit(entry.room, tile, entry.used, entry.get("openings", {}).has(tile))
-			_composer.placements.append({"origin": origin, "prefab": unit, "turns": entry.turns, "in_void": true})
+		var unit_accesses: Array[Vector3i] = []
+		for cell: Vector3i in entry.room.occupied:
+			var origin := center + Prefab.rotate(cell, entry.turns) * Room.SIDE
+			if origin.y - 1 < 0 or origin.y - 1 + Room.SIDE > _size.y:
+				return "Room exceeds world height."
+			var key: Variant = cell if entry.room.has("volume") else Vector2i(cell.x, cell.z)
+			var world_cell := Vector3i(entry.origin.x, entry.level, entry.origin.y) + Prefab.rotate(cell, entry.turns)
+			var receiving := false
+			for drop in plan.drops:
+				if drop.bottom == world_cell:
+					receiving = true
+					break
+			var internal_drop: bool = entry.room.get("volume", {}).has(cell + Vector3i.DOWN)
+			var unit_access := origin
+			if internal_drop or entry.get("openings", {}).has(key):
+				unit_access += Vector3i.RIGHT * 2
+			unit_accesses.append(unit_access)
+			if internal_drop:
+				var bottom := origin - Vector3i.UP * Room.SIDE
+				var below := cell + Vector3i.DOWN
+				while entry.room.volume.has(below + Vector3i.DOWN):
+					below += Vector3i.DOWN
+					bottom -= Vector3i.UP * Room.SIDE
+				site.internal_drops.append({"top": origin, "bottom": bottom})
+			var tile_seed := str(plan.get("seed", "")) + ":room:" + str(world_cell)
+			var profile := Octotile.choose(plan.get("octotiles", {}), "room", tile_seed)
+			var unit := Room.fit_cell(entry.room, cell, entry.used, entry.get("openings", {}).has(key), receiving, profile, tile_seed)
+			var profiles: Dictionary = plan.get("decoration", {})
+			var decoration: Dictionary = profiles.get(entry.get("slot", ""), profiles.get(entry.room.id, profiles.get(entry.room.get("category", ""), profiles.get("default", {}))))
+			var protected: bool = internal_drop or receiving or entry.get("openings", {}).has(key) or entry.room.get("volume", {}).has(cell + Vector3i.UP)
+			var authored: Dictionary = entry.room.get("tiles", {}).get(cell, entry.room.asset)
+			var decorated := Decoration.apply(unit, decoration, tile_seed, protected, authored)
+			site.decoration_rejected += decorated.rejected
+			for item in decorated.placed:
+				site.decorations.append({"prefab": item.prefab, "at": origin + Prefab.rotate(item.at - Vector3i(3, 1, 3), entry.turns), "turns": posmod(item.turns + entry.turns, 4)})
+			_composer.placements.append({"origin": origin, "prefab": decorated.prefab, "turns": entry.turns, "in_void": true})
+		var access := center
+		var origin_key: Variant = Vector3i.ZERO if entry.room.has("volume") else Vector2i.ZERO
+		if entry.get("openings", {}).has(origin_key) or entry.room.get("volume", {}).has(Vector3i.DOWN):
+			access += Vector3i.RIGHT * 2
 		site.chambers.append({"center": center, "prefab": entry.room.id, "turns": entry.turns,
-			"doors": entry.used.size(), "units": entry.room.footprint.size(), "floor": entry.level,
-			"access": center + Vector3i.RIGHT * 2 if entry.get("openings", {}).has(Vector2i.ZERO) else center})
+			"doors": entry.used.size(), "units": entry.room.occupied.size(), "floor": entry.level, "access": access, "slot": entry.get("slot", ""), "composite": entry.room.get("composite_selection", {}), "unit_accesses": unit_accesses})
+
 	site["first_room"] = site.chambers.front().center
-	site["objective"] = Vector3(site.chambers.back().center) + Vector3(0.5, 0, 0.5)
+	site["objective"] = Vector3(site.chambers.back().access) + Vector3(0.5, 0, 0.5)
+	var flat_passages: Dictionary = {}
 	for link in plan.edges:
 		var direction: Vector2i = link.direction
 		var point := start + Vector3i(link.at.x, link.level, link.at.y) * Room.SIDE
 		var step := Vector3i(direction.x, 0, direction.y) * Room.SIDE
 		site.passages.append({"at": point, "direction": direction, "from": link.from, "to": link.to, "rise": link.rise})
 		var forward := Vector3i(direction.x, 0, direction.y)
-		var first := Passage.tile([-forward, forward], 3 if link.rise else 0)
-		_composer.placements.append({"origin": point + step, "prefab": first, "in_void": true})
-		if link.rise:
+		var prefix: Array = link.get("prefix", [])
+		if link.get("corridor_source", false):
+			var source: Vector2i = link.source
+			var next: Vector2i = prefix.front() if not prefix.is_empty() else link.at + direction
+			var branch: Vector2i = next - source
+			var source_origin := start + Vector3i(source.x, link.level, source.y) * Room.SIDE
+			if not flat_passages.has(source_origin):
+				return "Corridor branch does not originate from a flat passage."
+			_merge_ports(flat_passages, source_origin, [Vector3i(branch.x, 0, branch.y)])
+		if not prefix.is_empty():
+			var previous: Vector2i = link.source
+			for i in range(prefix.size()):
+				var tile: Vector2i = prefix[i]
+				var next: Vector2i = prefix[i + 1] if i + 1 < prefix.size() else tile + direction
+				var entry := previous - tile
+				var departure := next - tile
+				var ports: Array[Vector3i] = [Vector3i(entry.x, 0, entry.y), Vector3i(departure.x, 0, departure.y)]
+				var origin := start + Vector3i(tile.x, link.level, tile.y) * Room.SIDE
+				_merge_ports(flat_passages, origin, ports)
+				previous = tile
+			site.passages.back()["prefix"] = prefix.duplicate()
+			site.passages.back()["source"] = start + Vector3i(link.source.x, link.level, link.source.y) * Room.SIDE
+		if not link.rise:
+			_merge_ports(flat_passages, point + step, [-forward, forward])
+		else:
+			var first := _passage_tile(plan, [-forward, forward], point + step, 3)
+			_composer.placements.append({"origin": point + step, "prefab": first, "in_void": true})
 			_composer.placements.append({"origin": point + step * 2 + Vector3i.UP * 3,
-				"prefab": Passage.tile([-forward, forward], 4), "in_void": true})
+				"prefab": _passage_tile(plan, [-forward, forward], point + step * 2, 4), "in_void": true})
+	site["junctions"] = []
+	for origin: Vector3i in flat_passages:
+		var ports: Array[Vector3i] = flat_passages[origin]
+		if ports.size() > 2:
+			site.junctions.append({"at": origin, "ports": ports.duplicate()})
+		_composer.placements.append({"origin": origin, "prefab": _passage_tile(plan, ports, origin), "in_void": true})
 	for drop in plan.drops:
 		var top: Vector3i = start + drop.top * Room.SIDE
 		var bottom: Vector3i = start + drop.bottom * Room.SIDE
@@ -399,10 +484,24 @@ func _interior(site: Dictionary, plan: Dictionary, start: Vector3i) -> String:
 		site.drops.append({"from": drop.from, "targets": drop.targets, "top": top, "bottom": bottom, "ports": ports})
 		for y in range(bottom.y + Room.SIDE, top.y, Room.SIDE):
 			_composer.placements.append({"origin": Vector3i(top.x, y, top.z),
-				"prefab": Passage.tile([Vector3i.UP, Vector3i.DOWN]), "in_void": true})
+				"prefab": _passage_tile(plan, [Vector3i.UP, Vector3i.DOWN], Vector3i(top.x, y, top.z)), "in_void": true})
 		if not drop.exits.is_empty():
-			_composer.placements.append({"origin": bottom, "prefab": Passage.tile(ports), "in_void": true})
+			_composer.placements.append({"origin": bottom, "prefab": _passage_tile(plan, ports, bottom), "in_void": true})
 	return ""
+
+
+static func _merge_ports(tiles: Dictionary, origin: Vector3i, additions: Array[Vector3i]) -> void:
+	if not tiles.has(origin):
+		var ports: Array[Vector3i] = []
+		tiles[origin] = ports
+	for port in additions:
+		if port not in tiles[origin]:
+			tiles[origin].append(port)
+
+
+func _passage_tile(plan: Dictionary, ports: Array[Vector3i], origin: Vector3i, rise: int = 0) -> Dictionary:
+	var tile_seed := str(plan.get("seed", "")) + ":corridor:" + str(origin)
+	return Passage.tile(ports, rise, Octotile.choose(plan.get("octotiles", {}), "corridor", tile_seed), tile_seed)
 
 
 func _gate(id: String, gate: Dictionary, origin: Vector3i, turns: int, arrival: Vector3) -> void:
@@ -412,3 +511,41 @@ func _gate(id: String, gate: Dictionary, origin: Vector3i, turns: int, arrival: 
 		if cell.voxel == Portal.PORTAL_VOXEL:
 			cells.append(Prefab.coordinate(cell.position))
 	links.append({"id": id, "cells": cells, "arrival": arrival, "facing": Vector3.RIGHT if turns == 0 else Vector3.FORWARD})
+
+
+# The interior return portal is in empty space, not on solid terrain.
+# Its authored north-facing aisle is the only opening; the other faces
+# are sealed so a player cannot simply walk off the gate platform.
+static func interior_gate(gate: Dictionary) -> Dictionary:
+	var shell := Octotile.compose(Octotile.default_profile("room"), {Vector3i.FORWARD: "door"}, "interior-gate", true)
+	var cells: Dictionary = {}
+	for voxel in shell.cells:
+		cells[Prefab.coordinate(voxel.position)] = voxel
+	for voxel in gate.cells:
+		if voxel.voxel != Prefab.AIR:
+			cells[Prefab.coordinate(voxel.position)] = voxel
+	var result := gate.duplicate(false)
+	result.cells = cells.values()
+	return result
+
+
+# Studio can inspect the exact interior without constructing an overworld.
+func preview_dungeon(root: String, kit: Dictionary, seed: String) -> Dictionary:
+	var plan := Dungeon.new().plan(kit, seed)
+	if plan.has("error"):
+		return plan
+	_size = Vector3i(1, 256, 1)
+	var height := Allocation.elevation(plan, _size.y)
+	if height < 0:
+		return {"error": "Dungeon does not fit the preview height."}
+	_composer = Composer.new(root)
+	var site: Dictionary = {}
+	var gate := _composer.asset("prefabs/dungeon-gate.json")
+	if gate.is_empty():
+		return {"error": "Missing dungeon gate."}
+	var start := Vector3i(0, height, 0)
+	_composer.placements.append({"origin": start, "prefab": interior_gate(gate), "turns": 3, "in_void": true})
+	var error := _interior(site, plan, start)
+	if not error.is_empty():
+		return {"error": error}
+	return {"site": site, "placements": _composer.placements, "plan": plan}

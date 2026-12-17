@@ -3,9 +3,12 @@
   "rooms": [
     "prefabs/room-hall.json",
     "prefabs/room-crypt.json",
-    "prefabs/room-gallery.json"
+    "prefabs/room-gallery.json",
+    "rooms/octotile-random.json"
   ],
-  "end": "prefabs/room-end.json",
+  "end": [
+    "rooms/composite-boss.json"
+  ],
   "sequence": [
     "rooms/atrium.json",
     "prefabs/room-hall.json",
@@ -25,7 +28,25 @@
     "rooms/elbow.json",
     "rooms/plaza.json",
     "rooms/banquet.json",
-    "rooms/elbow.json"
+    "rooms/octotile-random.json"
   ],
-  "floors": 3
+  "floors": 3,
+  "junctions": true,
+  "decoration": {
+    "default": {
+      "prefabs": [
+        "prefabs/dungeon-crate.json",
+        "prefabs/dungeon-urn.json"
+      ],
+      "count": 2,
+      "probability": 0.55,
+      "spacing": 1,
+      "surfaces": [
+        "floor"
+      ]
+    }
+  },
+  "entrance": [
+    "prefabs/room-hall.json"
+  ]
 }

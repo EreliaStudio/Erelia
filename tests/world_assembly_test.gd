@@ -161,7 +161,7 @@ func _island_network(scenario: Dictionary) -> bool:
 				if proof.get("height", -1) != portal["origin"].y or proof.get("orientation", -2) != -1:
 					return false
 				var built: Dictionary = roads.columns.get(point, {})
-				if built.get("height", -1) != proof["height"] or built.get("orientation", -2) != -1:
+				if maxi(absi(x), absi(z)) <= roads.main_width / 2 and (built.get("height", -1) != proof["height"] or built.get("orientation", -2) != -1):
 					return false
 	var pairs: Dictionary = {}
 	for site in terrain.exterior.sites:
@@ -236,14 +236,14 @@ func _island_network(scenario: Dictionary) -> bool:
 	return reached.size() == 3 and _primary_network(scenario)
 
 
-# Only five-wide ground segments and activated, paired airport links count
-# toward progression connectivity. A narrow branch cannot substitute.
+# Only primary ground segments and activated, paired airport links count
+# toward progression connectivity. Secondary paths cannot substitute.
 func _primary_network(scenario: Dictionary) -> bool:
 	var terrain = scenario.terrain
 	var roads = scenario.roads
 	var graph: Dictionary = {}
 	for route in roads.routes:
-		if int(route.width) != 5:
+		if not roads._is_primary(route):
 			continue
 		var centers: Array = route.centers
 		for i in range(1, centers.size()):

@@ -21,6 +21,7 @@ var street_links: Array[Dictionary] = []
 var unconnected_lots := 0
 var wall_metrics: Dictionary = {}
 var exterior_roads: Dictionary = {}
+var road_style: Dictionary = Definition.DEFAULT_ROADS[0].duplicate()
 var hall_footprint := Rect2i()
 var road_history: Dictionary = {}
 var road_snapshot: Dictionary = {}
@@ -55,6 +56,7 @@ func compose(terrain: RefCounted, content: Dictionary, state: Dictionary, includ
 	road_snapshot = {}
 	_pending_enclosure.clear()
 	road_history = state.get("road_history", {})
+	road_style = Definition.road_style(content.get("data", {}).get("roads", []), State.level(state, Definition.HALL) if state.has("buildings") else 0)
 	_parcel_levels.clear()
 	_sample = terrain.column_sampler()
 	_dimensions = terrain.dimensions

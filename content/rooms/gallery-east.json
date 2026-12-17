@@ -1,0 +1,32 @@
+{
+  "id": "gallery-east",
+  "version": 2,
+  "unit": "prefabs/room-floor.json",
+  "occupied_cells": [
+    [
+      0,
+      0,
+      0
+    ]
+  ],
+  "openings": [
+    [
+      0,
+      0,
+      0,
+      "down"
+    ],
+    [
+      0,
+      0,
+      0,
+      "west"
+    ],
+    [
+      0,
+      0,
+      0,
+      "north"
+    ]
+  ]
+}

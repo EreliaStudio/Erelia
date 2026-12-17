@@ -6,6 +6,7 @@ const Definition = preload("res://applications/server/world/city_definition.gd")
 const Example = preload("res://applications/content_studio/world_example.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Overlay = preload("res://applications/server/world/city_overlay.gd")
+const DungeonPreview = preload("res://applications/content_studio/dungeon_preview.gd")
 const Flight = preload("res://applications/content_studio/world_flight.gd")
 
 const WORLD_RESOLUTION := Vector2i(16384, 9216)
@@ -45,6 +46,10 @@ var _points := SpinBox.new()
 var _generate := Button.new()
 var _export_world_button := Button.new()
 var _flight := Flight.new()
+var _dungeon_selector := OptionButton.new()
+var _dungeon_preview := DungeonPreview.new()
+var _dungeon_scenario: Dictionary = {}
+var _dungeon_sites: Array[Dictionary] = []
 var _composed: Dictionary = {}
 var _composition_key := ""
 var _description := Label.new()
@@ -131,12 +136,22 @@ func _ready() -> void:
 	_export_world_button.text = "Export isometric PNG"
 	_export_world_button.pressed.connect(_export_world)
 	actions.add_child(_export_world_button)
+	var inspect := Button.new()
+	inspect.text = "Inspect generated dungeons"
+	inspect.pressed.connect(_inspect_dungeons)
+	actions.add_child(inspect)
 	_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	settings.add_child(_description)
 	_tabs.add_child(_flight)
 	_flight.export_requested.connect(_export_world)
 	_add_preview("World", "world", _world_image)
 	_add_preview("City", "city", _city_image)
+	var dungeon_page := VBoxContainer.new()
+	dungeon_page.name = "Dungeons"
+	_tabs.add_child(dungeon_page)
+	_field(dungeon_page, "Generated dungeon", _dungeon_selector)
+	_dungeon_selector.item_selected.connect(_select_dungeon)
+	dungeon_page.add_child(_dungeon_preview)
 	add_child(_export)
 	_export.access = FileDialog.ACCESS_FILESYSTEM
 	_export.file_mode = FileDialog.FILE_MODE_SAVE_FILE
@@ -227,6 +242,10 @@ func open_workspace(path: String) -> void:
 	_world_image.texture = null
 	_city_image.texture = null
 	_scenario.clear()
+	_dungeon_scenario.clear()
+	_dungeon_sites.clear()
+	_dungeon_selector.clear()
+	_dungeon_preview.clear("Generate a world to inspect its dungeons.")
 	refresh_templates()
 
 
@@ -380,6 +399,47 @@ func _visualize() -> void:
 	if not wall_warning.is_empty():
 		warnings.append(wall_warning)
 	_finish("Fly around the generated world. Exact voxel chunks load around the camera." if warnings.is_empty() else " ".join(warnings))
+
+
+func _inspect_dungeons() -> void:
+	if _busy or _templates.selected < 0:
+		return
+	_busy = true
+	_description.text = "Generating playable dungeon chunks..."
+	await get_tree().process_frame
+	var scenario := _compose_selected()
+	if scenario.has("error"):
+		_finish(str(scenario.error))
+		return
+	_finish(show_dungeons(scenario))
+
+
+# The selection belongs to this immutable composed world; changing the
+# configuration requires another inspection and never mixes two seeds.
+func show_dungeons(scenario: Dictionary) -> String:
+	_dungeon_scenario = scenario
+	_dungeon_sites.clear()
+	_dungeon_selector.clear()
+	for site: Dictionary in scenario.terrain.exterior.sites:
+		if not site.has("interior"):
+			continue
+		_dungeon_sites.append(site)
+		_dungeon_selector.add_item("%s — %s (%d rooms)" % [site.id, site.definition.get_file().get_basename(), site.rooms])
+	_tabs.current_tab = _tabs.get_tab_count() - 1
+	if _dungeon_sites.is_empty():
+		_dungeon_preview.clear("No dungeons in this generated world.")
+		return "No dungeons in this generated world."
+	_dungeon_selector.select(0)
+	return _select_dungeon(0)
+
+
+func _select_dungeon(index: int) -> String:
+	if index < 0 or index >= _dungeon_sites.size():
+		return "No dungeon selected."
+	var error := _dungeon_preview.show_world_dungeon(_root, _dungeon_scenario.terrain, _dungeon_scenario.catalog.references, _dungeon_sites[index])
+	var message := "Preview of the exact generated dungeon chunks." if error.is_empty() else error
+	_status.text = message
+	return message
 
 
 func _export_world() -> void:

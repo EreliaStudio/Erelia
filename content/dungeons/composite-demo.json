@@ -1,0 +1,62 @@
+{
+  "room_count": 8,
+  "floors": 1,
+  "required": [
+    {
+      "id": "treasure-a",
+      "variants": [
+        "prefabs/room-crypt.json",
+        "prefabs/room-gallery.json"
+      ]
+    },
+    {
+      "id": "treasure-b",
+      "variants": [
+        "rooms/elbow.json",
+        "rooms/plaza.json"
+      ]
+    },
+    {
+      "id": "procedural-room",
+      "variants": [
+        "rooms/octotile-random.json"
+      ]
+    }
+  ],
+  "rooms": [
+    "rooms/octotile-random.json",
+    "prefabs/room-hall.json"
+  ],
+  "end": [
+    "rooms/composite-boss.json"
+  ],
+  "octotiles": {
+    "corridors": [
+      "octotiles/corridor-stone.json",
+      "octotiles/corridor-timber.json"
+    ],
+    "rooms": [
+      "octotiles/room-stone.json",
+      "octotiles/room-timber.json"
+    ]
+  },
+  "id": "composite-demo",
+  "decoration": {
+    "default": {
+      "prefabs": [
+        "prefabs/dungeon-crate.json",
+        "prefabs/dungeon-urn.json"
+      ],
+      "count": 3,
+      "probability": 0.65,
+      "spacing": 1,
+      "surfaces": [
+        "floor"
+      ]
+    }
+  },
+  "entrance": [
+    "prefabs/room-hall.json"
+  ],
+  "junctions": true
+}

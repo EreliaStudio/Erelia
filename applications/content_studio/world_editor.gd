@@ -5,6 +5,7 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Overview = preload("res://applications/content_studio/world_overview.gd")
+const Camp = preload("res://shared/voxel/camp_definition.gd")
 const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 
 var _policy: Dictionary = {}
@@ -20,6 +21,7 @@ var _world_name := LineEdit.new()
 var _world_seed := LineEdit.new()
 var _generator := OptionButton.new()
 var _camp_count := SpinBox.new()
+var _camp_definition := LineEdit.new()
 var _dimensions: Array[SpinBox] = []
 var _coast := CheckBox.new()
 var _islands := VBoxContainer.new()
@@ -120,6 +122,10 @@ func _ready() -> void:
 	_camp_count.max_value = 64
 	_camp_count.value_changed.connect(func(_value: float) -> void: _changed())
 	camps.add_child(_camp_count)
+	_camp_definition.placeholder_text = "camps/default.json"
+	_camp_definition.size_flags_horizontal = SIZE_EXPAND_FILL
+	_camp_definition.text_changed.connect(func(_value: String) -> void: _changed())
+	camps.add_child(_camp_definition)
 	right.add_child(_islands)
 	_coast.text = "Indented coastline"
 	_coast.toggled.connect(func(_value: bool) -> void: _changed())
@@ -278,6 +284,7 @@ func _render_world() -> void:
 	_world_name.text = _world["name"]
 	_world_seed.text = _world["seed"]
 	_camp_count.value = _world.get("camps", 0)
+	_camp_definition.text = _world.get("camp_definition", "")
 	_generator.select(["flat", "biome", "floating"].find(_world["generator"]))
 	_islands.visible = _generator.selected == 2
 	var island_settings: Dictionary = _world.get("islands", WorldConfig.island_defaults())
@@ -325,6 +332,8 @@ func _collect_world() -> Dictionary:
 	data["seed"] = _world_seed.text
 	if _camp_count.value > 0 or _world.has("camps"):
 		data["camps"] = int(_camp_count.value)
+	if not _camp_definition.text.strip_edges().is_empty():
+		data["camp_definition"] = _camp_definition.text.strip_edges()
 	data["generator"] = _generator.get_item_text(_generator.selected)
 	data["size"] = [int(_dimensions[0].value), int(_dimensions[1].value), int(_dimensions[2].value)]
 	data["biomes"] = _split(_references["biomes"].text)
@@ -356,6 +365,11 @@ func _save_world() -> void:
 	if not error.is_empty():
 		_status.text = error
 		return
+	if data.has("camp_definition"):
+		var campaign := Camp.load_file(_root, data.camp_definition)
+		if campaign.has("error"):
+			_status.text = str(campaign.error)
+			return
 	if data.has("city_prefabs") or data.has("city_definition"):
 		var content := CityDefinition.for_world(_root, data)
 		if content.has("error"):

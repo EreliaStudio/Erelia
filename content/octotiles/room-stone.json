@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "room-stone",
+  "type": "room",
+  "materials": {
+    "floor": "voxels/wood-block.json",
+    "wall": "voxels/stone-block.json",
+    "ceiling": "voxels/stone-block.json",
+    "rim": "voxels/wood-block.json"
+  },
+  "quadrants": {},
+  "octants": {
+    "bottom-closed-closed-closed": [
+      "prefabs/ot-r-s-o-0.json",
+      "prefabs/ot-room-accent.json"
+    ],
+    "top-closed-closed-closed": [
+      "prefabs/ot-r-s-o-1.json"
+    ],
+    "bottom-door-closed-open": [
+      "prefabs/ot-r-s-o-2.json"
+    ],
+    "top-door-closed-open": [
+      "prefabs/ot-r-s-o-3.json"
+    ]
+  }
+}

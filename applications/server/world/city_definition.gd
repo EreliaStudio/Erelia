@@ -6,6 +6,13 @@ const Layout = preload("res://applications/server/world/city_layout.gd")
 const Walls = preload("res://applications/server/world/city_walls.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
 const HALL := "guild-hall"
+const Voxel = preload("res://shared/voxel/definition.gd")
+const DEFAULT_ROADS := [
+	{"width": 3, "material": "voxels/dirt-block.json"},
+	{"width": 3, "material": "voxels/world-road-packed.json"},
+	{"width": 5, "material": "voxels/stone-block.json"},
+	{"width": 5, "material": "voxels/world-road-paved.json"},
+]
 
 
 const DEFAULT_REFERENCE := "cities/default.json"
@@ -38,6 +45,10 @@ static func load_file(root: String, overrides: Dictionary = {}, catalog_referenc
 			buildings[id][i]["prefab"] = overrides["buildings"][id][i][0]
 	if not buildings.has(HALL):
 		return {"error": "Missing Guild Hall."}
+	var roads := validate_roads(root, data)
+	if roads.has("error"):
+		return roads
+	data["roads"] = roads["data"]
 	var cart := Prefab.load_file(root, str(data.get("cart", "")))
 	if cart.has("error") or not Layout.fits_prefab(Layout.HALL_SIZE, cart.get("data", {})):
 		return {"error": "Invalid installation cart."}
@@ -125,3 +136,45 @@ static func building_prefab(data: Dictionary, id: String, level: int, seed: Stri
 
 static func _integer(value: Variant, low: int, high: int) -> bool:
 	return (value is int or value is float) and is_finite(float(value)) and value == int(value) and value >= low and value <= high
+
+
+# Older catalogs inherit the progression, including catalogs with fewer than
+# four Hall levels. Higher levels retain the last style unless authored.
+static func validate_roads(root: String, data: Dictionary) -> Dictionary:
+	var hall: Variant = data.get("buildings", {}).get(HALL)
+	if not hall is Array or hall.is_empty() or hall.size() > 16:
+		return {"error": "Invalid Guild Hall levels."}
+	var rules: Variant = data.get("roads")
+	if not data.has("roads"):
+		rules = []
+		for i in range(hall.size()):
+			var style: Dictionary = DEFAULT_ROADS[mini(i, DEFAULT_ROADS.size() - 1)].duplicate()
+			# External workspaces created before road styles lack the new
+			# sample tiles; retain usable dirt/stone until they are added.
+			if not FileAccess.file_exists(root.path_join(style.material)):
+				style.material = DEFAULT_ROADS[0 if i < 2 else 2].material
+			rules.append(style)
+	if not rules is Array or rules.size() != hall.size():
+		return {"error": "Road styles must match Guild Hall levels."}
+	var previous := 3
+	for rule in rules:
+		if not rule is Dictionary or not _integer(rule.get("width"), 3, 5) or int(rule.width) not in [3, 5] or int(rule.width) < previous:
+			return {"error": "Road widths must be 3 or 5 and cannot decrease."}
+		previous = int(rule.width)
+		var reference: Variant = rule.get("material")
+		if not JsonFile.valid_reference(reference, "voxels"):
+			return {"error": "Invalid road material."}
+		var material := JsonFile.read(root.path_join(reference))
+		var voxel: Variant = material.get("data")
+		if not voxel is Dictionary or voxel.get("id") != reference.get_file().get_basename() or voxel.get("shape") != "shapes/cube.json" or voxel.has("trigger") or Voxel.resolve_geometry(root, voxel).has("error"):
+			return {"error": "Road material must be a valid solid cube: " + reference}
+		for binding in voxel.slots.values():
+			if binding.opacity != 1:
+				return {"error": "Road material must be opaque."}
+	return {"data": rules}
+
+
+static func road_style(rules: Array, level: int) -> Dictionary:
+	if level <= 0 or rules.is_empty():
+		return DEFAULT_ROADS[0].duplicate()
+	return rules[mini(level - 1, rules.size() - 1)].duplicate()

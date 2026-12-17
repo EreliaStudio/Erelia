@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "id": "octotile-random",
+  "unit": "prefabs/room-floor.json",
+  "occupied_cells": [[0, 0, 0]],
+  "openings": [[0, 0, 0, "west"], [0, 0, 0, "east"]],
+  "procedural": {"min_cells": 2, "max_cells": 6, "min_levels": 1, "max_levels": 2}
+}

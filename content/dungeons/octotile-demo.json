@@ -1,0 +1,15 @@
+{
+  "room_count": 8,
+  "floors": 1,
+  "required": [
+    {"id": "treasure-a", "variants": ["prefabs/room-crypt.json", "prefabs/room-gallery.json"]},
+    {"id": "treasure-b", "variants": ["rooms/elbow.json", "rooms/plaza.json"]},
+    {"id": "procedural-room", "variants": ["rooms/octotile-random.json"]}
+  ],
+  "rooms": ["rooms/octotile-random.json", "prefabs/room-hall.json"],
+  "end": ["prefabs/room-end.json", "prefabs/room-crypt.json"],
+  "octotiles": {
+    "corridors": ["octotiles/corridor-stone.json", "octotiles/corridor-timber.json"],
+    "rooms": ["octotiles/room-stone.json", "octotiles/room-timber.json"]
+  }
+}

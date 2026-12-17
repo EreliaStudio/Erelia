@@ -376,7 +376,7 @@ func _road_network(preview: Dictionary) -> bool:
 		var p: Vector2i = expected[id]
 		if not reached.has(p) or not roads.columns.has(p):
 			return false
-		var radius := 2 if id == "forward" else 1
+		var radius: int = roads.main_width / 2 if id == "forward" else 1
 		var height := int(roads.columns[p]["height"])
 		for z in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
@@ -463,7 +463,7 @@ func _portal_access(preview: Dictionary) -> bool:
 
 
 func _drop_connections() -> bool:
-	var room := {"clear_rim": true, "clear_landing": true, "footprint": {Vector2i.ZERO: true, Vector2i.RIGHT: true, Vector2i.RIGHT * 2: true}}
+	var room := {"clear_rim": true, "clear_landing": true, "occupied": [Vector3i.ZERO, Vector3i.RIGHT, Vector3i.RIGHT * 2], "footprint": {Vector2i.ZERO: true, Vector2i.RIGHT: true, Vector2i.RIGHT * 2: true}}
 	var rooms: Array[Dictionary] = [
 		{"room": room, "level": 0, "origin": Vector2i.ZERO, "turns": 0},
 		{"room": room, "level": 4, "origin": Vector2i.ZERO, "turns": 0},
@@ -603,7 +603,7 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 	if reached.size() != site.rooms:
 		return false
 	var falls: Dictionary = {}
-	for drop in site.drops:
+	for drop in site.drops + site.get("internal_drops", []):
 		var top: Vector3i = drop.top
 		var bottom: Vector3i = drop.bottom
 		if top.y <= bottom.y or not _walkable(terrain, bottom):
@@ -638,7 +638,10 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 		if not visited.has(chamber.access) or chamber.center.y != site.gate.y + chamber.floor * 7:
 			print(site.id, " inaccessible ", chamber)
 			return false
-		levels[chamber.floor] = true
+		for access: Vector3i in chamber.get("unit_accesses", [chamber.access]):
+			if not visited.has(access):
+				return false
+			levels[(access.y - site.gate.y) / 7] = true
 	return levels.size() == site.floors and visited.has(Vector3i(site.objective.floor()))
 
 

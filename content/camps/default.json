@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "grid": [2, 2],
+  "slot_size": 4,
+  "height": 7,
+  "required": ["tent", "watch", "cache"],
+  "different_neighbors": true,
+  "candidates": [
+    {"id": "tent", "prefab": "prefabs/camp-tent.json", "weight": 3, "rotations": [0, 1, 2, 3], "faces": ["open", "open", "open", "open"]},
+    {"id": "watch", "prefab": "prefabs/camp-watch.json", "weight": 1, "rotations": [0, 1, 2, 3], "faces": ["open", "open", "open", "open"]},
+    {"id": "cache", "prefab": "prefabs/camp-cache.json", "weight": 3, "rotations": [0, 1, 2, 3], "faces": ["open", "open", "open", "open"]}
+  ]
+}
