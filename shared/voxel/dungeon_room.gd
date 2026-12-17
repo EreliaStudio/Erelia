@@ -100,39 +100,6 @@ static func rotate(point: Vector2i, turns: int) -> Vector2i:
 	return Vector2i(p.x, p.z)
 
 
-# Build only exposed walls. Adjacent units of the same room share an
-# uninterrupted floor. A corridor opens exactly its two matched sockets.
-static func fit(room: Dictionary, tile: Vector2i, used: Dictionary, opening: bool = false) -> Dictionary:
-	var asset: Dictionary = room.asset.duplicate(false)
-	var cells: Dictionary = {}
-	for cell in asset.cells:
-		cells[Prefab.coordinate(cell.position)] = cell
-	for direction: Vector2i in DIRECTIONS.values():
-		if room.footprint.has(tile + direction):
-			continue
-		var side := Vector2i(-direction.y, direction.x)
-		var open := used.has(tile * SIDE + direction * HALF)
-		for i in range(-HALF, HALF + 1):
-			var p := Vector2i(3, 3) + direction * HALF + side * i
-			for y in range(1, 5):
-				var point := Vector3i(p.x, y, p.y)
-				if open and absi(i) <= 1 and y < 4:
-					cells.erase(point)
-					cells.erase(point - Vector3i(direction.x, 0, direction.y))
-				elif room.compound or (absi(i) <= 1 and not cells.has(point)):
-					cells[point] = block(point, "wood-block" if y == 4 else "stone-block")
-	if opening:
-		for x in range(1, 6):
-			for z in range(1, 6):
-				var point := Vector3i(x, 0, z)
-				if x in [1, 5] or z in [1, 5]:
-					cells[point] = block(point, "wood-block")
-				else:
-					cells.erase(point)
-	asset["cells"] = cells.values()
-	return asset
-
-
 static func block(p: Vector3i, material: String, orientation: int = 0) -> Dictionary:
 	return {"position": Prefab.components(p), "voxel": "voxels/" + material + ".json", "orientation": orientation}
 
@@ -380,16 +347,21 @@ static func permits_drop(room: Dictionary, cell: Vector3i, direction: Vector3i) 
 	return not room.has("volume") or room.vertical.has(cell * SIDE + direction * HALF)
 
 
+# Every room, including legacy authored prefabs, uses the same shell.
+# Only matched sockets and actual shaft landings can remove boundary voxels.
 static func fit_cell(room: Dictionary, cell: Vector3i, used: Dictionary, opening: bool = false, receiving: bool = false, profile: Dictionary = {}, seed: String = "") -> Dictionary:
-	if not room.has("volume"):
-		return fit(room, Vector2i(cell.x, cell.z), used, opening)
+	var volume: Dictionary = room.get("volume", {})
 	var faces: Dictionary = {}
 	for direction: Vector3i in FACES.values():
-		if direction.y == 0:
-			faces[direction] = "open" if room.volume.has(cell + direction) else ("door" if used.has(cell * SIDE + direction * HALF) else "closed")
-	faces[Vector3i.DOWN] = "open" if opening or room.volume.has(cell + Vector3i.DOWN) else "closed"
-	faces[Vector3i.UP] = "open" if receiving or room.volume.has(cell + Vector3i.UP) else "closed"
-	var source: Dictionary = {} if room.get("procedural_instance", false) else room.tiles.get(cell, room.asset)
+		if direction.y != 0:
+			continue
+		var tile := Vector2i(cell.x + direction.x, cell.z + direction.z)
+		var adjacent: bool = volume.has(cell + direction) if room.has("volume") else room.footprint.has(tile)
+		var key: Variant = cell * SIDE + direction * HALF if room.has("volume") else Vector2i(cell.x * SIDE + direction.x * HALF, cell.z * SIDE + direction.z * HALF)
+		faces[direction] = "open" if adjacent else ("door" if used.has(key) else "closed")
+	faces[Vector3i.DOWN] = "open" if opening or volume.has(cell + Vector3i.DOWN) else "closed"
+	faces[Vector3i.UP] = "open" if receiving or volume.has(cell + Vector3i.UP) else "closed"
+	var source: Dictionary = {} if room.get("procedural_instance", false) else room.get("tiles", {}).get(cell, room.asset)
 	return Octotile.compose(Octotile.default_profile("room") if profile.is_empty() else profile, faces, seed, true, false, source)
 
 

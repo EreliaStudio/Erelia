@@ -32,6 +32,7 @@ var _recipe := TextEdit.new()
 var _procedural := TextEdit.new()
 var _variant := SpinBox.new()
 var _preview := Preview.new()
+var _show_sockets := CheckBox.new()
 
 
 func _init() -> void:
@@ -126,6 +127,9 @@ func build_fields() -> void:
 	_variant.max_value = 255
 	_variant.step = 1
 	inspector.add_child(_variant)
+	_show_sockets.text = "Show potential sockets (authoring only)"
+	inspector.add_child(_show_sockets)
+	_show_sockets.toggled.connect(func(_value: bool) -> void: preview_room())
 	button(inspector, "Preview resolved room", preview_room)
 	inspector.add_child(_preview)
 
@@ -384,11 +388,12 @@ func preview_room() -> void:
 			_preview.clear(room.error)
 			return
 	var used: Dictionary = {}
-	for door in room.doors:
-		used[door.key] = true
+	if _show_sockets.button_pressed:
+		for door in room.doors:
+			used[door.key] = true
 	var placements: Array = []
 	for cell: Vector3i in room.occupied:
-		var down: bool = room.has("volume") and Room.permits_drop(room, cell, Vector3i.DOWN)
-		var up: bool = room.has("volume") and Room.permits_drop(room, cell, Vector3i.UP)
+		var down: bool = _show_sockets.button_pressed and room.has("volume") and Room.permits_drop(room, cell, Vector3i.DOWN)
+		var up: bool = _show_sockets.button_pressed and room.has("volume") and Room.permits_drop(room, cell, Vector3i.UP)
 		placements.append({"origin": cell * Room.SIDE, "prefab": Room.fit_cell(room, cell, used, down, up)})
-	_preview.show_placements(workspace, placements, summary + "%d cells | %d horizontal sockets | %s" % [room.occupied.size(), room.doors.size(), str(room.get("composite_selection", {}))] + " | Exposed sockets: " + str(room.get("sockets", [])))
+	_preview.show_placements(workspace, placements, summary + "%d cells | %d horizontal sockets | %s" % [room.occupied.size(), room.doors.size(), str(room.get("composite_selection", {}))] + (" | Potential sockets open (authoring only)" if _show_sockets.button_pressed else " | Unconnected sockets sealed") + " | Exposed sockets: " + str(room.get("sockets", [])))

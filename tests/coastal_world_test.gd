@@ -603,7 +603,7 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 	if reached.size() != site.rooms:
 		return false
 	var falls: Dictionary = {}
-	for drop in site.drops:
+	for drop in site.drops + site.get("internal_drops", []):
 		var top: Vector3i = drop.top
 		var bottom: Vector3i = drop.bottom
 		if top.y <= bottom.y or not _walkable(terrain, bottom):
@@ -638,7 +638,10 @@ func _connected(terrain: RefCounted, site: Dictionary) -> bool:
 		if not visited.has(chamber.access) or chamber.center.y != site.gate.y + chamber.floor * 7:
 			print(site.id, " inaccessible ", chamber)
 			return false
-		levels[chamber.floor] = true
+		for access: Vector3i in chamber.get("unit_accesses", [chamber.access]):
+			if not visited.has(access):
+				return false
+			levels[(access.y - site.gate.y) / 7] = true
 	return levels.size() == site.floors and visited.has(Vector3i(site.objective.floor()))
 
 

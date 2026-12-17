@@ -507,6 +507,9 @@ jobs:
           - case: dungeon-preview
             script: tests/dungeon_preview_test.gd
             marker: DUNGEON_PREVIEW_TEST_PASSED
+          - case: generated-dungeon-export
+            script: tests/generated_dungeon_export_test.gd
+            marker: GENERATED_DUNGEON_EXPORT_TEST_PASSED
           - case: site-allocation
             script: tests/site_allocation_test.gd
             marker: SITE_ALLOCATION_TEST_PASSED

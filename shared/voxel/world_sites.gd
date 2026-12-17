@@ -356,18 +356,24 @@ func _dungeon(site: Dictionary, reference: String, building: Dictionary) -> Stri
 	site["marker"] = returning
 	_gate(site.id + "-in", building, outside, 0, inside)
 	var interior_start := _composer.placements.size()
-	_gate(site.id + "-out", gate, start, 3, returning)
+	_gate(site.id + "-out", interior_gate(gate), start, 3, returning)
 	site["interior"] = area
 	site["interior_reservation"] = lock
 	site["gate"] = start
+	site["definition"] = reference
 	var levels: Dictionary = {}
 	for entry in plan.rooms:
 		for cell: Vector3i in entry.room.occupied:
 			levels[int(entry.level) + cell.y] = true
 	site["floors"] = levels.size()
 	var error := _interior(site, plan, start)
+	site["modules"] = []
 	for index in range(interior_start, _composer.placements.size()):
-		_composer.placements[index]["dungeon_interior"] = true
+		var module: Dictionary = _composer.placements[index]
+		module["dungeon_interior"] = true
+		# Origins identify the exact 7-voxel modules for Studio's chunk
+		# export without retaining duplicate prefab/voxel data.
+		site.modules.append({"origin": module.origin, "size": Prefab.coordinate(module.prefab.size), "cutaway": not module.prefab.get("id", "").is_empty(), "flight": module.prefab.get("flight", {})})
 	return error
 
 
@@ -507,6 +513,22 @@ func _gate(id: String, gate: Dictionary, origin: Vector3i, turns: int, arrival: 
 	links.append({"id": id, "cells": cells, "arrival": arrival, "facing": Vector3.RIGHT if turns == 0 else Vector3.FORWARD})
 
 
+# The interior return portal is in empty space, not on solid terrain.
+# Its authored north-facing aisle is the only opening; the other faces
+# are sealed so a player cannot simply walk off the gate platform.
+static func interior_gate(gate: Dictionary) -> Dictionary:
+	var shell := Octotile.compose(Octotile.default_profile("room"), {Vector3i.FORWARD: "door"}, "interior-gate", true)
+	var cells: Dictionary = {}
+	for voxel in shell.cells:
+		cells[Prefab.coordinate(voxel.position)] = voxel
+	for voxel in gate.cells:
+		if voxel.voxel != Prefab.AIR:
+			cells[Prefab.coordinate(voxel.position)] = voxel
+	var result := gate.duplicate(false)
+	result.cells = cells.values()
+	return result
+
+
 # Studio can inspect the exact interior without constructing an overworld.
 func preview_dungeon(root: String, kit: Dictionary, seed: String) -> Dictionary:
 	var plan := Dungeon.new().plan(kit, seed)
@@ -518,7 +540,12 @@ func preview_dungeon(root: String, kit: Dictionary, seed: String) -> Dictionary:
 		return {"error": "Dungeon does not fit the preview height."}
 	_composer = Composer.new(root)
 	var site: Dictionary = {}
-	var error := _interior(site, plan, Vector3i(0, height, 0))
+	var gate := _composer.asset("prefabs/dungeon-gate.json")
+	if gate.is_empty():
+		return {"error": "Missing dungeon gate."}
+	var start := Vector3i(0, height, 0)
+	_composer.placements.append({"origin": start, "prefab": interior_gate(gate), "turns": 3, "in_void": true})
+	var error := _interior(site, plan, start)
 	if not error.is_empty():
 		return {"error": error}
 	return {"site": site, "placements": _composer.placements, "plan": plan}

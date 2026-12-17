@@ -330,13 +330,13 @@ func _generated(reference: String, seed: String) -> bool:
 	if site.has("error") or site.chambers.size() != kit.count:
 		return false
 	var gate := composer.asset("prefabs/dungeon-gate.json")
-	composer.placements.append({"origin": START, "turns": 3, "prefab": gate})
+	composer.placements.append({"origin": START, "turns": 3, "prefab": Sites.interior_gate(gate)})
 	await _mount(composer.placements)
 	var start := START + Vector3i.RIGHT * 2
 	var routes := _routes(start, site)
 	var targets: Array[Vector3i] = []
 	for chamber in site.chambers:
-		if reference == "dungeons/composite-demo.json":
+		if chamber.has("unit_accesses"):
 			targets.append_array(chamber.unit_accesses)
 		targets.append(chamber.access)
 	for target in targets:

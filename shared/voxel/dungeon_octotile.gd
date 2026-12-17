@@ -261,7 +261,17 @@ static func compose(profile: Dictionary, faces: Dictionary, seed: String, volume
 		if p.y == 0 and cells.has(p) and not (faces.get(Vector3i.DOWN, "closed") == "open" and radius <= 2):
 			cells[p] = voxel
 		elif p.y > 0 and p.y < 6 and radius < 3 and not cells.has(p):
-			cells[p] = voxel
+			# Preserve authored interior details except in the two-row
+			# approach to a matched door or shared room face.
+			var blocks_access := false
+			if p.y <= 3:
+				for side: Vector3i in SIDES:
+					var relative := p - Vector3i(3, p.y, 3)
+					if faces.get(side, "closed") != "closed" and relative.x * side.x + relative.z * side.z >= 2 and absi(-relative.x * side.z + relative.z * side.x) <= 1:
+						blocks_access = true
+						break
+			if not blocks_access:
+				cells[p] = voxel
 	return {"id": profile.id, "anchor": [3, 1, 3], "size": [7, 7, 7], "cells": cells.values()}
 
 

@@ -194,3 +194,29 @@ real flat-corridor junctions. Test tests/dungeon_preview_test.gd for the
 actual Studio authoring round-trip and PNG export. The existing physical
 motion harness also visits every unit of the composite demo with the
 production controller.
+
+## Production dungeon generation and exterior sealing
+
+The six bundled dungeon definitions (Ruins, Vault, Gallery, Cloister,
+Sanctum and Citadel) now use mandatory entrances, procedural room volumes,
+composite final rooms, corridor junctions and seeded decorations. Their
+authored room counts and progression floor counts remain unchanged;
+individual procedural/composite rooms may span additional levels.
+
+Every room, including legacy prefab rooms, uses the Octotile shell.
+Unused exterior sockets are sealed across the full wall height. Only
+matched horizontal connections and actual shaft landings are cut open.
+The return portal has a closed vestibule with one connected approach,
+and stair flights have a graded ceiling and walls with sufficient
+headroom for the production movement controller. An isolated room preview
+shows sealed sockets by default. "Show potential sockets" is an explicit
+authoring-only visualization.
+
+World Generation → Inspect generated dungeons composes the selected
+world and then reads the actual generated server chunk bytes. The
+Dungeons tab can select any allocated minor or grand dungeon and export
+its exact voxel geometry, including the gate, rotations, materials,
+stairs and decoration, with optional cutaway and maximum-floor filter.
+There is no second dungeon seed or alternative layout for this view.
+The generated-dungeon export test checks reachable exterior edges, room
+accessibility, composite end rooms, decorations and real PNG exports.

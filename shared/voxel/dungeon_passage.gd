@@ -32,7 +32,11 @@ static func _flight(direction: Vector2i, rise: int) -> Dictionary:
 				cells.append(Room.block(surface, "stone-stair", DIRECTIONS.find(direction)))
 			else:
 				cells.append(Room.block(surface, "wood-block"))
+			# Follow the grade with an enclosed shell. Five voxels above
+			# the surface leaves four clear voxels of headroom for step-up probes while
+			# preventing stair landings from opening onto the void.
 			if absi(offset) == 3:
-				cells.append(Room.block(surface + Vector3i.UP, "stone-block"))
-				cells.append(Room.block(surface + Vector3i.UP * 2, "stone-block"))
-	return {"anchor": [3, 1, 3], "size": [7, 7, 7], "cells": cells}
+				for y in range(1, 5):
+					cells.append(Room.block(surface + Vector3i.UP * y, "stone-block"))
+			cells.append(Room.block(surface + Vector3i.UP * 5, "stone-block"))
+	return {"anchor": [3, 1, 3], "size": [7, rise + 6, 7], "cells": cells, "flight": {"direction": direction, "rise": rise}}

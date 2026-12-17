@@ -1,5 +1,6 @@
 extends VBoxContainer
 
+const Chunk = preload("res://shared/voxel/chunk.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 const Definition = preload("res://shared/voxel/definition.gd")
@@ -18,6 +19,7 @@ var _image: Image
 var _summary := ""
 var _maximum_floor := 0
 var _minimum_y := 0
+var _resolution := Vector2i(1280, 900)
 
 
 func _ready() -> void:
@@ -71,6 +73,52 @@ func show_placements(workspace: String, placements: Array, summary: String) -> v
 	refresh()
 
 
+# Inspect the actual chunks of a generated world, not a second plan with
+# a studio-only seed. Decode each module's server voxel codes/orientations.
+func show_world_dungeon(workspace: String, terrain: RefCounted, references: Array, site: Dictionary) -> String:
+	var result := world_placements(terrain, references, site)
+	if result.has("error"):
+		clear(result.error)
+		return result.error
+	_resolution = Vector2i(2048, 1440)
+	show_placements(workspace, result.placements,
+		"%s | %s | %d rooms | %d floors | %d junctions | %d decorations | World seed: %s" % [
+			site.id, site.definition, site.rooms, site.floors, site.junctions.size(), site.decorations.size(), terrain.seed])
+	return ""
+
+
+static func world_placements(terrain: RefCounted, references: Array, site: Dictionary) -> Dictionary:
+	if not site.has("modules") or site.modules.is_empty():
+		return {"error": "No generated dungeon module geometry."}
+	var chunks: Dictionary = {}
+	var placements: Array[Dictionary] = []
+	for module in site.modules:
+		var origin: Vector3i = module.origin
+		var anchor := Vector3i(3, 1, 3)
+		var cells: Array[Dictionary] = []
+		var size: Vector3i = module.size
+		for y in range(size.y):
+			for z in range(size.z):
+				for x in range(size.x):
+					var local := Vector3i(x, y, z)
+					var point := origin + local - anchor
+					var coordinate := Chunk.coordinate(Vector3(point))
+					if not chunks.has(coordinate):
+						chunks[coordinate] = terrain.generate(coordinate)
+					var bytes: PackedByteArray = chunks[coordinate]
+					if bytes.size() != Chunk.BYTE_COUNT:
+						return {"error": "Missing generated dungeon chunk: " + str(coordinate)}
+					var code := Chunk.cell(bytes, point - coordinate * Chunk.SIDE)
+					if code == 0:
+						continue
+					var index := (code - 1) / 8
+					if index >= references.size():
+						return {"error": "Unknown generated dungeon voxel code."}
+					cells.append({"position": Prefab.components(local), "voxel": references[index], "orientation": (code - 1) % 8})
+		placements.append({"origin": origin, "prefab": {"id": "world-module" if module.cutaway else "", "size": Prefab.components(size), "anchor": [3, 1, 3], "cells": cells, "flight": module.get("flight", {})}})
+	return {"placements": placements}
+
+
 func clear(message: String) -> void:
 	_placements = []
 	_image = null
@@ -81,7 +129,7 @@ func clear(message: String) -> void:
 func refresh() -> void:
 	if _placements.is_empty():
 		return
-	_image = render(_workspace, _placements, _cutaway.button_pressed, _minimum_y + int(_floor.value) * 7)
+	_image = render(_workspace, _placements, _cutaway.button_pressed, _minimum_y + int(_floor.value) * 7, _resolution)
 	_image_view.texture = ImageTexture.create_from_image(_image)
 	_description.text = _summary + (" | Cutaway (roof and upper wall layers hidden)" if _cutaway.button_pressed else " | Full voxel geometry")
 
@@ -104,10 +152,17 @@ static func render(workspace: String, placements: Array, cutaway: bool, max_y: i
 			var point := Prefab.coordinate(cell.position)
 			if cell.voxel == Prefab.AIR:
 				continue
-			# Keep stair flights intact. For ordinary seven-voxel modules,
-			# show floors and low walls instead of concealing the interior.
-			if cutaway and point.y - (placement.origin.y - 1) >= 3 and not placement.prefab.get("id", "").is_empty():
-				continue
+			# Cut only the display, never the chunk geometry. The stair
+			# flight uses its grade rather than a flat cutting plane.
+			if cutaway:
+				var surface := int(placement.origin.y) - 1
+				var flight: Dictionary = placement.prefab.get("flight", {})
+				if not flight.is_empty():
+					var direction: Vector2i = flight.direction
+					var row: int = 3 + (point.x - placement.origin.x) * direction.x + (point.z - placement.origin.z) * direction.y
+					surface += clampi(row + 1 - (7 - int(flight.rise)) / 2, 0, int(flight.rise))
+				if point.y - surface >= 3 and (not flight.is_empty() or not placement.prefab.get("id", "").is_empty()):
+					continue
 			cells[point] = cell
 			var projected := _project(Vector3(point))
 			minimum = minimum.min(projected - Vector2(2, 2))
