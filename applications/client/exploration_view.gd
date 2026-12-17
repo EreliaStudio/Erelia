@@ -4,6 +4,7 @@ const Chunk = preload("res://shared/voxel/chunk.gd")
 const ContentRoot = preload("res://shared/content_root.gd")
 const Renderer = preload("res://applications/client/chunk_renderer.gd")
 const Geometry = preload("res://shared/voxel/collision_geometry.gd")
+const Creature = preload("res://shared/entities/creature_view.gd")
 const Body = preload("res://shared/character_geometry.gd")
 const Movement = preload("res://shared/movement_input.gd")
 const Prediction = preload("res://applications/client/movement_prediction.gd")
@@ -17,6 +18,10 @@ var _catalog: Dictionary = {}
 var _renderer := Renderer.new()
 var _world_id := ""
 var _identity := ""
+var _local_entity_id := ""
+var _entity_states: Dictionary = {}
+var _local_visual_speed := 0.0
+var _snapshot_parts: Dictionary = {}
 var _ready_to_move := false
 var _chunks: Dictionary = {}
 # Published sky and fully enclosed chunks need no scene nodes.
@@ -181,6 +186,10 @@ func change_world(id: String) -> void:
 	_remote_motion.clear()
 	_extent = Vector3i.ZERO
 	_avatars.clear()
+	_local_entity_id = ""
+	_entity_states.clear()
+	_local_visual_speed = 0.0
+	_snapshot_parts.clear()
 	_targets.clear()
 	_status.text = "Loading world " + id
 
@@ -254,15 +263,35 @@ func apply_event(event: String, data: Dictionary) -> void:
 			var tick := int(data["tick"])
 			if tick <= _snapshot_tick:
 				return
+			if data.has("parts"):
+				if not Movement.integer(data.get("parts"), 2, 8) or not Movement.integer(data.get("part"), 0, int(data["parts"]) - 1):
+					return
+				if data["part"] == 0:
+					_snapshot_parts = {"tick": tick, "epoch": data["epoch"], "count": data["parts"], "next": 0, "players": []}
+				if _snapshot_parts.get("tick") != tick or _snapshot_parts.get("epoch") != data["epoch"] or _snapshot_parts.get("count") != data["parts"] or _snapshot_parts.get("next") != data["part"]:
+					return
+				_snapshot_parts["players"].append_array(data["players"])
+				_snapshot_parts["next"] += 1
+				if _snapshot_parts["next"] < data["parts"]:
+					return
+				data["players"] = _snapshot_parts["players"]
+			_snapshot_parts.clear()
 			_snapshot_tick = tick
 			_snapshot = data
+			if not data.get("entity_id") is String or data["entity_id"].is_empty():
+				return
+			_local_entity_id = data["entity_id"]
 			var wanted: Dictionary = {}
+			var labels: Dictionary = {}
 			var at := Vector3(data["position"][0], data["position"][1], data["position"][2])
 			if data["ready"]:
-				wanted[_identity] = at
+				wanted[_local_entity_id] = at
+				labels[_local_entity_id] = _identity
 			for player in data["players"]:
-				if player is Dictionary and player.get("name") is String and player["name"] != _identity and player.get("epoch") is String and _vector(player.get("position")):
-					var name_key: String = player["name"]
+				if player is Dictionary and player.get("name") is String and player.get("entity_id") is String and player["entity_id"] != _local_entity_id and player.get("epoch") is String and _vector(player.get("position")):
+					var name_key: String = player["entity_id"]
+					labels[name_key] = player["name"]
+					_entity_states[name_key] = player
 					var point := Vector3(player["position"][0], player["position"][1], player["position"][2])
 					wanted[name_key] = point
 					if not _remote_motion.has(name_key):
@@ -275,12 +304,13 @@ func apply_event(event: String, data: Dictionary) -> void:
 					node.queue_free()
 					_avatars.erase(name_key)
 					_remote_motion.erase(name_key)
+					_entity_states.erase(name_key)
 			for name_key in wanted:
 				if not _avatars.has(name_key):
-					_avatars[name_key] = _avatar(name_key, wanted[name_key])
+					_avatars[name_key] = _avatar(labels[name_key], wanted[name_key], name_key == _local_entity_id, str(_entity_states.get(name_key, {}).get("model", "hero")))
 			_targets = wanted
 			_update_mode()
-			_status.text = "%s | %d chunks | %d other players | %.1f, %.1f, %.1f" % [_world_id, _chunk_bytes.size(),
+			_status.text = "%s | %d chunks | %d other entities | %.1f, %.1f, %.1f" % [_world_id, _chunk_bytes.size(),
 				maxi(0, _avatars.size() - int(data["ready"])), at.x, at.y, at.z]
 
 func _create_city_hud() -> void:
@@ -373,29 +403,35 @@ func apply_response(message: Dictionary) -> void:
 		_construction.show()
 
 
-func _avatar(label: String, at: Vector3) -> Node3D:
+func _avatar(label: String, at: Vector3, local: bool, model_id: String) -> Node3D:
 	var node := Node3D.new()
 	_scene.add_child(node)
 	node.position = at
-	var mesh := MeshInstance3D.new()
-	mesh.mesh = _avatar_mesh
-	mesh.position = Body.CENTER
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#4597dd") if label == _identity else Color("#f0a74a")
-	mesh.material_override = material
-	node.add_child(mesh)
+	var creature := Creature.new()
+	creature.name = "Creature"
+	node.add_child(creature)
+	var root := ContentRoot.installed().path_join("creatures")
+	var error := creature.configure(root, Creature.load_definition(root, model_id))
+	if not error.is_empty():
+		push_warning(error)
+		node.remove_child(creature)
+		creature.queue_free()
+		var fallback := MeshInstance3D.new()
+		fallback.mesh = _avatar_mesh
+		fallback.position = Body.CENTER
+		node.add_child(fallback)
 	var debug := MeshInstance3D.new()
 	debug.name = "ColliderMesh"
 	debug.mesh = _avatar_mesh
 	debug.position = Body.CENTER
 	debug.layers = 2
 	var debug_material := StandardMaterial3D.new()
-	debug_material.albedo_color = Color("#f3d16b") if label == _identity else Color("#ff9063")
+	debug_material.albedo_color = Color("#f3d16b") if local else Color("#ff9063")
 	debug.material_override = debug_material
 	node.add_child(debug)
 	var tag := Label3D.new()
 	tag.layers = 1
-	tag.text = "You" if label == _identity else label
+	tag.text = "You" if local else label
 	tag.position.y = 2.15
 	tag.font_size = 32
 	tag.pixel_size = 0.006
@@ -407,8 +443,8 @@ func _avatar(label: String, at: Vector3) -> Node3D:
 func _update_mode() -> void:
 	_camera.cull_mask = 2 if _colliders_only else 1
 	_mode.text = ("COLLIDERS ONLY" if _colliders_only else "Textured world") + (" | First person" if _first_person else " | Third person")
-	if _avatars.has(_identity):
-		_avatars[_identity].visible = not _first_person
+	if _avatars.has(_local_entity_id):
+		_avatars[_local_entity_id].visible = not _first_person
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -466,10 +502,34 @@ func _process(delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	for name_key in _avatars:
 		var node: Node3D = _avatars[name_key]
-		if name_key == _identity:
+		var previous := node.position
+		var grounded := true
+		var vertical := 0.0
+		var visual: Node3D = node.get_node_or_null("Creature")
+		var facing := visual.rotation.y if visual != null else 0.0
+		var speed := 0.0
+		if name_key == _local_entity_id:
 			node.position = _prediction.presentation(delta)
+			grounded = _prediction.motion.grounded
+			vertical = _prediction.motion.vertical
+			if _last_direction.length_squared() > 0.000001:
+				facing = atan2(_last_direction.x, _last_direction.y)
 		elif _remote_motion.has(name_key):
 			node.position = _remote_motion[name_key].sample(now, delta)
+			var state: Dictionary = _entity_states.get(name_key, {})
+			var pose := int(state.get("pose", 0))
+			grounded = pose not in [3, 4]
+			vertical = 1.0 if pose == 3 else (-1.0 if pose == 4 else 0.0)
+			facing = state.get("facing", facing)
+			speed = 5.0 if pose == 2 else (4.0 if pose == 1 else 0.0)
+		if name_key == _local_entity_id and delta > 0.0:
+			var change := node.position - previous
+			var measured := Vector2(change.x, change.z).length() / delta
+			_local_visual_speed = lerpf(_local_visual_speed, minf(measured, 4.0), minf(delta * 12.0, 1.0))
+			speed = _local_visual_speed
+		if visual != null:
+			visual.rotation.y = lerp_angle(visual.rotation.y, facing, minf(delta * 15.0, 1.0))
+			visual.update_motion(speed, grounded, vertical)
 
 
 # The same conservative neighborhood used by the server, but only

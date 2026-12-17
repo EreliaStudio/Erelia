@@ -42,6 +42,7 @@ var _retire_task := -1
 var _idle_since := {}
 var _observers: Dictionary = {}
 var _entities := EntityRegistry.new()
+var _fixture_retry: Dictionary = {}
 var _hero_definition := EntityDefinition.new("hero", EntityDefinition.HERO, "hero", "Hero")
 var _world_interests: Dictionary = {}
 var _interest_dirty := true
@@ -511,6 +512,7 @@ func _retire_idle(worlds: RefCounted, now: int) -> void:
 			_world_interests.erase(id)
 			_idle_since.erase(id)
 			_stores.erase(id)
+			_fixture_retry.erase(id)
 			# The physics space stays on this thread. Release potentially
 			# large dictionaries away from the simulation, one World at a time.
 			_retire_task = WorkerThreadPool.add_task(func() -> void: data.clear())
@@ -791,14 +793,56 @@ func _entries(state: Dictionary, definition: Dictionary) -> Array:
 	return entries
 
 
+# Static demonstration entities are created once per loaded World, only
+# after the existing collision data confirms a supported position.
+func _ensure_fixtures(world_id: String) -> void:
+	var now := Time.get_ticks_msec()
+	if now < int(_fixture_retry.get(world_id, 0)):
+		return
+	_fixture_retry[world_id] = now + 1000
+	var store: Store = _stores[world_id]
+	var spawn := store.spawn()
+	var existing := {}
+	for entity in _entities.in_world(world_id):
+		existing[entity.definition.id] = true
+	for fixture in ["npc", "monster"]:
+		if existing.has(fixture):
+			continue
+		var point := spawn + Vector3(3.0 if fixture == "npc" else -3.0, 0, 2.0)
+		var x := floori(point.x)
+		var z := floori(point.z)
+		var extent: Vector3i = store.terrain.extent()
+		if x < 0 or z < 0 or x >= extent.x or z >= extent.z or not store.region_known(point):
+			continue
+		var height := store.surface_at(x, z)
+		if height <= 0:
+			continue
+		point = Vector3(x + 0.5, height + 0.04, z + 0.5)
+		_entities.spawn(EntityDefinition.new(fixture, fixture, fixture, fixture.capitalize()), world_id, point, "", store)
+
+
+# Presentation samples do not participate in authoritative reconciliation.
+# Millimetre position precision and centiradian facing are sufficient for
+# remote interpolation. Keep the local prediction envelope lossless.
+func _remote_position(value: Vector3) -> Array:
+	return [snappedf(value.x, 0.001), snappedf(value.y, 0.001), snappedf(value.z, 0.001)]
+
+
+func _animation_state(observer: Observer) -> int:
+	if not observer.motion.grounded:
+		return 3 if observer.motion.vertical > 0.15 else 4
+	return 2 if observer.animation_speed > 4.5 else (1 if observer.animation_speed > 0.12 else 0)
+
+
 func _publish_players(send: Callable) -> void:
-	# Compute each remote position only once, grouped by World and chunk.
-	# Observers only enumerate occupied buckets intersecting their interests.
+	# Compute each position once, grouped by World and chunk.
 	var occupied: Dictionary = {}
+	var active_worlds: Dictionary = {}
 	for session in _observers:
 		var observer: Observer = _observers[session]
-		if not observer.ready:
+		if not observer.ready or observer.portal_pending:
 			continue
+		active_worlds[observer.world_id] = true
 		var store: Store = _stores[observer.world_id]
 		var coordinate := Chunk.coordinate(observer.position).clamp(Vector3i.ZERO, Chunk.coordinate(Vector3(store.terrain.extent() - Vector3i.ONE)))
 		if not occupied.has(observer.world_id):
@@ -806,10 +850,19 @@ func _publish_players(send: Callable) -> void:
 		var buckets: Dictionary = occupied[observer.world_id]
 		if not buckets.has(coordinate):
 			buckets[coordinate] = []
-		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "position": _position(observer.position), "epoch": observer.epoch}})
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _remote_position(observer.position), "epoch": observer.epoch, "facing": snappedf(observer.controlled.facing, 0.01), "pose": _animation_state(observer)}})
+	for world_id in active_worlds:
+		_ensure_fixtures(world_id)
+		var buckets: Dictionary = occupied[world_id]
+		for entity in _entities.in_world(world_id):
+			if entity.motion != null or not entity.ready:
+				continue
+			var coordinate := Chunk.coordinate(entity.position)
+			if not buckets.has(coordinate):
+				buckets[coordinate] = []
+			buckets[coordinate].append({"session": null, "data": {"name": entity.definition.display_name, "entity_id": entity.id, "model": entity.definition.model_id, "position": _remote_position(entity.position), "epoch": entity.id, "facing": snappedf(entity.facing, 0.01), "pose": 0}})
 	var now := Time.get_ticks_msec()
 	for session in _observers:
-		# Transient snapshots need not grow a reliable WebSocket backlog.
 		if session.socket.get_current_outbound_buffered_amount() > 32000:
 			continue
 		var observer: Observer = _observers[session]
@@ -823,12 +876,32 @@ func _publish_players(send: Callable) -> void:
 				if remote["session"] != session:
 					players.append(remote["data"])
 		var snapshot := {"world_id": observer.world_id, "entity_id": observer.controlled.id, "position": _position(observer.position), "ready": observer.ready and not observer.portal_pending, "players": players,
-			"epoch": observer.epoch, "ack": observer.acknowledged, "vertical": observer.motion.vertical, "grounded": observer.motion.grounded}
+			"epoch": observer.epoch, "ack": observer.acknowledged, "vertical": observer.motion.vertical, "grounded": observer.motion.grounded, "facing": observer.controlled.facing}
 		if snapshot == observer.last_snapshot and now - observer.snapshot_at < SNAPSHOT_HEARTBEAT_MS:
 			continue
+		var previous_ids := {}
+		for entity in observer.last_snapshot.get("players", []):
+			previous_ids[entity["entity_id"]] = true
+		for entity in players:
+			previous_ids.erase(entity["entity_id"])
 		observer.last_snapshot = snapshot.duplicate()
+		snapshot["removed"] = previous_ids.keys()
 		snapshot["tick"] = _simulation_tick
-		_send(send, session, "exploration.players", snapshot)
+		# A complete visibility set is authoritative, never truncate it. For
+		# large crowds, deliver ordered pieces that the client assembles atomically.
+		# Authenticated names are bounded; twelve entries are less than the
+		# 16 KiB protocol limit even at maximum escaped lengths. Avoid
+		# serializing the same full packet twice on every observer tick.
+		if players.size() <= 12:
+			_send(send, session, "exploration.players", snapshot)
+		else:
+			var count := ceili(float(players.size()) / 12.0)
+			for index in range(count):
+				var piece := snapshot.duplicate()
+				piece["players"] = players.slice(index * 12, (index + 1) * 12)
+				piece["part"] = index
+				piece["parts"] = count
+				_send(send, session, "exploration.players", piece)
 		observer.snapshot_at = now
 
 

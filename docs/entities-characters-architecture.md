@@ -90,3 +90,91 @@ EntityRegistry owns every live entity; ExplorationObserver holds a reference to 
 - Separate simulation and render assets, local input epoch and runtime lifetime. Do not use display name as key or write a second position cache. Static NPCs need no per-tick physics. Rebuild occupied buckets on existing snapshot schedule before introducing a complex index.
 - Most risk is in network transition and observer ownership/portal teardown. Integrate in reviewable Stories with compatibility tests. Do not let late membership deltas or skipped motion batches leak views. Account persistence unchanged; future roster persistence not prematurely modeled.
 - Contract requires approval; exact content schema, public signatures, packet envelope and visual trial remain provisional. No API is committed as code. No tests run for this documentation-only proposal. Existing performance qualification gaps remain.
+
+## Revision: Blockbench-first creature presentation (2026-12-17)
+
+The maintainer requested external Blockbench authoring, native Godot animation,
+per-element proportions, accessories and a playable, visibly animated Hero.
+This supersedes the proposed voxel-part renderer and in-Studio animation
+authoring. No custom animation engine, AI, combat, or roster is introduced.
+
+- Creatures are authored as self-contained glTF/GLB scenes with uniquely named
+  rigid transform nodes, child geometry, pivots, and native transform animation
+  clips. Use metre units and +Z forward. Keep animated node scales unkeyed when
+  those nodes are intended to be resizable. The initial reference asset is an
+  original programmatically generated glTF fixture, not a Blockbench export;
+  the external Blockbench round-trip remains a separate validation gate.
+- Creature JSON stores a relative model filename, node path → scale multipliers,
+  named socket → node path, optional socket → accessory filename, and semantic
+  state → animation name mappings. The Content Studio and client share
+  `CreatureView`, which imports with GLTFDocument, validates paths/references,
+  uses native AnimationPlayer, and never derives physics from the model.
+  The editor supports preview, mapping imported clips and rescaling hierarchy
+  nodes; mesh editing, animation authoring and rigging remain external.
+- Runtime identities index client views. Full visibility snapshots use ready
+  entities in the observer's streamed World/chunks and include ground/vertical
+  and facing state. Large snapshots are split into ordered parts; only a complete
+  snapshot replaces membership. Reconnects or World resets release old views.
+  This first implementation retains the legacy event name and full visibility
+  heartbeat instead of a separate delta protocol.
+- The server creates bounded stationary NPC/monster demonstration fixtures near
+  the World spawn when supported collision data is ready. Hero ownership,
+  authoritative 60 Hz simulation, persistence, and input prediction are unchanged.
+  Client selects locomotion animation locally; run is a presentation clip with
+  no new movement-speed mechanic. The server ships no creature art.
+- Client packaging includes `content/creatures`. The Studio ships the raw sample
+  as embedded glTF text to permit the same runtime loader in an exported build.
+  Editable workspaces store externally authored GLB files in the same folder.
+
+Verification: native glTF/GLB import, limb articulation, scale propagation,
+accessory attachment/removal, save/load, animation transitions and identical-label
+entity visibility are covered by `tests/creature_test.gd`; existing real-network
+tests use runtime IDs. Actual exported Studio verification, real Blockbench
+authoring/export, and graphical multiplayer evidence are required before closing
+the Epic. Full snapshot overhead and fixture retry costs should be measured.
+
+### Development validation (2026-12-17)
+
+Pinned Godot 4.5.1 and SQLite v4.6 were checked against upstream checksums.
+Creature tests and physics/prediction regression passed on the pinned version.
+Actual network exploration, world portal and restart scenarios passed on the
+first draft revision. A ten-client flat-world prediction load with nominal
+50 ms RTT and 5 ms jitter completed with 10/10 moving and 12 runtime entities,
+minimum active simulation 59.995 Hz, worst active physics work p99 4.351 ms,
+zero active overruns, and maximum settled divergence 0.000389 m. This is a
+short headless development run, not a graphics benchmark or matched baseline.
+The graphical X server cannot open a socket locally; a targeted PR evidence
+job is configured for the requested native game/Studio captures and movement GIF.
+
+To test a customized Hero in a packaged client, create a Content Studio
+workspace, select the `hero` profile, adjust the model proportions or import a
+replacement and save it under the same ID. Run
+`python tools/package_content.py --creature-workspace /path/to/workspace`
+after building the executables. Distribute that client package to all players;
+server packages are unchanged. This is a static content release, not live
+network transfer of arbitrary visual assets.
+
+### Matched flat-world performance comparison
+
+Same executable version, machine, ten players, six-second workload, nominal
+50 ms RTT and 5 ms jitter; the base is merge commit `758aa5d`. Values are
+short development checkpoints and include two stationary fixtures only on
+the feature branch. After the first draft increased outbound payload substantially,
+remote scene samples now use millimetre positions, centiradian facing and a
+compact semantic locomotion code; local authoritative prediction remains unchanged.
+Packets are split by a conservative maximum of twelve remote records rather
+than measuring a second serialized copy on every publication.
+
+| Metric | Base | First draft | Compact replication |
+| --- | ---: | ---: | ---: |
+| Active min simulation Hz | 59.992 | 59.995 | 59.980 |
+| Active work p99 (ms) | 2.362 | 4.351 | 3.878 |
+| Active overruns | 0 | 0 | 0 |
+| Aggregate outbound B/s | 523868 | 847716 | 519952 |
+| Peak active server RSS (KiB) | 143000 | 143484 | 143560 |
+| Peak client process RSS (KiB, all 10) | 200100 | 224548 | 224460 |
+
+The compact wire result meets the 60 Hz target and returns aggregate network
+payload to approximately baseline in this test. CPU p99 and client memory remain
+higher. This is not a GPU benchmark, sustained endurance test, or a claim that
+all production Worlds have the same performance.
