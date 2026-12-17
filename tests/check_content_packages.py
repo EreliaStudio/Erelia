@@ -58,6 +58,8 @@ for directory, exe, role in (
     if role == "client":
         assert folders == {"shapes", "voxels", "textures", "creatures"}
         assert "textures/images/sample.png" in actual
+        assert "creatures/hero.gltf.txt" in actual
+        assert "creatures/hero.json" in actual
     else:
         assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes", "dungeons", "rooms", "camps", "octotiles"} <= folders
         assert "textures" not in folders and "creatures" not in folders
@@ -83,4 +85,6 @@ assert "content/octotiles/room-stone.json" in studio
 assert "content/voxels/grass-block.json" in studio
 assert "content/prefabs/cottage.json" in studio
 assert "content/biomes/forest.json" in studio
+assert "content/creatures/hero.gltf.txt" in studio
+assert "content/creatures/hero.json" in studio
 print("CONTENT_PACKAGES_PASSED")

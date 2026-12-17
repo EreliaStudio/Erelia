@@ -18,11 +18,11 @@ func _run() -> void:
 	studio._creating = true
 	studio._workspace_selected(workspace)
 	var editor := studio._world_editor
-	if editor._world_files.item_count != 4 or not FileAccess.file_exists(workspace.path_join("dungeons/citadel.json")) or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
+	if editor._world_files.item_count != 4 or not FileAccess.file_exists(workspace.path_join("creatures/hero.gltf.txt")) or not FileAccess.file_exists(workspace.path_join("dungeons/citadel.json")) or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
 		_fail("create workspace")
 		return
 	var tabs := studio.find_child("Editors", true, false) as TabContainer
-	if tabs.get_tab_count() != 10 or tabs.get_tab_title(8) != "Octotiles" or tabs.get_tab_title(9) != "Dungeon Definitions" or tabs.get_tab_title(7) != "Dungeon Rooms" or tabs.get_tab_title(0) != "Worlds":
+	if tabs.get_tab_count() != 11 or tabs.get_tab_title(10) != "Creatures" or tabs.get_tab_title(8) != "Octotiles" or tabs.get_tab_title(9) != "Dungeon Definitions" or tabs.get_tab_title(7) != "Dungeon Rooms" or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
 		return
 	editor._load_world("world-4.json")
