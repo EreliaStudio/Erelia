@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "content"
 SHARED = ("shapes", "voxels")
 CLIENT = SHARED + ("textures", "creatures")
-SERVER = SHARED + ("servers", "worlds", "biomes", "prefabs", "cities", "dungeons", "rooms", "camps", "octotiles")
+SERVER = SHARED + ("servers", "worlds", "biomes", "prefabs", "cities", "dungeons", "rooms", "camps", "octotiles", "behaviors")
 
 
 def digest(path):
@@ -27,7 +27,7 @@ def install(directory, role, folders, creature_workspace=None):
         shutil.rmtree(target)
     target.mkdir(parents=True)
     for folder in folders:
-        source = (creature_workspace / "creatures" if folder == "creatures" and creature_workspace else SOURCE / folder)
+        source = (creature_workspace / folder if folder in ("creatures", "behaviors") and creature_workspace and (creature_workspace / folder).is_dir() else SOURCE / folder)
         if not source.is_dir():
             if folder in ("biomes", "prefabs", "cities", "dungeons", "rooms", "camps", "octotiles"):
                 continue
@@ -50,8 +50,8 @@ if __name__ == "__main__":
                                            for name in ("hero", "npc", "monster")):
         parser.error("Creature workspace must include hero, npc and monster definitions.")
     install("client", "client", CLIENT, args.creature_workspace)
-    install("server-windows", "server", SERVER)
-    install("server-linux", "server", SERVER)
+    install("server-windows", "server", SERVER, args.creature_workspace)
+    install("server-linux", "server", SERVER, args.creature_workspace)
     for directory, role in (("client", "client"), ("server-windows", "server"), ("server-linux", "server")):
         shutil.copyfile(ROOT / "config" / (role + ".json"), ROOT / "build" / directory / "config.json")
     # Keep server-side content, binary and native libraries separate from client content.

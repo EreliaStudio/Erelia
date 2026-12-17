@@ -24,7 +24,7 @@ func close() -> void:
 	_motor.close()
 
 
-func step(leader: Entity, rank: int, following: bool, tick: int) -> void:
+func step(leader: Entity, rank: int, following: bool, tick: int, neighbors: Array[Entity] = []) -> void:
 	if not following:
 		_motor.idle(tick)
 		status = "stay"
@@ -33,5 +33,6 @@ func step(leader: Entity, rank: int, following: bool, tick: int) -> void:
 	var right := Vector3(forward.z, 0.0, -forward.x)
 	var wedge := leader.position - forward * 1.6 + right * (-1.0 if rank == 0 else 1.0)
 	var single_file := leader.position - forward * (1.3 + rank * 1.3)
+	_motor.neighbors = neighbors
 	_motor.step(wedge, tick, 0.65, single_file)
 	status = "following" if _motor.status in ["moving", "arrived", "idle"] else _motor.status
