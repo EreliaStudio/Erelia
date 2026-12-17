@@ -14,11 +14,26 @@ var grounded := false
 
 var _body := RID()
 var _shape := Body.capsule()
+var _center := Body.CENTER
+var _step_height := STEP_HEIGHT
+var _floor_normal := FLOOR_NORMAL
 var _query := PhysicsTestMotionParameters3D.new()
 # Reuse per-controller result objects. The horizontal hit must survive the
 # nested step-up probes, so those use separate scratch storage.
 var _scratch := PhysicsTestMotionResult3D.new()
 var _horizontal := PhysicsTestMotionResult3D.new()
+
+
+# Defaults remain exactly the existing Hero controller; non-Hero navigation
+# probes can use a validated profile without introducing another controller.
+func configure_capsule(radius: float, height: float, step_height: float, floor_normal: float) -> void:
+	assert(not _body.is_valid())
+	_shape = CapsuleShape3D.new()
+	_shape.radius = radius
+	_shape.height = height
+	_center = Vector3(0, height * 0.5, 0)
+	_step_height = step_height
+	_floor_normal = floor_normal
 
 
 func attach(space: RID) -> void:
@@ -27,7 +42,7 @@ func attach(space: RID) -> void:
 	PhysicsServer3D.body_set_mode(_body, PhysicsServer3D.BODY_MODE_KINEMATIC)
 	PhysicsServer3D.body_set_collision_layer(_body, 0)
 	PhysicsServer3D.body_set_collision_mask(_body, 1)
-	PhysicsServer3D.body_add_shape(_body, _shape.get_rid(), Transform3D(Basis.IDENTITY, Body.CENTER))
+	PhysicsServer3D.body_add_shape(_body, _shape.get_rid(), Transform3D(Basis.IDENTITY, _center))
 	PhysicsServer3D.body_set_space(_body, space)
 
 
@@ -60,7 +75,7 @@ func _floor(result: PhysicsTestMotionResult3D) -> bool:
 	if result == null:
 		return false
 	for i in range(result.get_collision_count()):
-		if result.get_collision_normal(i).y >= FLOOR_NORMAL:
+		if result.get_collision_normal(i).y >= _floor_normal:
 			return true
 	return false
 
@@ -80,18 +95,18 @@ func place(at: Vector3) -> bool:
 
 
 func _step(start: Vector3, motion: Vector3) -> bool:
-	var raised := start + Vector3.UP * STEP_HEIGHT
-	if blocked(start, Vector3.UP * (STEP_HEIGHT + 0.02)):
+	var raised := start + Vector3.UP * _step_height
+	if blocked(start, Vector3.UP * (_step_height + 0.02)):
 		return false
 	raised.y += 0.02
 	if blocked(raised, motion):
 		return false
 	var advanced := raised + motion
-	var floor_hit := _cast(advanced, Vector3.DOWN * (STEP_HEIGHT + SNAP), false, _scratch)
+	var floor_hit := _cast(advanced, Vector3.DOWN * (_step_height + SNAP), false, _scratch)
 	if not _floor(floor_hit):
 		return false
 	var landing := advanced + floor_hit.get_travel()
-	if landing.y - start.y > STEP_HEIGHT + 0.01:
+	if landing.y - start.y > _step_height + 0.01:
 		return false
 	position = landing
 	return true
@@ -113,11 +128,11 @@ func step(direction: Vector2, jumping: bool, delta: float) -> void:
 			position += motion
 			break
 		var normal := hit.get_collision_normal()
-		if grounded and i == 0 and normal.y < FLOOR_NORMAL and _step(start, motion):
+		if grounded and i == 0 and normal.y < _floor_normal and _step(start, motion):
 			break
 		position += hit.get_travel()
 		motion = hit.get_remainder().slide(normal)
-		if normal.y < FLOOR_NORMAL:
+		if normal.y < _floor_normal:
 			motion.y = minf(motion.y, 0.0)
 	# Gravity uses an independent sweep, then snaps down to a walkable surface.
 	if grounded and vertical <= 0:
