@@ -1332,6 +1332,8 @@ func runtime_stats() -> Dictionary:
 		pending += store.pending.size()
 		dirty += store.dirty_count()
 	return {"observers": _observers.size(), "entities": _entities.size(), "ready": ready_count(), "worlds": _stores.size(),
+		"squads": _squads.size(), "owned_heroes": _squads.size() * HeroSquad.SIZE if _squad_enabled else _observers.size(),
+		"follower_controllers": _followers.size(), "navigation": navigation.stats(),
 		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
 		"layout_pending": _layout_tasks.size(), "peak_layout_pending": _peak_layout_pending,
 		"layout_max_ms": _layout_max_ms, "service_max_ms": _service_max_ms,
