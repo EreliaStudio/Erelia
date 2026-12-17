@@ -19,6 +19,38 @@ permissions:
 env:
   GODOT_VERSION: 4.5.1
 jobs:
+  studio-consolidation-evidence:
+    name: Requested Content Studio evidence (ERE-58)
+    if: github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Capture the actual editors and authored assets
+        run: |
+          set -euo pipefail
+          workspace=$(mktemp -d)
+          trap 'rm -rf "$workspace"' EXIT
+          TEST_STUDIO_ROOT="$workspace" xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --audio-driver Dummy --script tests/studio_consolidation_capture.gd
+          for sequence in prefab creature behavior dungeon; do
+            ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 8 -i "build/evidence/studio/$sequence-%03d.png" -filter_complex "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 "build/evidence/studio/$sequence.gif"
+            rm build/evidence/studio/"$sequence"-[0-9][0-9][0-9].png
+          done
+          # Only the ephemeral runner checkout is modified. Run the existing
+          # real-server/two-client scenario using the edited creature and AI.
+          cp "$workspace/creatures/monster.json" content/creatures/monster.json
+          cp "$workspace/behaviors/monster.json" content/behaviors/monster.json
+          ERELIA_MONSTER_CAPTURE=1 python3 tests/run_network.py "$GODOT" --monsters-only --visual
+          ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 8 -i build/monster-evidence/frame-%04d.png -filter_complex "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 build/evidence/studio/game-monster.gif
+          cp build/monster-evidence/frame-0010.png build/evidence/studio/game-monster.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 7
+          name: Erelia-Content-Studio-Consolidation-Evidence
+          path: build/evidence/studio/
+          if-no-files-found: warn
   creature-evidence:
     name: Requested creature evidence (ERE-35–38)
     if: github.event_name == 'pull_request' && (github.head_ref == 'dev/ere-35-38-creatures' || github.head_ref == 'delivery/v0.0.14-auth')

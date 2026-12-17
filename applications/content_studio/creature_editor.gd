@@ -1,5 +1,6 @@
 extends HBoxContainer
 const Creature = preload("res://shared/entities/creature_view.gd")
+const References = preload("res://applications/content_studio/asset_references.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
 var _root := ""
@@ -39,6 +40,9 @@ func _ready() -> void:
 	_files.item_selected.connect(_load_selected)
 	_button(controls, "Import GLB / glTF", func() -> void: _import_accessory = false; _dialog.popup_centered_ratio(0.7))
 	_button(controls, "Save creature / Save as", _save)
+	_button(controls, "Copy creature", duplicate_creature)
+	_button(controls, "Rename creature", _request_creature_rename)
+	_button(controls, "Delete creature", _request_creature_delete)
 	_button(controls, "Discard edits", func() -> void: open_workspace(_root.get_base_dir()))
 	controls.add_child(_parts)
 	_parts.item_selected.connect(_select_part)
@@ -306,3 +310,89 @@ func _save() -> void:
 		if not found:
 			_files.add_item(_id.text)
 			_files.select(_files.item_count - 1)
+
+func duplicate_creature() -> void:
+	if _root.begins_with("res://") or _loaded_id.is_empty() or _dirty:
+		_message.text = "Save the selected creature in a writable workspace first."
+		return
+	var base := _loaded_id.substr(0, 17)
+	var id := base + "-copy"
+	var suffix := 2
+	while FileAccess.file_exists(_root.path_join(id + ".json")):
+		id = base + "-" + str(suffix)
+		suffix += 1
+	_id.text = id
+	_loaded_id = ""
+	_dirty = true
+	_message.text = "Copy draft — choose an ID and save."
+
+
+func _creature_removal_error() -> String:
+	if _root.begins_with("res://") or _loaded_id.is_empty() or _dirty:
+		return "Save the selected creature in a writable workspace first."
+	return References.removal_error(_root.get_base_dir(), "creatures/" + _loaded_id + ".json")
+
+
+func _request_creature_delete() -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.dialog_text = "Delete unreferenced creature " + _loaded_id + "? Shared model files will be retained."
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		delete_creature()
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func delete_creature() -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	if DirAccess.remove_absolute(_root.path_join(_loaded_id + ".json")) != OK:
+		_message.text = "Cannot delete creature."
+		return
+	open_workspace(_root.get_base_dir())
+	_message.text = "Creature deleted."
+
+
+func _request_creature_rename() -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Rename unreferenced creature"
+	var field := LineEdit.new()
+	field.text = _loaded_id
+	dialog.add_child(field)
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		rename_creature(field.text)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(350, 110))
+
+
+func rename_creature(id: String) -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	if not JsonFile.valid_id(id) or FileAccess.file_exists(_root.path_join(id + ".json")):
+		_message.text = "Invalid or occupied creature ID."
+		return
+	if DirAccess.rename_absolute(_root.path_join(_loaded_id + ".json"), _root.path_join(id + ".json")) != OK:
+		_message.text = "Cannot rename creature."
+		return
+	open_workspace(_root.get_base_dir())
+	for i in range(_files.item_count):
+		if _files.get_item_text(i) == id:
+			_files.select(i)
+			_load_selected(i)
+			break
+	_message.text = "Creature renamed."

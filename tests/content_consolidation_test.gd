@@ -6,6 +6,7 @@ const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const Fixtures = preload("res://shared/entities/fixture_catalog.gd")
 const City = preload("res://applications/server/world/city_definition.gd")
 const Camp = preload("res://shared/voxel/camp_definition.gd")
+const Dependencies = preload("res://applications/content_studio/dependency_validation.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
 
 
@@ -34,6 +35,51 @@ func _run() -> void:
 	studio._workspace_selected(workspace)
 	var workspace_ms := float(Time.get_ticks_usec() - start) / 1000.0
 	if not _check(studio._workspace.text == workspace, "workspace creation"):
+		return
+	var world_editor := studio._world_editor
+	world_editor.duplicate_world()
+	world_editor._world_id.text = "test-world-copy"
+	world_editor._save_world()
+	if not _check(world_editor._world_file == "test-world-copy.json", "world copy saved"):
+		return
+	world_editor.rename_world("renamed-world")
+	if not _check(FileAccess.file_exists(workspace.path_join("worlds/renamed-world.json")) and not FileAccess.file_exists(workspace.path_join("worlds/test-world-copy.json")), "world rename"):
+		return
+	world_editor.delete_world()
+	if not _check(not FileAccess.file_exists(workspace.path_join("worlds/renamed-world.json")), "world delete"):
+		return
+	var creature := studio._creature_editor
+	creature.duplicate_creature()
+	creature._id.text = "test-creature"
+	creature._save()
+	if not _check(FileAccess.file_exists(workspace.path_join("creatures/test-creature.json")), "creature copy"):
+		return
+	creature.rename_creature("renamed-creature")
+	if not _check(FileAccess.file_exists(workspace.path_join("creatures/renamed-creature.json")) and not FileAccess.file_exists(workspace.path_join("creatures/test-creature.json")), "creature rename"):
+		return
+	creature.delete_creature()
+	if not _check(not FileAccess.file_exists(workspace.path_join("creatures/renamed-creature.json")), "creature delete"):
+		return
+	var tabs := studio.find_child("Editors", true, false) as TabContainer
+	tabs.current_tab = 2
+	var texture := studio._texture_editor
+	texture.duplicate_draft()
+	texture.asset_id.text = "test-region"
+	await process_frame
+	texture._atlas.size = Vector2(320, 320)
+	var bounds := texture._atlas_bounds()
+	var pixel_scale := bounds.size / Vector2(texture._atlas_image.get_size())
+	var begin := InputEventMouseButton.new()
+	begin.button_index = MOUSE_BUTTON_LEFT
+	begin.pressed = true
+	begin.position = bounds.position + Vector2(2.5, 3.5) * pixel_scale
+	texture._atlas_input(begin)
+	var end := InputEventMouseButton.new()
+	end.button_index = MOUSE_BUTTON_LEFT
+	end.position = bounds.position + Vector2(6.5, 7.5) * pixel_scale
+	texture._atlas_input(end)
+	texture.save()
+	if not _check(JsonFile.read(workspace.path_join("textures/test-region.json")).get("data", {}).get("rect") == [2.0, 3.0, 5.0, 5.0], "drag selects exact image pixels"):
 		return
 	var city := studio._city_editor
 	city.load_asset("default.json")
@@ -77,6 +123,13 @@ func _run() -> void:
 	camp.save()
 	if not _check(Camp.load_file(workspace, "camps/test-camp.json").grid == Vector2i(2, 2), "impossible camp cannot overwrite valid data"):
 		return
+	var tent_path := "prefabs/camp-tent.json"
+	var original: Dictionary = JsonFile.read(workspace.path_join(tent_path), 0).data
+	var invalid := original.duplicate(true)
+	invalid.size[0] = 5
+	var rejected := Dependencies.check(workspace, tent_path, invalid)
+	if not _check("camps/" in rejected and JsonFile.read(workspace.path_join(tent_path), 0).data == original, "dependent WFC constraints reject upstream change without writing"):
+		return
 	var behavior := studio._behavior_editor
 	behavior.load_asset("monster.json")
 	behavior.duplicate_draft()
@@ -107,7 +160,6 @@ func _run() -> void:
 	entities.save_catalog()
 	if not _check(is_equal_approx(Fixtures.load_config(workspace).monster_profile.height, 1.8), "invalid physical profile cannot overwrite"):
 		return
-	var tabs := studio.find_child("Editors", true, false) as TabContainer
 	tabs.current_tab = 13
 	behavior._start_sandbox()
 	for i in range(120):

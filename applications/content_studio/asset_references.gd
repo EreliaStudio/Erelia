@@ -22,6 +22,10 @@ static func removal_error(root: String, reference: String) -> String:
 				return "Cannot verify references in " + path
 			if _contains(result.data, reference, reference.get_file().get_basename() if reference.begins_with("creatures/") else ""):
 				return "Asset is referenced by " + path
+	if reference.begins_with("worlds/") and FileAccess.file_exists(root.path_join("worlds.json")):
+		var legacy := JsonFile.read(root.path_join("worlds.json"), 0)
+		if legacy.has("error") or _contains(legacy.data, reference, reference.get_file().get_basename()):
+			return "World may be referenced by legacy worlds.json."
 	return ""
 
 
