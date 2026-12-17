@@ -173,9 +173,10 @@ jobs:
           grep -q CITY_COMMANDS_TEST_PASSED city-commands.log
           if grep -E "SCRIPT ERROR|Parse Error" city-commands.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
+        timeout-minutes: 3
         run: |
-          set -o pipefail
-          "$GODOT" --headless --script tests/performance_regression_test.gd 2>&1 | tee performance-regression.log
+          set -euo pipefail
+          timeout --kill-after=5s 120s "$GODOT" --headless --script tests/performance_regression_test.gd 2>&1 | tee performance-regression.log
           grep -q PERFORMANCE_REGRESSION_PASSED performance-regression.log
           if grep -E "SCRIPT ERROR|Parse Error" performance-regression.log; then exit 1; fi
       - name: Smoke-test authoritative tick rate and streaming with four active clients

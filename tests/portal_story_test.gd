@@ -9,6 +9,8 @@ var _client: ChatView
 var _placements: Dictionary = {}
 var _locked_rejections := 0
 var _world_changes := 0
+var _entity_id := ""
+var _entity_changed := false
 var _responses: Dictionary = {}
 var _frame := 0
 var _last_capture := 0
@@ -27,6 +29,11 @@ func _record(message: Dictionary) -> void:
 		return
 	var data: Dictionary = message["data"]
 	match message.get("event"):
+		"exploration.reset":
+			var id: String = data.get("entity_id", "")
+			if id.is_empty() or (not _entity_id.is_empty() and id != _entity_id):
+				_entity_changed = true
+			_entity_id = id
 		"exploration.portals":
 			_placements[data["world_id"]] = data["portals"]
 		"world.changed":
@@ -137,6 +144,9 @@ func _run() -> void:
 	_recording = false
 	if exploration._world_id != "world-1" or _world_changes != 3:
 		_fail("return arrival retriggered the portal")
+		return
+	if _entity_id.is_empty() or _entity_changed:
+		_fail("entity lifetime changed during World travel")
 		return
 	print("PORTAL_STORY_TEST_PASSED frames=", _frame)
 	quit(0)

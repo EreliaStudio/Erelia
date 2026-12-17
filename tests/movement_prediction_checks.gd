@@ -4,6 +4,8 @@ const Prediction = preload("res://applications/client/movement_prediction.gd")
 const RemoteMotion = preload("res://applications/client/remote_motion.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
 const Movement = preload("res://shared/movement_input.gd")
+const Registry = preload("res://applications/server/world/entity_registry.gd")
+const Definition = preload("res://shared/entities/entity_definition.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 
 
@@ -33,7 +35,9 @@ static func _remote() -> bool:
 
 
 static func _queue() -> bool:
-	var observer := Observer.new()
+	var registry := Registry.new()
+	var entity := registry.spawn(Definition.new("hero", Definition.HERO, "hero", "Hero"), "test", Vector3.ZERO, "test-account")
+	var observer := Observer.new(entity)
 	observer.reset_inputs()
 	observer.ready = true
 	var epoch := observer.epoch
@@ -57,7 +61,9 @@ static func _queue() -> bool:
 		return false
 	stale["sequence"] = 1
 	stale["position"] = [999, 999, 999]
-	return not Movement.valid(stale)
+	var rejected := not Movement.valid(stale)
+	registry.close()
+	return rejected
 
 
 static func run(store: Store, at: Vector3) -> String:
@@ -65,14 +71,16 @@ static func run(store: Store, at: Vector3) -> String:
 		return "command validation, duplicate rejection, bounded queue or epoch invalidation"
 	if not _remote():
 		return "remote buffer interpolation, stale sample, freeze or epoch reset"
-	var observer := Observer.new()
+	var registry := Registry.new()
+	var entity := registry.spawn(Definition.new("hero", Definition.HERO, "hero", "Hero"), "test", Vector3.ZERO, "test-account")
+	var observer := Observer.new(entity)
 	var prediction := Prediction.new()
 	observer.reset_inputs()
 	observer.motion.attach(store.physics.space)
 	prediction.motion.attach(store.physics.space)
 	var error := _convergence(store, at, observer, prediction)
 	prediction.motion.close()
-	observer.close()
+	registry.close()
 	return error
 
 
