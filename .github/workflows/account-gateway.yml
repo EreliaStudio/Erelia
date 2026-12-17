@@ -1,8 +1,10 @@
 name: Build and test Erelia Account Server
 on:
   push:
-    branches-ignore:
-      - 'dev/**'
+    branches:
+      - '**'
+      - '!dev/**'
+      - 'dev/windows-auth-installer'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -37,11 +39,12 @@ jobs:
             cp ../OIDC.md "$target/README.md"
             cp -r ../deployment "$target/deployment"
           done
+          cp ../install.ps1 ../../../build/account-windows/install.ps1
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') }}
         with:
-          retention-days: 1
-          name: EreliaAccountServer-Windows-x64
+          retention-days: 7
+          name: EreliaAccountServer-Windows-x64-Installer
           path: build/account-windows/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
