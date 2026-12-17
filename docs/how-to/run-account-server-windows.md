@@ -1,4 +1,8 @@
-# How to run the Erelia Account Server locally (Windows)
+# How to run the legacy Python development account fixture (Windows)
+
+For the native `EreliaAccountServer.exe` (OIDC gateway), use
+[the gateway setup guide](../../applications/account_server/OIDC.md). The
+following is only for the existing Python development fixtures.
 
 ## Prerequisites
 
@@ -8,7 +12,7 @@ Adjust the path if you extracted the archive elsewhere. Use the same database
 for provisioning, startup and all subsequent restarts.
 
 ```powershell
-$accountDir = Join-Path $HOME 'Downloads\EreliaAccountServer-Python'
+$accountDir = Join-Path $HOME 'Downloads\EreliaAccountServer-Dev-Python'
 Set-Location $accountDir
 python.exe --version
 $db = Join-Path $accountDir 'accounts.sqlite3'

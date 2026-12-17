@@ -132,7 +132,8 @@ func start(tree: SceneTree, owner: String, id: String) -> Dictionary:
 	if OS.has_feature("editor"):
 		args.append_array(PackedStringArray(["--path", ProjectSettings.globalize_path("res://")]))
 	else:
-		executable = executable.get_base_dir().path_join("server/EreliaServer.exe")
+		var server_binary := "EreliaServer.exe" if OS.get_name() == "Windows" else "EreliaServer"
+		executable = executable.get_base_dir().path_join("server").path_join(server_binary)
 	args.append_array(PackedStringArray(["--", "--server", "--port=0", "--bind=127.0.0.1",
 		"--config=" + _control.path_join("config.json"), "--local-id=" + id,
 		"--local-state=" + path.path_join("world-state.sqlite3"), "--local-owner=" + owner,
