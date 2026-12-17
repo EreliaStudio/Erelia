@@ -83,6 +83,7 @@ func _ready() -> void:
 	viewport.add_child(_scene)
 	_scene.add_child(_camera)
 	_camera.position = Vector3(3, 2.2, 4)
+	_camera.fov = 42.0
 	_camera.look_at(Vector3(0, 0.9, 0))
 	_camera.current = true
 	var light := DirectionalLight3D.new()
