@@ -4,6 +4,7 @@ const Definition = preload("res://shared/entities/entity_definition.gd")
 const Entity = preload("res://applications/server/world/runtime_entity.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Motion = preload("res://shared/character_motion.gd")
+const Profile = preload("res://shared/navigation/navigation_profile.gd")
 const Squad = preload("res://applications/server/world/hero_squad.gd")
 
 var _entities: Dictionary[String, Entity] = {}
@@ -13,9 +14,10 @@ var _closed := false
 
 
 # Heroes reserve a pending lifetime before the observer's bounded spawn
-# search (streamed collisions may not exist yet). Static fixtures must
-# already have known terrain and a physically supported landing.
-func spawn(definition: Definition, world_id: String, position: Vector3, owner_account_id: String = "", store: Store = null, slot: int = -1) -> Entity:
+# search (streamed collisions may not exist yet). NPCs and monsters must
+# already have known terrain and a physically supported landing. An explicit
+# profile opts a non-Hero into mobility; static fixtures remain unchanged.
+func spawn(definition: Definition, world_id: String, position: Vector3, owner_account_id: String = "", store: Store = null, slot: int = -1, mobile_profile: Profile = null) -> Entity:
 	if _closed or definition == null or not definition.is_valid() or world_id.is_empty() or not position.is_finite():
 		return null
 	if position.x < 0.0 or position.y < 0.0 or position.z < 0.0:
@@ -24,8 +26,9 @@ func spawn(definition: Definition, world_id: String, position: Vector3, owner_ac
 		var extent: Vector3i = store.terrain.extent()
 		if position.x >= extent.x or position.z >= extent.z or position.y > extent.y + 2.0:
 			return null
+	var placed_motion: Motion
 	if definition.kind == Definition.HERO:
-		if owner_account_id.is_empty():
+		if owner_account_id.is_empty() or mobile_profile != null:
 			return null
 		# Legacy single-Hero callers reserve slot zero until the squad
 		# entry path is integrated. All slots are server-selected.
@@ -36,16 +39,23 @@ func spawn(definition: Definition, world_id: String, position: Vector3, owner_ac
 	else:
 		if slot != -1 or not owner_account_id.is_empty() or store == null or not store.region_known(position):
 			return null
-		var probe := Motion.new()
-		probe.attach(store.physics.space)
-		var placed := probe.place(position)
-		position = probe.position
-		probe.close()
-		if not placed:
+		if mobile_profile != null and not mobile_profile.valid():
 			return null
+		var probe := Motion.new()
+		if mobile_profile != null:
+			probe.configure_capsule(mobile_profile.radius, mobile_profile.height, mobile_profile.step_height, mobile_profile.floor_normal)
+		probe.attach(store.physics.space)
+		if not probe.place(position):
+			probe.close()
+			return null
+		position = probe.position
+		if mobile_profile == null:
+			probe.close()
+		else:
+			placed_motion = probe
 	var identifier := "entity-%d" % _next_id
 	_next_id += 1
-	var entity := Entity.new(identifier, definition, world_id, position, owner_account_id, slot)
+	var entity := Entity.new(identifier, definition, world_id, position, owner_account_id, slot, placed_motion)
 	_entities[identifier] = entity
 	if definition.kind == Definition.HERO:
 		if not _hero_slots.has(owner_account_id):

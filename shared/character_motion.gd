@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Body = preload("res://shared/character_geometry.gd")
+const Profile = preload("res://shared/navigation/navigation_profile.gd")
 const STEP_HEIGHT := 1.0
 const FLOOR_NORMAL := 0.6427876 # cos(50 degrees)
 const SNAP := 0.27
@@ -34,6 +35,15 @@ func configure_capsule(radius: float, height: float, step_height: float, floor_n
 	_center = Vector3(0, height * 0.5, 0)
 	_step_height = step_height
 	_floor_normal = floor_normal
+
+
+# Navigation must certify the same capsule and limits as the actual body.
+func navigation_profile() -> Profile:
+	return Profile.new(_shape.radius, _shape.height, _step_height, _floor_normal)
+
+
+func is_attached() -> bool:
+	return _body.is_valid()
 
 
 func attach(space: RID) -> void:

@@ -1196,10 +1196,12 @@ func _remote_position(value: Vector3) -> Array:
 	return [snappedf(value.x, 0.001), snappedf(value.y, 0.001), snappedf(value.z, 0.001)]
 
 
-func _animation_state(observer: Observer) -> int:
-	if not observer.motion.grounded:
-		return 3 if observer.motion.vertical > 0.15 else 4
-	return 2 if observer.animation_speed > 4.5 else (1 if observer.animation_speed > 0.12 else 0)
+func _entity_pose(entity: RuntimeEntity) -> int:
+	if entity.motion == null:
+		return 0
+	if not entity.motion.grounded:
+		return 3 if entity.motion.vertical > 0.15 else 4
+	return 2 if entity.animation_speed > 4.5 else (1 if entity.animation_speed > 0.12 else 0)
 
 
 func _publish_players(send: Callable) -> void:
@@ -1222,7 +1224,7 @@ func _publish_players(send: Callable) -> void:
 		# The private input epoch changes on selection; the remote interpolation
 		# lifetime does not. Squad travel will explicitly rotate pose epochs.
 		var pose_epoch := observer.controlled.id if squad != null else observer.epoch
-		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _remote_position(observer.position), "epoch": pose_epoch, "facing": snappedf(observer.controlled.facing, 0.01), "pose": _animation_state(observer)}})
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _remote_position(observer.position), "epoch": pose_epoch, "facing": snappedf(observer.controlled.facing, 0.01), "pose": _entity_pose(observer.controlled)}})
 		if squad != null:
 			for slot in range(HeroSquad.SIZE):
 				var entity := _entities.hero_at(squad.account_id, slot)
@@ -1231,18 +1233,18 @@ func _publish_players(send: Callable) -> void:
 				var entity_coordinate := Chunk.coordinate(entity.position)
 				if not buckets.has(entity_coordinate):
 					buckets[entity_coordinate] = []
-				var pose := (1 if entity.animation_speed > 0.12 else 0) if entity.motion.grounded else (3 if entity.motion.vertical > 0.15 else 4)
+				var pose := _entity_pose(entity)
 				buckets[entity_coordinate].append({"session": session, "data": {"name": session.name, "entity_id": entity.id, "model": entity.definition.model_id, "position": _remote_position(entity.position), "epoch": entity.id, "facing": snappedf(entity.facing, 0.01), "pose": pose}})
 	for world_id in active_worlds:
 		_ensure_fixtures(world_id)
 		var buckets: Dictionary = occupied[world_id]
 		for entity in _entities.in_world(world_id):
-			if entity.motion != null or not entity.ready:
+			if entity.definition.kind == EntityDefinition.HERO or not entity.ready:
 				continue
 			var coordinate := Chunk.coordinate(entity.position)
 			if not buckets.has(coordinate):
 				buckets[coordinate] = []
-			buckets[coordinate].append({"session": null, "data": {"name": entity.definition.display_name, "entity_id": entity.id, "model": entity.definition.model_id, "position": _remote_position(entity.position), "epoch": entity.id, "facing": snappedf(entity.facing, 0.01), "pose": 0}})
+			buckets[coordinate].append({"session": null, "data": {"name": entity.definition.display_name, "entity_id": entity.id, "model": entity.definition.model_id, "position": _remote_position(entity.position), "epoch": entity.id, "facing": snappedf(entity.facing, 0.01), "pose": _entity_pose(entity)}})
 	var now := Time.get_ticks_msec()
 	for session in _observers:
 		if session.socket.get_current_outbound_buffered_amount() > 32000:
