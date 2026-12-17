@@ -13,6 +13,41 @@ func _initialize() -> void:
 func _put(bytes: PackedByteArray, codes: Dictionary, pos: Vector3i, voxel: String, orientation: int = 0) -> void:
 	bytes.encode_u16(Chunk.index(pos) * 2, int(codes["voxels/" + voxel + ".json"]) + orientation)
 
+func _alias_fixture() -> bool:
+	var folder := "user://nav-alias-%d" % Time.get_ticks_usec()
+	var absolute := ProjectSettings.globalize_path(folder)
+	DirAccess.make_dir_recursive_absolute(absolute.path_join("shapes"))
+	DirAccess.make_dir_recursive_absolute(absolute.path_join("voxels"))
+	var visual: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/shapes/slope.json"))
+	visual.id = "nav-alias"
+	visual.collision_shape = "shapes/cube.json"
+	var voxel: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://content/voxels/grass-slope.json"))
+	voxel.id = "nav-alias"
+	voxel.shape = "shapes/nav-alias.json"
+	var files := {"shapes/nav-alias.json": JSON.stringify(visual), "shapes/cube.json": FileAccess.get_file_as_string("res://content/shapes/cube.json"), "voxels/nav-alias.json": JSON.stringify(voxel)}
+	for name in files:
+		var file := FileAccess.open(folder.path_join(name), FileAccess.WRITE)
+		if file == null:
+			return false
+		file.store_string(files[name])
+		file.close()
+	var geometry := Geometry.new()
+	var success := geometry.configure(folder, ["voxels/nav-alias.json"]).is_empty()
+	if success:
+		for orientation in range(8):
+			var bytes := Chunk.empty()
+			bytes.encode_u16(Chunk.index(Vector3i(2, 0, 3)) * 2, 1 + orientation)
+			var points := Candidates.extract(geometry.faces(bytes), Vector3i.ZERO)
+			if points != PackedVector3Array([Vector3(2.5, 1, 3.5)]):
+				success = false
+	for name in files:
+		DirAccess.remove_absolute(absolute.path_join(name))
+	DirAccess.remove_absolute(absolute.path_join("shapes"))
+	DirAccess.remove_absolute(absolute.path_join("voxels"))
+	DirAccess.remove_absolute(absolute)
+	return success
+
+
 func _run() -> void:
 	var catalog := Chunk.catalog("res://content")
 	var codes: Dictionary = catalog.codes
@@ -47,7 +82,9 @@ func _run() -> void:
 	var probe := Probe.new(store.physics.space, Profile.new(), func(_at: Vector3) -> bool: return true)
 	var small := Probe.new(store.physics.space, Profile.new(0.20, 0.8), func(_at: Vector3) -> bool: return true)
 	var candidates := Candidates.extract(faces, Vector3i.ZERO, 0.5)
-	var success := true
+	var success := _alias_fixture()
+	if not success:
+		push_error("Collision alias did not replace visual slope geometry")
 	for i in range(8):
 		for dz in range(2):
 			var x := 1 + (i % 4) * 3
