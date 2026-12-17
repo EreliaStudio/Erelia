@@ -2,6 +2,8 @@ extends RefCounted
 
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const HISTORY_LIMIT := 64
+# Bound work and history memory even for very large sparse prefabs.
+const MAX_BRUSH_CELLS := 4096
 
 var id := "new-prefab"
 var size := Vector3i(8, 8, 8)
@@ -65,6 +67,12 @@ func _apply(change: Dictionary, side: String) -> void:
 				cells.erase(point)
 			else:
 				cells[point] = value
+		"volume":
+			for point: Vector3i in value:
+				if value[point] == null:
+					cells.erase(point)
+				else:
+					cells[point] = value[point]
 		"size":
 			size = value
 		"anchor":
@@ -93,6 +101,38 @@ func erase(point: Vector3i) -> bool:
 	_record(change)
 	_apply(change, "after")
 	return true
+
+
+# Inclusive corners, independent of selection direction. One undo entry per
+# operation; erase removes the sparse entry, whereas AIR explicitly carves.
+func edit_volume(first: Vector3i, last: Vector3i, voxel: String, orientation: int, remove: bool) -> String:
+	if not Prefab.in_bounds(first, size) or not Prefab.in_bounds(last, size):
+		return "Both brush corners must be inside the prefab."
+	if not remove and (voxel.is_empty() or orientation < 0 or orientation > 7):
+		return "Select a voxel and a valid orientation."
+	var low := Vector3i(mini(first.x, last.x), mini(first.y, last.y), mini(first.z, last.z))
+	var high := Vector3i(maxi(first.x, last.x), maxi(first.y, last.y), maxi(first.z, last.z))
+	var span := high - low + Vector3i.ONE
+	# Check each axis before multiplying to avoid overflow of huge selections.
+	if maxi(span.x, maxi(span.y, span.z)) > MAX_BRUSH_CELLS or span.x * span.y * span.z > MAX_BRUSH_CELLS:
+		return "Brush volume exceeds %d cells." % MAX_BRUSH_CELLS
+	var after_cell: Variant = null if remove else {"voxel": voxel, "orientation": 0 if voxel == Prefab.AIR else orientation}
+	var before: Dictionary = {}
+	var after: Dictionary = {}
+	for y in range(low.y, high.y + 1):
+		for z in range(low.z, high.z + 1):
+			for x in range(low.x, high.x + 1):
+				var point := Vector3i(x, y, z)
+				var previous: Variant = cells.get(point)
+				if previous != after_cell:
+					before[point] = previous
+					after[point] = after_cell
+	if after.is_empty():
+		return "No cells changed."
+	var change := {"kind": "volume", "before": before, "after": after}
+	_record(change)
+	_apply(change, "after")
+	return ""
 
 
 func resize(value: Vector3i) -> bool:

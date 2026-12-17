@@ -2,9 +2,7 @@ extends ScrollContainer
 
 const JsonFile = preload("res://shared/content_json.gd")
 const ReferenceInput = preload("res://applications/content_studio/reference_input.gd")
-const Composer = preload("res://shared/voxel/site_composer.gd")
-const Biome = preload("res://shared/voxel/biome.gd")
-const Prefab = preload("res://shared/voxel/prefab.gd")
+const Dependencies = preload("res://applications/content_studio/dependency_validation.gd")
 const Structured = preload("res://applications/content_studio/structured_json.gd")
 const Fields = preload("res://applications/content_studio/content_fields.gd")
 const ServerConfig = preload("res://shared/server_config.gd")
@@ -12,7 +10,6 @@ const WorldConfig = preload("res://shared/world_config.gd")
 const Terrain = preload("res://shared/voxel/world_terrain.gd")
 const Chunk = preload("res://shared/voxel/chunk.gd")
 const Overview = preload("res://applications/content_studio/world_overview.gd")
-const Camp = preload("res://shared/voxel/camp_definition.gd")
 const CityDefinition = preload("res://applications/server/world/city_definition.gd")
 
 var _policy: Dictionary = {}
@@ -476,48 +473,7 @@ func _save_world() -> void:
 		_status.text = "Create an external workspace before saving."
 		return
 	var data := _collect_world()
-	var error := WorldConfig.validate(data)
-	if not error.is_empty():
-		_status.text = error
-		return
-	for reference in data.biomes:
-		var biome := Biome.load_file(_root, reference)
-		if biome.has("error"):
-			_status.text = str(biome.error)
-			return
-	for references in data.prefabs.values():
-		for reference in references:
-			var prefab := Prefab.load_file(_root, reference)
-			if prefab.has("error"):
-				_status.text = str(prefab.error)
-				return
-	var dungeons: Array = data.minor_dungeons.duplicate()
-	if not data.grand_dungeon.is_empty():
-		dungeons.append(data.grand_dungeon)
-	for reference in dungeons:
-		var loaded := JsonFile.read(_root.path_join(reference))
-		if loaded.has("error") or not loaded.get("data") is Dictionary:
-			_status.text = "Invalid dungeon reference: " + reference
-			return
-		var definition := Composer.new(_root).dungeon_definition(loaded.data)
-		if definition.has("error"):
-			_status.text = str(definition.error)
-			return
-	if data.has("camp_definition"):
-		var campaign := Camp.load_file(_root, data.camp_definition)
-		if campaign.has("error"):
-			_status.text = str(campaign.error)
-			return
-	if data.has("city_prefabs") or data.has("city_definition"):
-		var content := CityDefinition.for_world(_root, data)
-		if content.has("error"):
-			_status.text = str(content["error"])
-			return
-	var catalog := Chunk.catalog(_root)
-	if catalog.has("error"):
-		_status.text = str(catalog.error)
-		return
-	error = Terrain.new().configure(_root, data, data.seed, catalog)
+	var error := Dependencies.world_error(_root, data)
 	if not error.is_empty():
 		_status.text = error
 		return
