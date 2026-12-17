@@ -200,7 +200,7 @@ static func _interest() -> bool:
 		if int(observer.wanted[coordinate]) < last:
 			return false
 		last = int(observer.wanted[coordinate])
-	var valid := observer.ordered_interest.size() == 75 and observer.ordered_interest[0] == Vector3i.ZERO
+	var valid: bool = observer.ordered_interest.size() == 75 and observer.ordered_interest[0] == Vector3i.ZERO
 	entities.close()
 	return valid
 
