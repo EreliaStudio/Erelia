@@ -70,6 +70,38 @@ func _run() -> void:
 	if FileAccess.get_file_as_string(path) != saved or not editor.dirty:
 		_fail("invalid geometry overwrote valid room")
 		return
+	# Author both Octotile types and use their independent catalogs in a dungeon.
+	var octotile := studio._octotile_editor
+	octotile.load_asset("corridor-stone.json")
+	octotile.new_asset()
+	octotile.asset_id.text = "test-corridor"
+	octotile._materials["wall"].text = "voxels/wood-block.json"
+	octotile.save()
+	if octotile.dirty:
+		_fail("save corridor Octotile: " + studio._status.text)
+		return
+	octotile.new_asset()
+	octotile.asset_id.text = "test-room"
+	octotile._kind.select(1)
+	octotile.save()
+	if octotile.dirty:
+		_fail("save room Octotile: " + studio._status.text)
+		return
+	var definitions := studio._dungeon_editor
+	definitions.load_asset("test-stacked.json")
+	definitions._fields.corridors.text = '["octotiles/test-corridor.json"]'
+	definitions._fields.room_octotiles.text = '["octotiles/test-room.json"]'
+	definitions.save()
+	kit = Composer.new(workspace).dungeon("dungeons/test-stacked.json")
+	if definitions.dirty or kit.has("error") or kit.octotiles.corridor[0].id != "test-corridor" or kit.octotiles.room[0].id != "test-room":
+		_fail("save separate dungeon Octotile lists: " + studio._status.text)
+		return
+	var valid := FileAccess.get_file_as_string(workspace.path_join("dungeons/test-stacked.json"))
+	definitions._fields.room_octotiles.text = '["octotiles/test-corridor.json"]'
+	definitions.save()
+	if FileAccess.get_file_as_string(workspace.path_join("dungeons/test-stacked.json")) != valid:
+		_fail("mismatched type overwrote dungeon")
+		return
 	studio.queue_free()
 	await process_frame
 	print("DUNGEON_ROOM_EDITOR_TEST_PASSED")
