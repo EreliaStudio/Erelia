@@ -146,6 +146,13 @@ func _run() -> void:
 	if view._exploration._avatars.values().any(func(node: Node3D) -> bool: return node.get_children().any(func(child: Node) -> bool: return child is Label3D and child.text == isolated.identity)):
 		_fail("cross-server visibility")
 		return
+	# Require real native animated models, not the diagnostic capsule fallback.
+	var remote_view: Node3D = view._exploration._avatars[entity_id]
+	var remote_creature: Node3D = remote_view.get_node_or_null("Creature")
+	var local_view: Node3D = view._exploration._avatars[view._exploration._local_entity_id]
+	if remote_creature == null or local_view.get_node_or_null("Creature") == null:
+		_fail("native creature views on authenticated clients")
+		return
 	var counts := view._exploration.triangle_counts()
 	if counts.x <= 0 or counts.y <= 0:
 		_fail("loaded terrain triangle counts")
@@ -199,10 +206,12 @@ func _run() -> void:
 	# remain visible while proving authoritative displacement and jump.
 	var moved := false
 	var capture_index := 0
+	var animated := false
 	for direction in [Vector2(-1, 0), Vector2(0, -1), Vector2(1, 0), Vector2(0, 1)]:
 		for i in range(12):
 			peer.request("exploration.input", {"x": direction.x, "z": direction.y, "jump": i == 0})
 			await create_timer(0.11).timeout
+			animated = animated or remote_creature.player.current_animation in ["Walk", "Run", "Jump", "Fall", "Land"]
 			if DisplayServer.get_name() != "headless":
 				await RenderingServer.frame_post_draw
 				var frame := root.get_texture().get_image()
@@ -214,8 +223,8 @@ func _run() -> void:
 		if Vector2(current.x - initial.x, current.z - initial.z).length() > 0.75:
 			moved = true
 			break
-	if not moved:
-		_fail("server-authoritative movement")
+	if not moved or not animated:
+		_fail("server-authoritative movement and remote native animation")
 		return
 	peer.request("exploration.input", {"x": 0, "z": 0, "jump": false})
 	if not await _wait(func() -> bool:

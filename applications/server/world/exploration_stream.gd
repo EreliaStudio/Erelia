@@ -821,6 +821,19 @@ func _ensure_fixtures(world_id: String) -> void:
 		_entities.spawn(EntityDefinition.new(fixture, fixture, fixture, fixture.capitalize()), world_id, point, "", store)
 
 
+# Presentation samples do not participate in authoritative reconciliation.
+# Millimetre position precision and centiradian facing are sufficient for
+# remote interpolation. Keep the local prediction envelope lossless.
+func _remote_position(value: Vector3) -> Array:
+	return [snappedf(value.x, 0.001), snappedf(value.y, 0.001), snappedf(value.z, 0.001)]
+
+
+func _animation_state(observer: Observer) -> int:
+	if not observer.motion.grounded:
+		return 3 if observer.motion.vertical > 0.15 else 4
+	return 2 if observer.animation_speed > 4.5 else (1 if observer.animation_speed > 0.12 else 0)
+
+
 func _publish_players(send: Callable) -> void:
 	# Compute each position once, grouped by World and chunk.
 	var occupied: Dictionary = {}
@@ -837,7 +850,7 @@ func _publish_players(send: Callable) -> void:
 		var buckets: Dictionary = occupied[observer.world_id]
 		if not buckets.has(coordinate):
 			buckets[coordinate] = []
-		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _position(observer.position), "epoch": observer.epoch, "facing": observer.controlled.facing, "grounded": observer.motion.grounded, "vertical": observer.motion.vertical, "speed": observer.animation_speed}})
+		buckets[coordinate].append({"session": session, "data": {"name": session.name, "entity_id": observer.controlled.id, "model": observer.controlled.definition.model_id, "position": _remote_position(observer.position), "epoch": observer.epoch, "facing": snappedf(observer.controlled.facing, 0.01), "pose": _animation_state(observer)}})
 	for world_id in active_worlds:
 		_ensure_fixtures(world_id)
 		var buckets: Dictionary = occupied[world_id]
@@ -847,7 +860,7 @@ func _publish_players(send: Callable) -> void:
 			var coordinate := Chunk.coordinate(entity.position)
 			if not buckets.has(coordinate):
 				buckets[coordinate] = []
-			buckets[coordinate].append({"session": null, "data": {"name": entity.definition.display_name, "entity_id": entity.id, "model": entity.definition.model_id, "position": _position(entity.position), "epoch": entity.id, "facing": entity.facing, "grounded": true, "vertical": 0.0, "speed": 0.0}})
+			buckets[coordinate].append({"session": null, "data": {"name": entity.definition.display_name, "entity_id": entity.id, "model": entity.definition.model_id, "position": _remote_position(entity.position), "epoch": entity.id, "facing": snappedf(entity.facing, 0.01), "pose": 0}})
 	var now := Time.get_ticks_msec()
 	for session in _observers:
 		if session.socket.get_current_outbound_buffered_amount() > 32000:
@@ -876,7 +889,10 @@ func _publish_players(send: Callable) -> void:
 		snapshot["tick"] = _simulation_tick
 		# A complete visibility set is authoritative, never truncate it. For
 		# large crowds, deliver ordered pieces that the client assembles atomically.
-		if JSON.stringify(Protocol.make_notification("exploration.players", snapshot)).to_utf8_buffer().size() <= Protocol.MAX_SERVER_PACKET_BYTES:
+		# Authenticated names are bounded; twelve entries are less than the
+		# 16 KiB protocol limit even at maximum escaped lengths. Avoid
+		# serializing the same full packet twice on every observer tick.
+		if players.size() <= 12:
 			_send(send, session, "exploration.players", snapshot)
 		else:
 			var count := ceili(float(players.size()) / 12.0)

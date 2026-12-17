@@ -153,3 +153,28 @@ replacement and save it under the same ID. Run
 after building the executables. Distribute that client package to all players;
 server packages are unchanged. This is a static content release, not live
 network transfer of arbitrary visual assets.
+
+### Matched flat-world performance comparison
+
+Same executable version, machine, ten players, six-second workload, nominal
+50 ms RTT and 5 ms jitter; the base is merge commit `758aa5d`. Values are
+short development checkpoints and include two stationary fixtures only on
+the feature branch. After the first draft increased outbound payload substantially,
+remote scene samples now use millimetre positions, centiradian facing and a
+compact semantic locomotion code; local authoritative prediction remains unchanged.
+Packets are split by a conservative maximum of twelve remote records rather
+than measuring a second serialized copy on every publication.
+
+| Metric | Base | First draft | Compact replication |
+| --- | ---: | ---: | ---: |
+| Active min simulation Hz | 59.992 | 59.995 | 59.980 |
+| Active work p99 (ms) | 2.362 | 4.351 | 3.878 |
+| Active overruns | 0 | 0 | 0 |
+| Aggregate outbound B/s | 523868 | 847716 | 519952 |
+| Peak active server RSS (KiB) | 143000 | 143484 | 143560 |
+| Peak client process RSS (KiB, all 10) | 200100 | 224548 | 224460 |
+
+The compact wire result meets the 60 Hz target and returns aggregate network
+payload to approximately baseline in this test. CPU p99 and client memory remain
+higher. This is not a GPU benchmark, sustained endurance test, or a claim that
+all production Worlds have the same performance.
