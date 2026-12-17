@@ -11,7 +11,8 @@
   "quadrants": {},
   "octants": {
     "bottom-closed-closed-closed": [
-      "prefabs/ot-r-s-o-0.json"
+      "prefabs/ot-r-s-o-0.json",
+      "prefabs/ot-room-accent.json"
     ],
     "top-closed-closed-closed": [
       "prefabs/ot-r-s-o-1.json"

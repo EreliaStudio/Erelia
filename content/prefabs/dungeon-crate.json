@@ -1,0 +1,25 @@
+{
+  "id": "dungeon-crate",
+  "version": 1,
+  "size": [
+    1,
+    1,
+    1
+  ],
+  "anchor": [
+    0,
+    0,
+    0
+  ],
+  "cells": [
+    {
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "voxel": "voxels/wood-block.json",
+      "orientation": 0
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "id": "composite-boss",
+  "version": 2,
+  "unit": "prefabs/room-floor.json",
+  "occupied_cells": [
+    [
+      0,
+      0,
+      0
+    ],
+    [
+      1,
+      0,
+      0
+    ]
+  ],
+  "openings": [
+    [
+      0,
+      0,
+      0,
+      "west"
+    ],
+    [
+      1,
+      0,
+      0,
+      "east"
+    ],
+    [
+      0,
+      0,
+      0,
+      "up"
+    ],
+    [
+      1,
+      0,
+      0,
+      "up"
+    ]
+  ],
+  "composite": {
+    "slots": [
+      {
+        "id": "west-gallery",
+        "at": [
+          0,
+          1,
+          0
+        ],
+        "optional": true,
+        "candidates": [
+          {
+            "room": "rooms/gallery-west.json",
+            "rotations": [
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "id": "east-gallery",
+        "at": [
+          1,
+          1,
+          0
+        ],
+        "optional": true,
+        "candidates": [
+          {
+            "room": "rooms/gallery-east.json",
+            "rotations": [
+              0
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

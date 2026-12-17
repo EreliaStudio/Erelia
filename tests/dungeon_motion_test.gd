@@ -49,7 +49,7 @@ func _run() -> void:
 	if not await _detour_corridor():
 		_fail("physical detour corridor")
 		return
-	for name in ["ruins", "vault", "gallery", "cloister", "sanctum", "citadel", "octotile-demo"]:
+	for name in ["ruins", "vault", "gallery", "cloister", "sanctum", "citadel", "octotile-demo", "composite-demo"]:
 		var reference := "dungeons/%s.json" % name
 		for seed in ["ere-21", "ere-21-alternate"]:
 			if not await _generated(reference, seed):
@@ -334,10 +334,14 @@ func _generated(reference: String, seed: String) -> bool:
 	await _mount(composer.placements)
 	var start := START + Vector3i.RIGHT * 2
 	var routes := _routes(start, site)
+	var targets: Array[Vector3i] = []
 	for chamber in site.chambers:
-		var target: Vector3i = chamber.access
+		if reference == "dungeons/composite-demo.json":
+			targets.append_array(chamber.unit_accesses)
+		targets.append(chamber.access)
+	for target in targets:
 		if not routes.has(target):
-			print("MISSING_ROUTE ", chamber)
+			print("MISSING_ROUTE ", target)
 			return false
 		var path: Array[Vector3i] = [target]
 		while path.back() != start:
@@ -347,7 +351,7 @@ func _generated(reference: String, seed: String) -> bool:
 			return false
 		for i in range(1, path.size()):
 			if not _walk(path[i]):
-				print("CHAMBER_FAILED ", chamber)
+				print("CHAMBER_FAILED ", target)
 				return false
 		if not _motion.grounded or _motion.position.distance_to(Vector3(target) + CENTER) > 0.05:
 			return false

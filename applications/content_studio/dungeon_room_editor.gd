@@ -4,6 +4,8 @@ const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const Document = preload("res://applications/content_studio/prefab_document.gd")
 const Palette = preload("res://applications/content_studio/prefab_palette.gd")
+const Preview = preload("res://applications/content_studio/dungeon_preview.gd")
+const Octotile = preload("res://shared/voxel/dungeon_octotile.gd")
 const View = preload("res://applications/content_studio/prefab_view.gd")
 
 var _unit := LineEdit.new()
@@ -25,6 +27,11 @@ var _unit_overrides: Dictionary = {}
 var _selected_cell := Vector3i.ZERO
 var _version := 2
 var _unit_reference := ""
+var _category := LineEdit.new()
+var _recipe := TextEdit.new()
+var _procedural := TextEdit.new()
+var _variant := SpinBox.new()
+var _preview := Preview.new()
 
 
 func _init() -> void:
@@ -103,6 +110,24 @@ func build_fields() -> void:
 	geometry.add_child(_view)
 	_view.cell_requested.connect(_edit_cell)
 	label(inspector, "Select an occupied cell to edit its 7-voxel geometry with LMB / RMB. Changes are private to the room; the original prefab is not overwritten.")
+	label(inspector, "Optional room category (decoration profile)")
+	inspector.add_child(_category)
+	_category.text_changed.connect(func(_value: String) -> void: changed())
+	label(inspector, "Composite recipe: slots with id, at, optional, candidates (room and rotations), exclusive_group. Leave empty for a fixed room.")
+	_recipe.custom_minimum_size.y = 140
+	inspector.add_child(_recipe)
+	_recipe.text_changed.connect(changed)
+	label(inspector, "Optional procedural bounds: min_cells, max_cells, min_levels, max_levels")
+	_procedural.custom_minimum_size.y = 75
+	inspector.add_child(_procedural)
+	_procedural.text_changed.connect(changed)
+	label(inspector, "Resolved room variant / procedural seed")
+	_variant.min_value = 0
+	_variant.max_value = 255
+	_variant.step = 1
+	inspector.add_child(_variant)
+	button(inspector, "Preview resolved room", preview_room)
+	inspector.add_child(_preview)
 
 
 func default_data() -> Dictionary:
@@ -114,6 +139,9 @@ func validate(candidate: Dictionary) -> String:
 
 
 func render_fields() -> void:
+	_category.text = data.get("category", "")
+	_recipe.text = JSON.stringify(data.composite, "  ") if data.has("composite") else ""
+	_procedural.text = JSON.stringify(data.procedural, "  ") if data.has("procedural") else ""
 	_version = int(data.get("version", 1))
 	_unit_reference = data.unit
 	_unit.text = _unit_reference
@@ -147,8 +175,12 @@ func collect() -> Dictionary:
 		return data.duplicate(true)
 	var result := {"version": 2, "id": asset_id.text, "unit": _unit.text.strip_edges(),
 		"occupied_cells": _cells.duplicate(true), "openings": _faces.duplicate(true)}
-	if data.has("procedural"):
-		result["procedural"] = data.procedural.duplicate(true)
+	if not _category.text.strip_edges().is_empty():
+		result["category"] = _category.text.strip_edges()
+	if not _procedural.text.strip_edges().is_empty():
+		result["procedural"] = JSON.parse_string(_procedural.text)
+	if not _recipe.text.strip_edges().is_empty():
+		result["composite"] = JSON.parse_string(_recipe.text)
 	if _embedded:
 		result["geometry"] = _base_geometry
 	if not _unit_overrides.is_empty():
@@ -332,3 +364,31 @@ func refresh_dependencies() -> void:
 	_palette.load_voxels(workspace)
 	_view.open_workspace(workspace)
 	_update_view()
+
+
+func preview_room() -> void:
+	var room := Room.load_definition(workspace, collect())
+	if room.has("error"):
+		_preview.clear(room.error)
+		status.text = room.error
+		return
+	var summary := ""
+	if room.has("composite_variants"):
+		var variants: Array = room.composite_variants
+		var selected := int(_variant.value) % variants.size()
+		summary = "%d compatible variants; %d incompatible combinations. Variant %d: " % [variants.size(), room.composite_diagnostics.size(), selected]
+		room = variants[selected]
+	elif room.has("procedural"):
+		room = Room.generate(room, str(int(_variant.value)))
+		if room.has("error"):
+			_preview.clear(room.error)
+			return
+	var used: Dictionary = {}
+	for door in room.doors:
+		used[door.key] = true
+	var placements: Array = []
+	for cell: Vector3i in room.occupied:
+		var down: bool = room.has("volume") and Room.permits_drop(room, cell, Vector3i.DOWN)
+		var up: bool = room.has("volume") and Room.permits_drop(room, cell, Vector3i.UP)
+		placements.append({"origin": cell * Room.SIDE, "prefab": Room.fit_cell(room, cell, used, down, up)})
+	_preview.show_placements(workspace, placements, summary + "%d cells | %d horizontal sockets | %s" % [room.occupied.size(), room.doors.size(), str(room.get("composite_selection", {}))] + " | Exposed sockets: " + str(room.get("sockets", [])))

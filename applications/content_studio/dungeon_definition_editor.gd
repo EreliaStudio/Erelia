@@ -1,10 +1,15 @@
 extends "res://applications/content_studio/asset_editor.gd"
 
 const Composer = preload("res://shared/voxel/site_composer.gd")
+const Sites = preload("res://shared/voxel/world_sites.gd")
+const Preview = preload("res://applications/content_studio/dungeon_preview.gd")
 const Octotile = preload("res://shared/voxel/dungeon_octotile.gd")
 
 var _fields: Dictionary = {}
 var _numbers: Dictionary = {}
+var _junctions := CheckBox.new()
+var _seed := LineEdit.new()
+var _preview := Preview.new()
 
 
 func _init() -> void:
@@ -23,12 +28,14 @@ func build_fields() -> void:
 		number.value_changed.connect(func(_value: float) -> void: changed())
 		_numbers[field] = number
 	var labels := {
+		"entrance": "Entrance room variants (optional JSON reference list)",
 		"required": "Required room slots (JSON array of {id, variants}; one room per entry)",
 		"rooms": "Filler rooms (JSON reference list)",
 		"end": "Final / boss room variants (JSON reference list)",
 		"sequence": "Ordered legacy rooms (JSON reference list)",
 		"corridors": "Corridor Octotile definitions (JSON reference list)",
 		"room_octotiles": "Room Octotile definitions (JSON reference list)",
+		"decoration": "Decoration profiles by slot / room ID / default (prefabs, count, probability, surfaces, rotations, spacing, clearance, points, regions, excluded, protected_regions)",
 	}
 	for field in labels:
 		label(inspector, labels[field])
@@ -37,6 +44,14 @@ func build_fields() -> void:
 		inspector.add_child(input)
 		input.text_changed.connect(changed)
 		_fields[field] = input
+	_junctions.text = "Allow corridors to branch at existing flat passages"
+	inspector.add_child(_junctions)
+	_junctions.toggled.connect(func(_value: bool) -> void: changed())
+	label(inspector, "Dungeon preview seed")
+	_seed.text = "composite-0"
+	inspector.add_child(_seed)
+	button(inspector, "Generate dungeon preview", generate_preview)
+	inspector.add_child(_preview)
 
 
 func default_data() -> Dictionary:
@@ -66,9 +81,11 @@ func load_asset(target: String) -> void:
 func render_fields() -> void:
 	for field in _numbers:
 		_numbers[field].value = data.get(field, 1)
-	for field in ["required", "rooms", "end", "sequence"]:
+	for field in ["entrance", "required", "rooms", "end", "sequence"]:
 		var value: Variant = data.get(field, [])
 		_fields[field].text = JSON.stringify([value] if value is String else value, "  ")
+	_junctions.button_pressed = data.get("junctions", false)
+	_fields.decoration.text = JSON.stringify(data.get("decoration", {}), "  ")
 	var pools: Dictionary = data.get("octotiles", {})
 	_fields.corridors.text = JSON.stringify(pools.get("corridors", _available("corridor")), "  ")
 	_fields.room_octotiles.text = JSON.stringify(pools.get("rooms", _available("room")), "  ")
@@ -86,8 +103,10 @@ func collect() -> Dictionary:
 	var result := data.duplicate(true)
 	for field in _numbers:
 		result[field] = int(_numbers[field].value)
-	for field in ["required", "rooms", "end", "sequence"]:
+	for field in ["entrance", "required", "rooms", "end", "sequence"]:
 		result[field] = JSON.parse_string(_fields[field].text)
+	result.junctions = _junctions.button_pressed
+	result.decoration = JSON.parse_string(_fields.decoration.text)
 	result.octotiles = {}
 	for field in ["corridors", "room_octotiles"]:
 		var value: Variant = JSON.parse_string(_fields[field].text)
@@ -101,3 +120,21 @@ func validate(candidate: Dictionary) -> String:
 	if not JsonFile.valid_id(candidate.get("id", "legacy")):
 		return "Invalid dungeon ID."
 	return Composer.new(workspace).dungeon_definition(candidate).get("error", "")
+
+
+func generate_preview() -> void:
+	var candidate := collect()
+	var kit := Composer.new(workspace).dungeon_definition(candidate)
+	if kit.has("error"):
+		_preview.clear(kit.error)
+		status.text = kit.error
+		return
+	var result := Sites.new().preview_dungeon(workspace, kit, _seed.text)
+	if result.has("error"):
+		_preview.clear(result.error)
+		status.text = result.error
+		return
+	var site: Dictionary = result.site
+	_preview.show_placements(workspace, result.placements,
+		"Seed %s | %d rooms | %d junctions | %d decorations | %d rejected placements | Final composite: %s" % [_seed.text, site.rooms, site.junctions.size(), site.decorations.size(), site.decoration_rejected, str(site.chambers.back().composite)])
+	status.text = "Dungeon preview generated."

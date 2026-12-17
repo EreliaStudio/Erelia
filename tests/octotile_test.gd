@@ -39,14 +39,14 @@ func _masks(pools: Dictionary) -> bool:
 						var seen := {}
 						for cell in prefab.cells:
 							var p := Prefab.coordinate(cell.position)
-							if seen.has(p) or Octotile._material(p, faces, profile, false).is_empty():
+							if seen.has(p) or (Octotile._material(p, faces, profile, false).is_empty() and not (p.y == 1 and p.x in [1, 5] and p.z in [1, 5] and faces.get(Vector3i.DOWN, "closed") == "closed")):
 								return false
 							seen[p] = true
 						for x in range(7):
 							for y in range(7):
 								for z in range(7):
 									var p := Vector3i(x, y, z)
-									if seen.has(p) == Octotile._material(p, faces, profile, false).is_empty():
+									if not seen.has(p) and not Octotile._material(p, faces, profile, false).is_empty():
 										return false
 	return true
 
@@ -62,6 +62,13 @@ func _catalogs(pools: Dictionary) -> bool:
 				return false
 			ids[profile.id] = true
 		if ids.size() != 2:
+			return false
+		var geometries: Dictionary = {}
+		for seed in range(32):
+			var profile: Dictionary = pools[kind][0]
+			var composed := Octotile.compose(profile, {}, str(seed), kind == "room")
+			geometries[composed.cells.size()] = true
+		if geometries.size() < 2:
 			return false
 	var bad: Dictionary = JsonFile.read(ROOT.path_join("octotiles/corridor-stone.json")).data
 	bad.quadrants["door-door"] = bad.quadrants["closed-closed"]

@@ -139,9 +139,8 @@ static func _canonical_faces(state: Dictionary) -> Dictionary:
 	return faces
 
 
-# Authored variants are free to choose solid materials, but must occupy
-# exactly the solid cells of their mask. This prevents mismatched seams,
-# obstructed doorways and incomplete floors before generation begins.
+# Required shell voxels are invariant. Authored variants may additionally
+# occupy safe interior corners away from all seams, doorways and shafts.
 static func _validate_fragment(root: String, prefab: Dictionary, profile: Dictionary, state: Dictionary, group: String, checked: Dictionary) -> String:
 	var size := _size(group)
 	if Prefab.coordinate(prefab.size) != size or Prefab.coordinate(prefab.anchor) != Vector3i.ZERO:
@@ -160,9 +159,16 @@ static func _validate_fragment(root: String, prefab: Dictionary, profile: Dictio
 			if expected.has(point):
 				return "Fragment clears required shell voxel."
 			continue
-		if not expected.erase(point) or not _solid(root, cell.voxel, checked):
+		var required := expected.erase(point)
+		if (not required and not _detail_allowed(_canonical(point, state), state)) or not _solid(root, cell.voxel, checked):
 			return "Fragment blocks a passage or uses a non-solid shell voxel."
 	return "" if expected.is_empty() else "Fragment is missing required shell voxels."
+
+
+static func _detail_allowed(point: Vector3i, state: Dictionary) -> bool:
+	# A one-voxel-high solid corner accent can never obstruct the central
+	# three-wide walkways, cross a fragment seam or block a shaft landing.
+	return not state.shaft and state.vertical == "closed" and point.y == 1 and point.x in [1, 5] and point.z in [1, 5]
 
 
 static func choose(pools: Dictionary, kind: String, seed: String) -> Dictionary:

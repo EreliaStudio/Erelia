@@ -149,7 +149,7 @@ static func load_file(root: String, reference: String) -> Dictionary:
 	return load_definition(root, group)
 
 
-static func load_definition(root: String, group: Dictionary) -> Dictionary:
+static func load_definition(root: String, group: Dictionary, allow_composite: bool = true) -> Dictionary:
 	if not JsonFile.valid_id(group.get("id")) or not JsonFile.valid_reference(group.get("unit"), "prefabs") or not Prefab._integer(group.get("version", 1), 1, 2):
 		return {"error": "Invalid room definition."}
 	var loaded := Prefab.load_file(root, group.unit)
@@ -181,6 +181,14 @@ static func load_definition(root: String, group: Dictionary) -> Dictionary:
 	var room := read(asset, group)
 	if room.has("error"):
 		return room
+	if group.has("category"):
+		if not JsonFile.valid_id(group.category):
+			return {"error": "Invalid room category."}
+		room["category"] = group.category
+	if group.has("composite"):
+		if not allow_composite or group.get("version") != 2 or group.has("procedural"):
+			return {"error": "Composite parts must be non-procedural version 2 rooms; nesting is not supported."}
+		return _load_composite(root, group, room)
 	if group.has("procedural"):
 		var rules: Variant = group.procedural
 		if group.get("version") != 2 or not rules is Dictionary or not Prefab._integer(rules.get("min_cells"), 1, 32) or not Prefab._integer(rules.get("max_cells"), int(rules.min_cells), 32) or not Prefab._integer(rules.get("max_levels", 1), 1, 4) or not Prefab._integer(rules.get("min_levels", 1), 1, mini(int(rules.get("max_levels", 1)), int(rules.min_cells))):
@@ -228,6 +236,8 @@ static func generate(template: Dictionary, seed: String) -> Dictionary:
 					if (seen.has(next + Vector3i.UP) and seen.has(next + Vector3i.DOWN)) or (seen.has(next + Vector3i.UP) and seen.has(next + Vector3i.UP * 2)) or (seen.has(next + Vector3i.DOWN) and seen.has(next + Vector3i.DOWN * 2)):
 						continue
 					candidates.append(next)
+		if candidates.is_empty():
+			return {"error": "Cannot grow a room within the authored cell and level bounds."}
 		var point: Vector3i = candidates[rng.randi_range(0, candidates.size() - 1)]
 		occupied.append(point)
 		seen[point] = true
@@ -242,6 +252,7 @@ static func generate(template: Dictionary, seed: String) -> Dictionary:
 	var result := _volume(template.asset, group, _inspect_unit(template.asset))
 	if not result.has("error"):
 		result["procedural_instance"] = true
+		result["category"] = template.get("category", template.id)
 	return result
 
 
@@ -270,7 +281,7 @@ static func _inspect_unit(asset: Dictionary) -> Dictionary:
 static func _solid_floor(root: String, asset: Dictionary) -> bool:
 	var checked: Dictionary = {}
 	for cell in asset.cells:
-		if int(cell.position[1]) != 0:
+		if int(cell.position[1]) != 0 or cell.voxel == Prefab.AIR:
 			continue
 		if checked.has(cell.voxel):
 			continue
@@ -347,7 +358,7 @@ static func _volume(asset: Dictionary, group: Dictionary, info: Dictionary) -> D
 	if not doors.any(func(door: Dictionary) -> bool: return door.entry):
 		return {"error": "No horizontal entry reaches every room cell through directed openings."}
 	return {"id": group.id, "asset": asset, "doors": doors, "footprint": footprint, "occupied": occupied,
-		"volume": units, "vertical": vertical, "tiles": tiles, "details": details, "compound": true, "clear_rim": true, "clear_landing": true}
+		"volume": units, "vertical": vertical, "sockets": sockets.duplicate(true), "tiles": tiles, "details": details, "compound": true, "clear_rim": true, "clear_landing": true}
 
 
 static func _reachable(units: Dictionary, start: Vector3i, undirected: bool) -> Dictionary:
@@ -380,3 +391,130 @@ static func fit_cell(room: Dictionary, cell: Vector3i, used: Dictionary, opening
 	faces[Vector3i.UP] = "open" if receiving or room.volume.has(cell + Vector3i.UP) else "closed"
 	var source: Dictionary = {} if room.get("procedural_instance", false) else room.tiles.get(cell, room.asset)
 	return Octotile.compose(Octotile.default_profile("room") if profile.is_empty() else profile, faces, seed, true, false, source)
+
+
+# Slots use room-grid offsets relative to the mandatory core. Each candidate
+# references a validated room part, with independently permitted quarter turns.
+# Enumerate a bounded Cartesian product once at content load, deduplicate
+# identical selections, and let the layout try all valid resolved geometries.
+const MAX_COMPOSITE_CHOICES := 256
+
+
+static func _load_composite(root: String, group: Dictionary, core: Dictionary) -> Dictionary:
+	var recipe: Variant = group.composite
+	if not recipe is Dictionary or not recipe.get("slots") is Array or recipe.slots.size() > 16:
+		return {"error": "Composite requires an array of at most 16 slots."}
+	var combinations: Array = [[]]
+	var ids: Dictionary = {}
+	var loaded: Dictionary = {}
+	for slot in recipe.slots:
+		if not slot is Dictionary or not JsonFile.valid_id(slot.get("id")) or ids.has(slot.id) or not Prefab._vector(slot.get("at"), -64, 64) or not slot.get("candidates") is Array or slot.candidates.is_empty() or not slot.get("optional", false) is bool:
+			return {"error": "Invalid composite slot, position, or candidate pool."}
+		ids[slot.id] = true
+		var mutex: Variant = slot.get("exclusive_group", "")
+		if not mutex is String or (not mutex.is_empty() and not JsonFile.valid_id(mutex)):
+			return {"error": "Invalid composite exclusive group."}
+		var choices: Array = [null] if slot.get("optional", false) else []
+		for candidate in slot.candidates:
+			if not candidate is Dictionary or not JsonFile.valid_reference(candidate.get("room"), "rooms"):
+				return {"error": "Invalid composite part reference."}
+			var path: String = candidate.room
+			if not loaded.has(path):
+				var data: Variant = JsonFile.read(root.path_join(path)).get("data")
+				if not data is Dictionary or data.get("id") != path.get_file().get_basename():
+					return {"error": "Missing composite part: " + path}
+				var part := load_definition(root, data, false)
+				if part.has("error"):
+					return part
+				if not part.has("volume") or part.has("procedural"):
+					return {"error": "Composite parts must have fixed version 2 occupancy."}
+				loaded[path] = part
+			var rotations: Variant = candidate.get("rotations", [0])
+			if not rotations is Array or rotations.is_empty() or rotations.size() > 4:
+				return {"error": "Invalid composite part rotations."}
+			var seen: Dictionary = {}
+			for turn in rotations:
+				if not Prefab._integer(turn, 0, 3) or seen.has(int(turn)):
+					return {"error": "Invalid or duplicate composite part rotation."}
+				seen[int(turn)] = true
+				choices.append({"id": slot.id, "at": Prefab.coordinate(slot.at), "turns": int(turn), "part": loaded[path], "exclusive": mutex})
+		if combinations.size() * choices.size() > MAX_COMPOSITE_CHOICES:
+			return {"error": "Composite exceeds the bounded 256-combination search; narrow its candidate pools."}
+		var expanded: Array = []
+		for prefix in combinations:
+			for choice in choices:
+				expanded.append(prefix + [choice])
+		combinations = expanded
+	var variants: Array[Dictionary] = []
+	var rejected: Array[String] = []
+	for choices in combinations:
+		var variant := _assemble_composite(group.id, core, choices)
+		if variant.has("error"):
+			if variant.error not in rejected:
+				rejected.append(variant.error)
+		else:
+			variants.append(variant)
+	if variants.is_empty():
+		return {"error": "No compatible composite variant: " + "; ".join(rejected)}
+	core["composite_variants"] = variants
+	core["composite_diagnostics"] = rejected
+	return core
+
+
+static func _assemble_composite(id: String, core: Dictionary, choices: Array) -> Dictionary:
+	var parts: Array = [{"id": "core", "part": core, "at": Vector3i.ZERO, "turns": 0, "exclusive": ""}]
+	var selection: Dictionary = {}
+	var exclusive: Dictionary = {}
+	for choice in choices:
+		if choice == null:
+			continue
+		if not choice.exclusive.is_empty():
+			if exclusive.has(choice.exclusive):
+				return {"error": "Mutually exclusive slots selected: " + choice.exclusive}
+			exclusive[choice.exclusive] = true
+		parts.append(choice)
+		selection[choice.id] = {"part": choice.part.id, "turns": choice.turns}
+	var owners: Dictionary = {}
+	var sockets: Dictionary = {}
+	var overrides: Array = []
+	for part in parts:
+		var room: Dictionary = part.part
+		var turns: int = part.turns
+		for cell: Vector3i in room.occupied:
+			var at: Vector3i = part.at + Prefab.rotate(cell, turns)
+			if owners.has(at):
+				return {"error": "Overlapping composite parts at " + str(at)}
+			owners[at] = part.id
+			var geometry: Dictionary = room.tiles.get(cell, room.asset)
+			# Resolved rooms never mutate their source geometry. Share the
+			# common zero-turn tiles instead of duplicating every voxel.
+			if turns != 0:
+				geometry = geometry.duplicate(true)
+				geometry.cells = Prefab.placement(geometry, Vector3i(3, 1, 3), turns)
+				for marker in geometry.get("markers", {}):
+					geometry.markers[marker] = Prefab.components(Prefab.rotate(Prefab.coordinate(geometry.markers[marker]) - Vector3i(3, 1, 3), turns) + Vector3i(3, 1, 3))
+			overrides.append({"at": Prefab.components(at), "geometry": geometry})
+		for socket in room.sockets:
+			var at: Vector3i = part.at + Prefab.rotate(Prefab.coordinate(socket.slice(0, 3)), turns)
+			var direction := Prefab.rotate(FACES[socket[3]], turns)
+			sockets[at * SIDE + direction * HALF] = [at.x, at.y, at.z, FACES.find_key(direction)]
+	# An adjacency across parts is legal only when both sides declared the
+	# interface. Internal faces of a single part retain the existing contract.
+	for at: Vector3i in owners:
+		for direction: Vector3i in FACES.values():
+			var next := at + direction
+			if not owners.has(next) or owners[next] == owners[at]:
+				continue
+			if not sockets.has(at * SIDE + direction * HALF) or not sockets.has(next * SIDE - direction * HALF):
+				return {"error": "Unmatched composite interface at " + str(at) + " / " + str(direction)}
+	var openings: Array = []
+	for socket in sockets.values():
+		var at := Prefab.coordinate(socket.slice(0, 3))
+		if not owners.has(at + FACES[socket[3]]):
+			openings.append(socket)
+	var merged := {"id": id, "version": 2, "occupied_cells": owners.keys().map(Prefab.components), "openings": openings, "unit_geometry": overrides}
+	var resolved := _volume(core.asset, merged, _inspect_unit(core.asset))
+	if not resolved.has("error"):
+		resolved["composite_selection"] = selection
+		resolved["category"] = core.get("category", id)
+	return resolved

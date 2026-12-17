@@ -5,6 +5,7 @@ const Room = preload("res://shared/voxel/dungeon_room.gd")
 const Prefab = preload("res://shared/voxel/prefab.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
+const Decoration = preload("res://shared/voxel/dungeon_decoration.gd")
 const Octotile = preload("res://shared/voxel/dungeon_octotile.gd")
 const Camp = preload("res://shared/voxel/camp_definition.gd")
 
@@ -55,15 +56,18 @@ func dungeon_definition(data: Dictionary) -> Dictionary:
 	if not Prefab._integer(amount, 1, 64):
 		return {"error": "Invalid dungeon room count."}
 	var count := int(amount)
+	var entrance: Variant = data.get("entrance", [])
+	if entrance is String:
+		entrance = [entrance]
 	var sequence: Variant = data.get("sequence", [])
 	var required: Variant = data.get("required", [])
 	var filler: Variant = data.get("rooms", [])
 	var end: Variant = data.get("end")
 	if end is String:
 		end = [end]
-	if not sequence is Array or not required is Array or not filler is Array or not end is Array or end.is_empty():
+	if not entrance is Array or not sequence is Array or not required is Array or not filler is Array or not end is Array or end.is_empty():
 		return {"error": "Invalid dungeon room pools."}
-	var mandatory: int = sequence.size() + required.size() + 1
+	var mandatory: int = sequence.size() + required.size() + 1 + int(not entrance.is_empty())
 	if mandatory > count or (mandatory < count and filler.is_empty()):
 		return {"error": "Room count must accommodate every required slot, the final room and enough filler rooms."}
 	if not Prefab._integer(data.get("floors", 1), 1, count):
@@ -71,8 +75,17 @@ func dungeon_definition(data: Dictionary) -> Dictionary:
 	var octotiles := Octotile.load_pools(_root, data)
 	if octotiles.has("error"):
 		return octotiles
-	var kit := {"octotiles": octotiles, "count": count, "floors": int(data.get("floors", 1)), "sequence": [], "required": [], "pool": [], "end_pool": []}
+	var decorations := Decoration.load_profiles(_root, data.get("decoration", {}))
+	if decorations.has("error"):
+		return decorations
+	if not data.get("junctions", false) is bool:
+		return {"error": "Dungeon junctions must be a boolean."}
+	var kit := {"junctions": data.get("junctions", false), "decoration": decorations, "octotiles": octotiles, "count": count, "floors": int(data.get("floors", 1)), "sequence": [], "required": [], "pool": [], "end_pool": []}
 	var loaded: Dictionary = {}
+	var entrances := _load_pool(entrance, loaded)
+	if entrances.has("error"):
+		return entrances
+	kit["entrance"] = entrances.rooms
 	for path in sequence:
 		var room := _load_room(path, loaded)
 		if room.has("error"):

@@ -15,16 +15,36 @@ var _edges: Array[Dictionary] = []
 var _graph: Dictionary = {}
 var _bounds := Rect2i(0, 0, 1, 1)
 var _rng := RandomNumberGenerator.new()
+var _junctions := false
 
 
 func plan(kit: Dictionary, seed: String) -> Dictionary:
+	var result: Dictionary = {}
+	for attempt in range(8):
+		var attempt_seed := seed if attempt == 0 else seed + ":layout-retry:" + str(attempt)
+		result = _plan_once(kit, attempt_seed)
+		if not result.has("error"):
+			return result
+	return {"error": "Exhausted 8 deterministic layout attempts: " + str(result.get("error", ""))}
+
+
+func _plan_once(kit: Dictionary, seed: String) -> Dictionary:
+	_occupied = {}
+	_frontier = []
+	_rooms = []
+	_edges = []
+	_graph = {}
+	_bounds = Rect2i(0, 0, 1, 1)
+	_junctions = kit.get("junctions", false)
 	_rng.seed = (seed + ":graph").hash()
 	_occupied[Vector3i.ZERO] = PASSAGE
 	_frontier.append({"at": Vector2i.ZERO, "direction": Vector2i.RIGHT, "owner": -1, "level": 0})
 	var normal_count: int = kit.count
 	var required: Array = kit.get("required", []).duplicate()
 	var flexible := not required.is_empty()
-	var filler_left: int = normal_count - kit.sequence.size() - required.size() - 1
+	var entrance: Array = kit.get("entrance", [])
+	var entrance_count := int(not entrance.is_empty())
+	var filler_left: int = normal_count - kit.sequence.size() - required.size() - 1 - entrance_count
 	if filler_left < 0:
 		return {"error": "Too many required dungeon slots."}
 	for index in range(normal_count):
@@ -37,9 +57,12 @@ func plan(kit: Dictionary, seed: String) -> Dictionary:
 				return {"error": "Mandatory dungeon rooms were not placed."}
 			slot = "end"
 			best = _choose_variants(kit.get("end_pool", [kit.end]), true, level, false)
-		elif index < kit.sequence.size():
+		elif index == 0 and entrance_count:
+			slot = "entrance"
+			best = _choose_variants(entrance, false, level, true)
+		elif index - entrance_count < kit.sequence.size():
 			slot = "sequence"
-			best = _choose_variants([kit.sequence[index]], false, level, false)
+			best = _choose_variants([kit.sequence[index - entrance_count]], false, level, false)
 		else:
 			# Mandatory slots are quotas, not a forced order. If a chest
 			# room would terminate the last frontier, place a branching
@@ -69,7 +92,7 @@ func plan(kit: Dictionary, seed: String) -> Dictionary:
 		var tile := Vector2i(cell.x, cell.z)
 		footprint[tile] = true
 		_bounds = _bounds.merge(Rect2i(tile, Vector2i.ONE))
-	return {"octotiles": kit.get("octotiles", {}), "seed": seed, "rooms": _rooms, "edges": _edges, "graph": _graph, "bounds": _bounds, "footprint": footprint, "occupied": _occupied.duplicate(), "drops": drops}
+	return {"decoration": kit.get("decoration", {}), "octotiles": kit.get("octotiles", {}), "seed": seed, "rooms": _rooms, "edges": _edges, "graph": _graph, "bounds": _bounds, "footprint": footprint, "occupied": _occupied.duplicate(), "drops": drops}
 
 
 func _choose_variants(pool: Array, final: bool, level: int, preserve_frontier: bool, shuffle_single: bool = false) -> Dictionary:
@@ -81,7 +104,11 @@ func _choose_variants(pool: Array, final: bool, level: int, preserve_frontier: b
 		choices = choices.slice(first) + choices.slice(0, first)
 	var generated: Array = []
 	for room in choices:
-		if room.has("procedural"):
+		if room.has("composite_variants"):
+			var variants: Array = room.composite_variants
+			var start := _rng.randi_range(0, variants.size() - 1)
+			generated.append_array(variants.slice(start) + variants.slice(0, start))
+		elif room.has("procedural"):
 			# Try several deterministic shapes from the same required slot
 			# before falling back to another room variant or a detour.
 			for attempt in range(3):
@@ -154,6 +181,8 @@ func _choose(room: Dictionary, final: bool, level: int, links: Array = []) -> Di
 			var score := _rng.randi_range(0, 999) - rise * 1000000
 			score += mini(stacked, 4) * 1500
 			score -= (bounds.get_area() - _bounds.get_area()) * 20
+			if link.get("corridor", false):
+				score += 250
 			if final or rise == 1:
 				score += 10000 * int(distances.get(link.owner, 0))
 			elif link.owner >= 0:
@@ -261,7 +290,8 @@ func _connect(index: int, local: Variant, link: Dictionary, socket_level: int) -
 		_occupied[_cell(tile, link.level)] = PASSAGE
 	_rooms[index].used[local] = true
 	if link.owner >= 0:
-		_rooms[link.owner].used[base.local] = true
+		if not base.get("corridor", false):
+			_rooms[link.owner].used[base.local] = true
 		_graph[index].append(link.owner)
 		_graph[link.owner].append(index)
 	var direction: Vector2i = link.direction
@@ -269,7 +299,22 @@ func _connect(index: int, local: Variant, link: Dictionary, socket_level: int) -
 	for cell in _passage(link, rise):
 		_occupied[cell] = PASSAGE
 	_edges.append({"from": link.owner, "to": index, "at": link.at, "direction": direction,
-		"level": link.level, "rise": rise, "prefix": link.get("prefix", []), "source": base.at})
+		"level": link.level, "rise": rise, "prefix": link.get("prefix", []), "source": base.at, "corridor_source": base.get("corridor", false)})
+	if _junctions:
+		var path: Array = [base.at] + link.get("prefix", [])
+		# Prefixes are always flat. The final straight cell is reusable only
+		# when it is not a two-level reserved stair flight.
+		path.append(link.at + direction)
+		if rise == 0:
+			path.append(link.at + direction * 2)
+		for i in range(1, path.size() - 1):
+			var at: Vector2i = path[i]
+			var previous: Vector2i = path[i - 1] - at
+			var next: Vector2i = path[i + 1] - at
+			for side: Vector2i in Room.DIRECTIONS.values():
+				if side == previous or side == next or _occupied.has(_cell(at + side, link.level)):
+					continue
+				_frontier.append({"at": at, "direction": side, "owner": index, "level": link.level, "corridor": true})
 
 
 func _add_drop(drop: Dictionary) -> void:

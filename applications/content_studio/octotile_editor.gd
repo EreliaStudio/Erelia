@@ -1,11 +1,15 @@
 extends "res://applications/content_studio/asset_editor.gd"
 
+const Preview = preload("res://applications/content_studio/dungeon_preview.gd")
 const Octotile = preload("res://shared/voxel/dungeon_octotile.gd")
 
 var _kind := OptionButton.new()
 var _materials: Dictionary = {}
 var _quadrants := TextEdit.new()
 var _octants := TextEdit.new()
+var _pattern := OptionButton.new()
+var _seed := LineEdit.new()
+var _preview := Preview.new()
 
 
 func _init() -> void:
@@ -29,6 +33,14 @@ func build_fields() -> void:
 	_json_field(_quadrants)
 	label(inspector, "Vertical octants: JSON mask → prefab variant list, e.g. bottom-door-closed-open, shaft-bottom. Size 3 × 3 × 3.")
 	_json_field(_octants)
+	label(inspector, "Preview assembled connectivity")
+	for pattern in ["Closed", "Straight", "Corner", "T-junction", "Cross", "Downward opening", "Vertical shaft", "Open room"]:
+		_pattern.add_item(pattern)
+	inspector.add_child(_pattern)
+	_seed.text = "octotile-preview"
+	inspector.add_child(_seed)
+	button(inspector, "Preview Octotile", generate_preview)
+	inspector.add_child(_preview)
 
 
 func _json_field(field: TextEdit) -> void:
@@ -65,3 +77,20 @@ func collect() -> Dictionary:
 
 func validate(candidate: Dictionary) -> String:
 	return Octotile.validate_definition(workspace, candidate).get("error", "")
+
+
+func generate_preview() -> void:
+	var profile := Octotile.validate_definition(workspace, collect())
+	if profile.has("error"):
+		_preview.clear(profile.error)
+		status.text = profile.error
+		return
+	var faces: Dictionary = {}
+	var patterns := [[], [Vector3i.LEFT, Vector3i.RIGHT], [Vector3i.RIGHT, Vector3i.FORWARD],
+		[Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD], Octotile.SIDES,
+		[Vector3i.LEFT, Vector3i.DOWN], [Vector3i.UP, Vector3i.DOWN], Octotile.SIDES]
+	for direction: Vector3i in patterns[_pattern.selected]:
+		faces[direction] = "open" if direction.y != 0 or _pattern.selected == 7 else "door"
+	var volume: bool = profile.type == "room" or _pattern.selected in [5, 6]
+	var prefab := Octotile.compose(profile, faces, _seed.text, volume, _pattern.selected == 6)
+	_preview.show_placements(workspace, [{"origin": Vector3i.ZERO, "prefab": prefab}], profile.id + " | " + _pattern.get_item_text(_pattern.selected))

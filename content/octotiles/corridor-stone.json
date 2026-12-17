@@ -10,7 +10,8 @@
   },
   "quadrants": {
     "closed-closed": [
-      "prefabs/ot-c-s-q-0.json"
+      "prefabs/ot-c-s-q-0.json",
+      "prefabs/ot-corridor-accent.json"
     ],
     "door-closed": [
       "prefabs/ot-c-s-q-1.json"
