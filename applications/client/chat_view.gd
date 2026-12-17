@@ -47,7 +47,7 @@ func _ready() -> void:
 	layout.add_theme_constant_override("separation", 10)
 	margin.add_child(layout)
 	var title := Label.new()
-	title.text = "ERELIA  |  0.0.11"
+	title.text = "ERELIA  |  %s" % ProjectSettings.get_setting("application/config/version")
 	title.add_theme_font_size_override("font_size", 22)
 	layout.add_child(title)
 	var bar := HBoxContainer.new()

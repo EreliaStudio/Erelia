@@ -32,10 +32,17 @@ func _test() -> void:
 	creature.player.advance(0.3)
 	if not _require(not arm.rotation.is_equal_approx(before), "Walk animates the actual limb"):
 		return
+	var leg: Node3D = creature.parts["Torso/LegR"]
+	var foot: Node3D = creature.parts["Torso/LegR/ShinR/FootR"]
+	var old_leg_scale := leg.scale
+	var foot_before := foot.global_position
 	var old_scale := arm.scale
 	var hand_before := hand.global_position
 	creature.set_part_scale("Torso/ArmL", [1.0, 1.5, 1.0])
 	if not _require(arm.scale.is_equal_approx(old_scale * Vector3(1, 1.5, 1)) and not hand.global_position.is_equal_approx(hand_before), "Proportions propagate to child joints"):
+		return
+	creature.set_part_scale("Torso/LegR", [1.25, 1.25, 1.0])
+	if not _require(leg.scale.is_equal_approx(old_leg_scale * Vector3(1.25, 1.25, 1)) and not foot.global_position.is_equal_approx(foot_before), "Leg proportions preserve the articulated foot hierarchy"):
 		return
 	for state in Creature.STATES:
 		creature.play_state(state)
@@ -117,13 +124,19 @@ func _test() -> void:
 			editor._select_part(i)
 			editor._scale[1].value = 1.5
 			break
+	for i in range(editor._parts.item_count):
+		if editor._parts.get_item_text(i) == "Torso/LegR":
+			editor._parts.select(i)
+			editor._select_part(i)
+			editor._scale[0].value = 1.25
+			break
 	editor._socket.text = "test_socket"
 	editor._define_socket()
 	editor._save()
 	if not _require(not editor.is_dirty(), "Studio saves validated creature"):
 		return
 	editor.open_workspace(workspace)
-	if not _require(editor._creature != null and editor._definition["parts"]["Torso/ArmL"][1] == 1.5 and editor._creature.sockets.has("test_socket"), "Studio reloads customized proportions and socket"):
+	if not _require(editor._creature != null and editor._definition["parts"]["Torso/ArmL"][1] == 1.5 and editor._definition["parts"]["Torso/LegR"][0] == 1.25 and editor._creature.sockets.has("test_socket"), "Studio reloads customized proportions and socket"):
 		return
 	editor.queue_free()
 	for filename in DirAccess.get_files_at(folder):
@@ -157,6 +170,15 @@ func _test() -> void:
 		return
 	view.apply_event("exploration.players", snapshot)
 	if not _require(view._avatars.size() == 2, "Old visibility snapshot is ignored"):
+		return
+	var reentry := snapshot.duplicate(true)
+	reentry["tick"] = 3
+	view.apply_event("exploration.players", reentry)
+	if not _require(view._avatars.size() == 3 and view._avatars.has("entity-2"), "Interest re-entry recreates exactly one visual"):
+		return
+	reentry["tick"] = 4
+	view.apply_event("exploration.players", reentry)
+	if not _require(view._avatars.size() == 3, "Repeated visibility does not duplicate entities"):
 		return
 	view.change_world("other-world")
 	if not _require(view._avatars.is_empty(), "Transfer releases all views"):

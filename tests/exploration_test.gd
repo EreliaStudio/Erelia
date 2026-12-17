@@ -114,6 +114,8 @@ func _run() -> void:
 	if entity_id.is_empty() or _remote["players"].is_empty() or other_hero.get("entity_id", "") in ["", entity_id]:
 		_fail("distinct server-generated entity identities")
 		return
+	if not await _wait(func() -> bool: return _matching_fixtures(view._exploration), "same NPC and monster on both authenticated clients", 30000):
+		return
 	var initial := _vec(_remote["position"])
 	var invalid := peer.request("exploration.input", {"x": 2, "z": 0, "jump": false})
 	if not await _wait(func() -> bool: return peer.answered(invalid, "invalid_arguments"), "reject oversized input"):
@@ -255,6 +257,21 @@ func _run() -> void:
 	reconnect.client.disconnect_from_server()
 	print("EXPLORATION_TEST_PASSED")
 	quit()
+
+
+func _matching_fixtures(view: Control) -> bool:
+	var found: Dictionary = {}
+	for entity: Dictionary in _remote.get("players", []):
+		var model_id: String = entity.get("model", "")
+		if model_id not in ["npc", "monster"]:
+			continue
+		var id: String = entity["entity_id"]
+		if found.has(model_id) or not view._avatars.has(id) or not view._targets.has(id):
+			return false
+		if view._targets[id].distance_to(_vec(entity["position"])) > 0.001:
+			return false
+		found[model_id] = id
+	return found.size() == 2
 
 
 func _vec(value: Array) -> Vector3:
