@@ -64,11 +64,20 @@ class LoginForm(HTMLParser):
     def __init__(self):
         super().__init__()
         self.action = None
+        self.hidden = {}
+        self.in_login = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form" and attrs.get("id") == "kc-form-login":
             self.action = attrs.get("action")
+            self.in_login = True
+        if self.in_login and tag == "input" and attrs.get("type") == "hidden" and attrs.get("name"):
+            self.hidden[attrs["name"]] = attrs.get("value", "")
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.in_login = False
 
 
 class Callback(Exception):
@@ -86,7 +95,8 @@ def login(username, password, remember=False):
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), RedirectHandler())
+    policy = http.cookiejar.DefaultCookiePolicy(secure_protocols=("https", "wss", "http"))
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy)), RedirectHandler())
     url = ISSUER + "/protocol/openid-connect/auth?" + urllib.parse.urlencode({
         "client_id": "erelia-client", "response_type": "code", "redirect_uri": REDIRECT,
         "scope": "openid profile email" + (" offline_access" if remember else ""), "state": state, "code_challenge": challenge,
@@ -95,11 +105,21 @@ def login(username, password, remember=False):
     with browser.open(url, timeout=15) as response:
         form = LoginForm()
         form.feed(response.read().decode())
+        referer = response.url
     assert form.action and form.action.startswith(ISSUER + "/"), "Login form missing or unexpected origin"
     try:
-        browser.open(form.action, urllib.parse.urlencode({"username": username, "password": password}).encode(), timeout=15).close()
+        fields = {**form.hidden, "username": username, "password": password}
+        post = urllib.request.Request(form.action, urllib.parse.urlencode(fields).encode(), headers={
+            "Origin": BASE, "Referer": referer, "Content-Type": "application/x-www-form-urlencoded",
+        })
+        browser.open(post, timeout=15).close()
     except Callback as cb:
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(str(cb)).query)
+    except urllib.error.HTTPError as error:
+        # Fixed category only: HTML may contain session details.
+        body = error.read().decode(errors="replace").lower()
+        reason = next((x for x in ("cookie not found", "invalid code", "expired", "invalid username", "unexpected error", "invalid request") if x in body), "unclassified")
+        raise AssertionError(f"Keycloak login form returned {error.code}: {reason}") from None
     else:
         raise AssertionError("Login did not return authorization code")
     assert query.get("state") == [state] and query.get("iss") == [ISSUER] and "code" in query

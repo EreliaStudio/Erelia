@@ -1,5 +1,6 @@
 extends Control
 
+const Offline = preload("res://shared/offline_session.gd")
 const Connection = preload("res://applications/client/connection.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const Protocol = preload("res://shared/protocol.gd")
@@ -14,6 +15,7 @@ var _address := LineEdit.new()
 var _endpoint := ""
 var _ticket := ""
 var _account_session := ""
+var _offline_secret := ""
 var _challenge_pending := false
 var _join_id := ""
 var _leaving := false
@@ -120,6 +122,11 @@ func configure_direct(endpoint: String, account_session: String) -> void:
 	_account_session = account_session
 
 
+func configure_offline(endpoint: String, secret: String) -> void:
+	_endpoint = endpoint
+	_offline_secret = secret
+
+
 func _toggle_connection() -> void:
 	_leave("Disconnected")
 
@@ -130,6 +137,7 @@ func _leave(reason: String) -> void:
 	_leaving = true
 	_ticket = ""
 	_account_session = ""
+	_offline_secret = ""
 	_connection.disconnect_from_server()
 	call_deferred("_emit_left", reason)
 
@@ -143,7 +151,7 @@ func _on_status(status: String) -> void:
 	_append(_console, status)
 	if status == "Connected":
 		_status.text = "Authenticating"
-		if _account_session.is_empty():
+		if _account_session.is_empty() and _offline_secret.is_empty():
 			_join_id = _connection.send_request("session.join", {"ticket": _ticket})
 			_ticket = ""
 			if _join_id.is_empty():
@@ -153,12 +161,22 @@ func _on_status(status: String) -> void:
 
 
 func _join_direct(challenge: Variant) -> void:
-	if _account_session.is_empty() or _challenge_pending or _leaving:
+	if (_account_session.is_empty() and _offline_secret.is_empty()) or _challenge_pending or _leaving:
 		return
 	if not challenge is String or challenge.length() != 64:
 		_leave("Invalid server challenge")
 		return
 	_challenge_pending = true
+	if not _offline_secret.is_empty():
+		var proof := Offline.proof(_offline_secret, challenge)
+		_offline_secret = ""
+		if proof.is_empty():
+			_leave("Invalid local server challenge")
+			return
+		_join_id = _connection.send_request("session.join", {"offline_proof": proof})
+		if _join_id.is_empty():
+			_leave("Unable to authenticate local session")
+		return
 	var result := await Accounts.post(self, "/direct-ticket", {"challenge": challenge}, _account_session)
 	_account_session = ""
 	if _leaving:

@@ -45,7 +45,7 @@ func _ready() -> void:
 			return
 		var server := Server.new()
 		add_child(server)
-		if server.start(port, address, local_id, local_state, local_owner, local_control) != OK:
+		if server.start(port, address, local_id, local_state, local_owner, local_control, args.has("--offline-local")) != OK:
 			get_tree().quit(1)
 	else:
 		add_child(Menu.new())

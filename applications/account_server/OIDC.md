@@ -58,3 +58,16 @@ the identity against the gateway before opening the main menu. Explicit logout
 deletes the local encrypted token and attempts server-side token revocation.
 Keycloak offline session expiry/revocation still applies; no plaintext fallback
 is enabled on other operating systems. Do not select this option on shared PCs.
+
+## Offline single-player mode
+
+Choose **Play offline** from the main login page. No account registration,
+server ticket, network identity or account gateway is needed. Offline worlds
+are grouped under a dedicated local identity, separate from account-owned
+saves. The normal authoritative game server process is still started locally
+and listens on a dynamic loopback port. A random launch capability is consumed
+from its local control directory, then used for a challenge-bound HMAC handshake.
+The server accepts exactly one local owner; all other joins (including online
+tickets) fail with `offline_mode`. Dedicated online servers cannot enable this
+mode without a private local launch, and online identities are never given to
+offline players. The online menu is unavailable until returning to sign in.

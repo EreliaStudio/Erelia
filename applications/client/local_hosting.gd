@@ -2,6 +2,7 @@ extends RefCounted
 
 const JsonFile = preload("res://shared/content_json.gd")
 const Config = preload("res://shared/runtime_config.gd")
+const Offline = preload("res://shared/offline_session.gd")
 const START_TIMEOUT_MS := 20000
 const STOP_TIMEOUT_MS := 15000
 
@@ -11,6 +12,7 @@ var _control := ""
 var _nonce := ""
 var _heartbeat_at := 0
 var _endpoint := ""
+var _offline_secret := ""
 
 
 func _init(root: String = "user://local-worlds") -> void:
@@ -99,7 +101,13 @@ func poll() -> void:
 		_heartbeat()
 
 
-func start(tree: SceneTree, owner: String, id: String) -> Dictionary:
+func offline_secret() -> String:
+	return _offline_secret
+
+
+func start(tree: SceneTree, owner: String, id: String, offline: bool = false) -> Dictionary:
+	if offline != (owner == Offline.OWNER):
+		return {"error": "Invalid local identity mode."}
 	if active():
 		return {"error": "A local server is already active."}
 	var path := _save_path(owner, id)
@@ -122,7 +130,17 @@ func start(tree: SceneTree, owner: String, id: String) -> Dictionary:
 		_remove_control(_control)
 		_control = ""
 		return {"error": "Cannot write local server control files."}
-	var config := {"account_url": Config.account_url(), "development": Config.development(), "port": 8765, "bind": "127.0.0.1"}
+	if offline:
+		_offline_secret = Crypto.new().generate_random_bytes(32).hex_encode()
+		var key := FileAccess.open(_control.path_join("offline.key"), FileAccess.WRITE)
+		if key == null:
+			_cleanup()
+			return {"error": "Cannot create local launch capability."}
+		key.store_string(_offline_secret)
+		key.close()
+	# Offline servers have no usable account authority, even when one is running.
+	var config := {"account_url": "http://127.0.0.1:1" if offline else Config.account_url(),
+		"development": true if offline else Config.development(), "port": 8765, "bind": "127.0.0.1"}
 	error = JsonFile.write(_control.path_join("config.json"), config)
 	if not error.is_empty():
 		_cleanup()
@@ -137,6 +155,8 @@ func start(tree: SceneTree, owner: String, id: String) -> Dictionary:
 		"--config=" + _control.path_join("config.json"), "--local-id=" + id,
 		"--local-state=" + path.path_join("world-state.sqlite3"), "--local-owner=" + owner,
 		"--local-control=" + _control]))
+	if offline:
+		args.append("--offline-local")
 	_pid = OS.create_process(executable, args)
 	if _pid <= 0:
 		_cleanup()
@@ -194,6 +214,7 @@ func _cleanup() -> void:
 	_nonce = ""
 	_pid = -1
 	_endpoint = ""
+	_offline_secret = ""
 
 
 func _remove_control(path: String) -> void:

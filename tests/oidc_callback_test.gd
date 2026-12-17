@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Offline = preload("res://shared/offline_session.gd")
 const OIDC = preload("res://applications/client/oidc_session.gd")
 
 
@@ -20,6 +21,13 @@ func _initialize() -> void:
 	success = success and OIDC.login_error("email_verification_required").contains("Verify your email")
 	success = success and OIDC.login_error("identity_configuration_error").contains("identity claims")
 	success = success and OIDC.login_error("login_cancelled") == "Sign-in cancelled."
+	var secret := "a".repeat(64)
+	var challenge := "b".repeat(64)
+	var proof := Offline.proof(secret, challenge)
+	success = success and Offline.matches(secret, challenge, proof)
+	success = success and not Offline.matches(secret, "c".repeat(64), proof)
+	success = success and not Offline.matches("d".repeat(64), challenge, proof)
+	success = success and not Offline.matches(secret, challenge, null)
 	if not success:
 		push_error("OIDC callback validation failed")
 		quit(1)
