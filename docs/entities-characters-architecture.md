@@ -132,3 +132,16 @@ entity visibility are covered by `tests/creature_test.gd`; existing real-network
 tests use runtime IDs. Actual exported Studio verification, real Blockbench
 authoring/export, and graphical multiplayer evidence are required before closing
 the Epic. Full snapshot overhead and fixture retry costs should be measured.
+
+### Development validation (2026-12-17)
+
+Pinned Godot 4.5.1 and SQLite v4.6 were checked against upstream checksums.
+Creature tests and physics/prediction regression passed on the pinned version.
+Actual network exploration, world portal and restart scenarios passed on the
+first draft revision. A ten-client flat-world prediction load with nominal
+50 ms RTT and 5 ms jitter completed with 10/10 moving and 12 runtime entities,
+minimum active simulation 59.995 Hz, worst active physics work p99 4.351 ms,
+zero active overruns, and maximum settled divergence 0.000389 m. This is a
+short headless development run, not a graphics benchmark or matched baseline.
+The graphical X server cannot open a socket locally; a targeted PR evidence
+job is configured for the requested native game/Studio captures and movement GIF.

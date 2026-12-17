@@ -198,10 +198,18 @@ func _run() -> void:
 	# Drive the actual request path. Keep the second player near enough to
 	# remain visible while proving authoritative displacement and jump.
 	var moved := false
+	var capture_index := 0
 	for direction in [Vector2(-1, 0), Vector2(0, -1), Vector2(1, 0), Vector2(0, 1)]:
 		for i in range(12):
 			peer.request("exploration.input", {"x": direction.x, "z": direction.y, "jump": i == 0})
 			await create_timer(0.11).timeout
+			if DisplayServer.get_name() != "headless":
+				await RenderingServer.frame_post_draw
+				var frame := root.get_texture().get_image()
+				if frame == null or frame.save_png("res://build/evidence/creature-motion-%03d.png" % capture_index) != OK:
+					_fail("Capture animated player frame")
+					return
+				capture_index += 1
 		var current := _vec(_remote["position"])
 		if Vector2(current.x - initial.x, current.z - initial.z).length() > 0.75:
 			moved = true
