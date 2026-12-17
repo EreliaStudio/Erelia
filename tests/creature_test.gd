@@ -138,6 +138,36 @@ func _test() -> void:
 	editor.open_workspace(workspace)
 	if not _require(editor._creature != null and editor._definition["parts"]["Torso/ArmL"][1] == 1.5 and editor._definition["parts"]["Torso/LegR"][0] == 1.25 and editor._creature.sockets.has("test_socket"), "Studio reloads customized proportions and socket"):
 		return
+	# Browse a saved socket and accessory, then rebind without a stale preview.
+	for i in range(1, editor._socket_list.item_count):
+		if editor._socket_list.get_item_text(i) == "test_socket":
+			editor._select_socket(i)
+			break
+	if not _require(editor._socket.text == "test_socket" and editor._parts.get_item_text(editor._parts.selected) == "Torso/ArmL", "Socket browser selects actual part"):
+		return
+	for i in range(1, editor._asset_list.item_count):
+		if editor._asset_list.get_item_text(i) == "creature-test.glb":
+			editor._asset_list.item_selected.emit(i)
+			break
+	editor._attach()
+	if not _require(editor._creature._attachments.has("test_socket"), "Selected accessory attached"):
+		return
+	for i in range(editor._parts.item_count):
+		if editor._parts.get_item_text(i) == "Torso/ArmR":
+			editor._parts.select(i)
+			editor._define_socket()
+			break
+	if not _require(editor._creature._attachments["test_socket"].get_parent() == editor._creature.parts["Torso/ArmR"], "Rebinding moves displayed accessory"):
+		return
+	editor._save()
+	editor.open_workspace(workspace)
+	if not _require(editor._creature._attachments["test_socket"].get_parent() == editor._creature.parts["Torso/ArmR"], "Rebinding persists"):
+		return
+	editor._select_socket(1)
+	editor._delete_socket()
+	editor._save()
+	if not _require(not editor._creature.sockets.has("test_socket") and not editor._creature._attachments.has("test_socket") and not Creature.load_definition(folder, "creature-test").sockets.has("test_socket") and FileAccess.file_exists(folder.path_join("creature-test.glb")), "Socket deletion preserves model file"):
+		return
 	editor.queue_free()
 	for filename in DirAccess.get_files_at(folder):
 		DirAccess.remove_absolute(folder.path_join(filename))

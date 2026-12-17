@@ -8,9 +8,14 @@ const Motion = preload("res://shared/character_motion.gd")
 var id: String
 var definition: Definition
 var owner_account_id: String
+var hero_slot: int
 var world_id: String
 var facing := 0.0
 var ready := false
+# Physical state belongs to this lifetime, not to whichever session controls it.
+var animation_speed := 0.0
+var recover_after_edit := false
+var last_safe: Variant
 var motion: Motion
 var _stationary_position: Vector3
 var _closed := false
@@ -21,15 +26,19 @@ var position: Vector3:
 		return motion.position if motion != null else _stationary_position
 
 
-func _init(identifier: String, template: Definition, world: String, at: Vector3, owner: String) -> void:
+func _init(identifier: String, template: Definition, world: String, at: Vector3, owner: String, slot: int = -1, placed_motion: Motion = null) -> void:
 	id = identifier
 	definition = template
 	world_id = world
 	owner_account_id = owner
+	hero_slot = slot
 	if template.kind == Definition.HERO:
 		motion = Motion.new()
 		motion.position = at
 	else:
+		motion = placed_motion
+		if motion != null:
+			last_safe = at
 		_stationary_position = at
 		ready = true
 

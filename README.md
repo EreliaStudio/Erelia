@@ -1,5 +1,9 @@
 # Erelia v0.0.10 — Exploration physics
 
+**[Download Erelia — Windows and Linux (GitHub Releases)](https://github.com/EreliaStudio/Erelia/releases)**
+
+Choose a version and download the archive for your application and operating system. See [Application downloads](docs/how-to/download-applications.md) for installation, configuration and maintainer publication instructions. For untagged review builds, use [GitHub Actions](https://github.com/EreliaStudio/Erelia/actions).
+
 For local Windows operation, see the [HOWTO guides](docs/how-to/README.md) for copyable startup, restart and diagnostic commands.
 
 See [OIDC account gateway setup](applications/account_server/OIDC.md) for the standalone account service and identity provider. The client signs in through the browser, then offers New Game, Continue Game and Online. Local games start a separate server process with an isolated save. Online provides a configured official endpoint and locally remembered private endpoints. There is no client-side server directory. The World panel shows the current World, the portal chain and local players; physical entry into portal voxels is the only progression travel mechanism. Global chat and commands remain server-wide.
@@ -24,7 +28,7 @@ Network: World travel is triggered exclusively by entering a registered non-bloc
 
 ## Content Studio
 
-Launch `EreliaContentStudio.exe` or `godot -- --content-studio`. Create or open an external content workspace. The Worlds tab authors reusable World files (ID, name, optional fixed seed, generator, dimensions, biome/prefab and dungeon references). The city interval is a single progression setting at the top of the tab. There is no manual server-floor editor. Seed and floor count remain host configuration fields.
+Launch `EreliaContentCreator.exe` or `godot -- --content-studio`. Create or open an external content workspace. The Worlds tab authors reusable World files (ID, name, optional fixed seed, generator, dimensions, biome/prefab and dungeon references). The city interval is a single progression setting at the top of the tab. There is no manual server-floor editor. Seed and floor count remain host configuration fields.
 
 The resolved plan is stored transactionally in SQLite before players connect. Restart restores the exact assigned definitions and flags, even if new templates are added or old ones edited. Changing the policy of an existing automatic server is rejected rather than silently regenerating its worlds; create a new database for a new progression. v0.0.3 saves migrate the unlocked prefix using the matching World IDs; no terrain existed in that release. Keep a backup. Earlier unmerged review configurations are not a supported release format.
 

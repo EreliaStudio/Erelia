@@ -28,9 +28,13 @@ static func load_file(root: String, overrides: Dictionary = {}, catalog_referenc
 	var loaded := JsonFile.read(root.path_join(catalog_reference))
 	if loaded.has("error"):
 		return loaded
-	var data: Variant = loaded["data"]
-	if not data is Dictionary or data.get("version") != 1 or not data.get("buildings") is Dictionary:
+	return validate(root, loaded["data"], overrides)
+
+
+static func validate(root: String, candidate: Variant, overrides: Dictionary = {}) -> Dictionary:
+	if not candidate is Dictionary or candidate.get("version") != 1 or not candidate.get("buildings") is Dictionary:
 		return {"error": "Invalid town definition."}
+	var data: Dictionary = candidate.duplicate(true)
 	var buildings: Dictionary = data["buildings"]
 	var error := WorldConfig.validate_city_prefabs(overrides)
 	if not error.is_empty():

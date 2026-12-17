@@ -4,6 +4,12 @@ on:
     branches-ignore:
       - 'dev/**'
   pull_request:
+  workflow_call:
+    inputs:
+      publish_packages:
+        description: Upload verified application archives for the release workflow
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       publish_evidence:
@@ -11,7 +17,7 @@ on:
         type: boolean
         default: false
       publish_packages:
-        description: Publish compiled applications (expires after one day)
+        description: Publish compiled applications (expires after seven days)
         type: boolean
         default: false
 permissions:
@@ -19,6 +25,43 @@ permissions:
 env:
   GODOT_VERSION: 4.5.1
 jobs:
+  studio-consolidation-evidence:
+    name: Requested Content Studio evidence (ERE-58)
+    if: github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Install GIF encoder
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Capture the actual editors and authored assets
+        run: |
+          set -euo pipefail
+          workspace=$(mktemp -d)
+          trap 'rm -rf "$workspace"' EXIT
+          TEST_STUDIO_ROOT="$workspace" xvfb-run -a -s "-screen 0 1600x1000x24" "$GODOT" --audio-driver Dummy --script tests/studio_consolidation_capture.gd
+          TEST_STUDIO_ROOT="$workspace" timeout 180s "$GODOT" --headless --script tests/dungeon_motion_test.gd -- --studio-authored 2>&1 | tee authored-dungeon.log
+          grep -q STUDIO_AUTHORED_DUNGEON_MOTION_PASSED authored-dungeon.log
+          if grep -E "SCRIPT ERROR|Parse Error" authored-dungeon.log; then exit 1; fi
+          for sequence in prefab creature behavior dungeon; do
+            ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 8 -i "build/evidence/studio/$sequence-%03d.png" -filter_complex "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 "build/evidence/studio/$sequence.gif"
+            rm build/evidence/studio/"$sequence"-[0-9][0-9][0-9].png
+          done
+          # Only the ephemeral runner checkout is modified. Run the existing
+          # real-server/two-client scenario using the edited creature and AI.
+          cp "$workspace/creatures/monster.json" content/creatures/monster.json
+          cp "$workspace/behaviors/monster.json" content/behaviors/monster.json
+          ERELIA_MONSTER_CAPTURE=1 python3 tests/run_network.py "$GODOT" --monsters-only --visual
+          ffmpeg -hide_banner -loglevel error -y -threads 1 -filter_complex_threads 1 -framerate 8 -i build/monster-evidence/frame-%04d.png -filter_complex "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" -loop 0 build/evidence/studio/game-monster.gif
+          cp build/monster-evidence/frame-0010.png build/evidence/studio/game-monster.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 7
+          name: Erelia-Content-Studio-Consolidation-Evidence
+          path: build/evidence/studio/
+          if-no-files-found: warn
   creature-evidence:
     name: Requested creature evidence (ERE-35–38)
     if: github.event_name == 'pull_request' && (github.head_ref == 'dev/ere-35-38-creatures' || github.head_ref == 'delivery/v0.0.14-auth')
@@ -139,6 +182,14 @@ jobs:
           if-no-files-found: warn
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
+      - name: Validate consolidated content editors and server bindings
+        run: |
+          set -euo pipefail
+          workspace=$(mktemp -d)
+          TEST_STUDIO_ROOT="$workspace" timeout 90s "$GODOT" --headless --script tests/content_consolidation_test.gd 2>&1 | tee content-consolidation.log
+          grep -q CONTENT_CONSOLIDATION_PASSED content-consolidation.log
+          if grep -E "SCRIPT ERROR|Parse Error" content-consolidation.log; then exit 1; fi
+          rm -rf "$workspace"
       - name: Validate voxel geometry and authoring
         run: python3 tests/run_voxel_assets.py "$GODOT"
       - name: Test prefab composition
@@ -205,6 +256,48 @@ jobs:
           timeout --kill-after=5s 45s "$GODOT" --headless --script tests/creature_test.gd 2>&1 | tee creatures.log
           grep -q CREATURE_TEST_PASSED creatures.log
           if grep -E 'SCRIPT ERROR|Parse Error' creatures.log; then exit 1; fi
+      - name: Compare native navigation and physical surface graph
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_surface_probe_test.gd 2>&1 | tee navigation-surface.log
+          grep -q '^NAVIGATION_SURFACE_PROBE_PASSED$' navigation-surface.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-surface.log; then exit 1; fi
+      - name: Test directed walking, orientations, seams and profile clearance
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 45s "$GODOT" --headless --script tests/navigation_clearance_test.gd 2>&1 | tee navigation-clearance.log
+          grep -q '^NAVIGATION_CLEARANCE_PASSED$' navigation-clearance.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-clearance.log; then exit 1; fi
+      - name: Test streamed navigation, cache and lifetime invalidation
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/navigation_stream_test.gd 2>&1 | tee navigation-stream.log
+          grep -q '^NAVIGATION_STREAM_PASSED$' navigation-stream.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-stream.log; then exit 1; fi
+      - name: Test stacked navigation and XYZ chunk seams
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 75s "$GODOT" --headless --script tests/navigation_multilevel_test.gd 2>&1 | tee navigation-multilevel.log
+          grep -q '^NAVIGATION_MULTILEVEL_PASSED$' navigation-multilevel.log
+          if grep -E "SCRIPT ERROR|Parse Error" navigation-multilevel.log; then exit 1; fi
+      - name: Test shared companion and NPC locomotion
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/shared_locomotion_test.gd 2>&1 | tee shared-locomotion.log
+          grep -q '^SHARED_LOCOMOTION_PASSED$' shared-locomotion.log
+          if grep -E "SCRIPT ERROR|Parse Error" shared-locomotion.log; then exit 1; fi
+      - name: Test server monster vision and pursuit
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 90s "$GODOT" --headless --script tests/monster_behavior_test.gd 2>&1 | tee monster-behavior.log
+          grep -q '^MONSTER_BEHAVIOR_PASSED$' monster-behavior.log
+          if grep -E "SCRIPT ERROR|Parse Error" monster-behavior.log; then exit 1; fi
       - name: Test async collision invalidation, diagnostics and input budgets
         timeout-minutes: 3
         run: |
@@ -216,6 +309,12 @@ jobs:
         run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6
       - name: Smoke-test real movement prediction with TCP delay and jitter
         run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6 --prediction-rtt-ms 50 --jitter-ms 5
+      - name: Run three-Hero squad network scenario
+        timeout-minutes: 3
+        run: python3 tests/run_network.py "$GODOT" --squads-only
+      - name: Test two-client monster animation on an independent world database
+        timeout-minutes: 3
+        run: python3 tests/run_network.py "$GODOT" --monsters-only
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Assert no automatic evidence images
@@ -459,54 +558,109 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
         with:
           retention-days: 1
-          name: EreliaAccountServer-Python
+          name: EreliaAccountServer-Dev-Python
           path: build/account-server/
           if-no-files-found: error
       - name: Export applications
         run: |
-          mkdir -p build/client build/server-windows build/server-linux build/content-studio
-          "$GODOT" --headless --export-release "Windows Client" build/client/Erelia.exe
+          set -euo pipefail
+          mkdir -p build/client build/client-linux build/server-windows build/server-linux build/content-studio build/content-studio-linux
+          "$GODOT" --headless --export-release "Windows Client" build/client/EreliaClient.exe
+          "$GODOT" --headless --export-release "Linux Client" build/client-linux/EreliaClient
           "$GODOT" --headless --export-release "Windows Server" build/server-windows/EreliaServer.exe
-          "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer.x86_64
-          "$GODOT" --headless --export-release "Windows Content Studio" build/content-studio/EreliaContentStudio.exe
-          test -s build/content-studio/EreliaContentStudio.exe
-          test -s build/client/Erelia.exe
-          test -s build/server-windows/EreliaServer.exe
-          test -s build/server-linux/EreliaServer.x86_64
+          "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer
+          "$GODOT" --headless --export-release "Windows Content Creator" build/content-studio/EreliaContentCreator.exe
+          "$GODOT" --headless --export-release "Linux Content Creator" build/content-studio-linux/EreliaContentCreator
+          workspace=$(mktemp -d)
+          trap 'rm -rf "$workspace"' EXIT
+          timeout 90s build/content-studio-linux/EreliaContentCreator --headless -- --studio-smoke-workspace="$workspace" 2>&1 | tee exported-studio.log
+          grep -q STUDIO_EXPORTED_SMOKE_PASSED exported-studio.log
+          if grep -E "SCRIPT ERROR|Parse Error" exported-studio.log; then exit 1; fi
       - name: Assemble and verify role-specific installed content
         run: |
           python3 tools/package_content.py
           python3 tests/check_content_packages.py "$GODOT"
       - name: Test packaged Linux server
-        run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer.x86_64" --headless
+        run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer" --headless
+      - name: Smoke test exported Linux client
+        run: |
+          set -euo pipefail
+          timeout 30s build/client-linux/EreliaClient --headless --quit-after 60 2>&1 | tee installed-client.log
+          if grep -E "SCRIPT ERROR|Parse Error|ERROR:" installed-client.log; then exit 1; fi
+      - name: Verify the six distribution inventories and platform archives
+        run: |
+          set -euo pipefail
+          python3 tests/distribution_test.py
+          python3 tools/verify_distribution.py build/client EreliaClient windows --archive build/dist/EreliaClient-Windows-x64.zip
+          python3 tools/verify_distribution.py build/client-linux EreliaClient linux --archive build/dist/EreliaClient-Linux-x64.tar.gz
+          python3 tools/verify_distribution.py build/server-windows EreliaServer windows --archive build/dist/EreliaServer-Windows-x64.zip
+          python3 tools/verify_distribution.py build/server-linux EreliaServer linux --archive build/dist/EreliaServer-Linux-x64.tar.gz
+          python3 tools/verify_distribution.py build/content-studio EreliaContentCreator windows --archive build/dist/EreliaContentCreator-Windows-x64.zip
+          python3 tools/verify_distribution.py build/content-studio-linux EreliaContentCreator linux --archive build/dist/EreliaContentCreator-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && github.head_ref == 'dev/windows-auth-installer') }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
-          name: Erelia-Windows-x64
-          path: build/client/
+          name: EreliaClient-Windows-x64
+          path: build/dist/EreliaClient-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && github.head_ref == 'dev/windows-auth-installer') }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
+        with:
+          retention-days: 7
+          name: EreliaClient-Linux-x64
+          path: build/dist/EreliaClient-Linux-x64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
           name: EreliaServer-Windows-x64
-          path: build/server-windows/
+          path: build/dist/EreliaServer-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
         with:
-          retention-days: 1
+          retention-days: 7
           name: EreliaServer-Linux-x64
-          path: build/server-linux/
+          path: build/dist/EreliaServer-Linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
         with:
-          retention-days: 1
-          name: EreliaContentStudio-Windows-x64
-          path: build/content-studio/
+          retention-days: 7
+          name: EreliaContentCreator-Windows-x64
+          path: build/dist/EreliaContentCreator-Windows-x64.zip
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
+        with:
+          retention-days: 7
+          name: EreliaContentCreator-Linux-x64
+          path: build/dist/EreliaContentCreator-Linux-x64.tar.gz
+          if-no-files-found: error
+  windows-installed-smoke:
+    name: Native Windows application smoke tests
+    needs: package
+    if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Erelia*-Windows-x64
+          path: archives
+          merge-multiple: true
+      - name: Extract the exact Windows distributions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($app in @('EreliaClient', 'EreliaServer', 'EreliaContentCreator')) {
+            Expand-Archive -LiteralPath "archives/$app-Windows-x64.zip" -DestinationPath "installed/$app"
+          }
+      - name: Run native executables and verify persisted workspace and database
+        run: python tests/native_distribution_smoke.py installed
   # Assembly and coastal tests also verify Studio/server generation parity.
   # Run them once here, not in the Studio catalog authoring harness.
   progression_layout:
@@ -562,7 +716,7 @@ jobs:
           if grep -E "SCRIPT ERROR|Parse Error" progression-layout.log; then exit 1; fi
   validate:
     # Preserve the original required check and fail if any independent job did not pass.
-    needs: [hosting, gameplay, portals, visuals, world_exports, package, progression_layout]
+    needs: [hosting, gameplay, portals, visuals, world_exports, package, progression_layout, studio-consolidation-evidence, creature-evidence, windows-installed-smoke]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -570,11 +724,23 @@ jobs:
       - name: Require every validation job to succeed
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
+          STUDIO_EVIDENCE_REQUIRED: ${{ github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation' }}
+          CREATURE_EVIDENCE_REQUIRED: ${{ github.event_name == 'pull_request' && github.head_ref == 'dev/ere-35-38-creatures' }}
+          WINDOWS_SMOKE_REQUIRED: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
         run: |
           python3 - <<'PY'
           import json, os
           results = json.loads(os.environ["JOB_RESULTS"])
-          failed = {name: job["result"] for name, job in results.items() if job["result"] != "success"}
+          conditional = {
+              "studio-consolidation-evidence": "STUDIO_EVIDENCE_REQUIRED",
+              "creature-evidence": "CREATURE_EVIDENCE_REQUIRED",
+              "windows-installed-smoke": "WINDOWS_SMOKE_REQUIRED",
+          }
+          failed = {}
+          for name, job in results.items():
+              expected = "skipped" if name in conditional and os.environ[conditional[name]] != "true" else "success"
+              if job["result"] != expected:
+                  failed[name] = job["result"]
           if failed:
               raise SystemExit(f"Validation incomplete: {failed}")
           print("All validation and packaging jobs passed.")

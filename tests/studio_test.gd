@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const Studio = preload("res://applications/content_studio/studio.gd")
 const ServerConfig = preload("res://shared/server_config.gd")
 const WorldConfig = preload("res://shared/world_config.gd")
@@ -17,12 +18,32 @@ func _run() -> void:
 	var workspace := OS.get_environment("TEST_STUDIO_ROOT")
 	studio._creating = true
 	studio._workspace_selected(workspace)
+	var behavior_editor := studio._behavior_editor
+	var behavior := Behavior.load_config(workspace)
+	if behavior.has("error") or not FileAccess.file_exists(workspace.path_join("behaviors/monster.json")):
+		_fail("create behavior workspace")
+		return
+	behavior.vision_distance = 15.0
+	behavior_editor.form.value = behavior.duplicate(true)
+	behavior_editor.asset_id.text = "monster"
+	behavior_editor.save()
+	if Behavior.load_config(workspace).vision_distance != 15.0:
+		_fail("behavior save and reload")
+		return
+	behavior.vision_distance = -1.0
+	behavior_editor.form.value = behavior.duplicate(true)
+	behavior_editor.asset_id.text = "monster"
+	behavior_editor.save()
+	if Behavior.load_config(workspace).vision_distance != 15.0:
+		_fail("invalid behavior overwrote valid configuration")
+		return
+	behavior_editor.open_workspace(workspace)
 	var editor := studio._world_editor
 	if editor._world_files.item_count != 4 or not FileAccess.file_exists(workspace.path_join("creatures/hero.gltf.txt")) or not FileAccess.file_exists(workspace.path_join("dungeons/citadel.json")) or not FileAccess.file_exists(workspace.path_join("prefabs/city-guild-hall-2.json")) or not FileAccess.file_exists(workspace.path_join("cities/default.json")) or studio._workspace.text != workspace:
 		_fail("create workspace")
 		return
 	var tabs := studio.find_child("Editors", true, false) as TabContainer
-	if tabs.get_tab_count() != 11 or tabs.get_tab_title(10) != "Creatures" or tabs.get_tab_title(8) != "Octotiles" or tabs.get_tab_title(9) != "Dungeon Definitions" or tabs.get_tab_title(7) != "Dungeon Rooms" or tabs.get_tab_title(0) != "Worlds":
+	if tabs.get_tab_count() != 15 or tabs.get_tab_title(10) != "Creatures" or tabs.get_tab_title(8) != "Octotiles" or tabs.get_tab_title(9) != "Dungeon Definitions" or tabs.get_tab_title(7) != "Dungeon Rooms" or tabs.get_tab_title(0) != "Worlds":
 		_fail("Worlds and asset tabs")
 		return
 	editor._load_world("world-4.json")
@@ -65,8 +86,13 @@ func _run() -> void:
 	editor._references["biomes"].text = "biomes/forest.json"
 	editor._prefabs.text = '{"biomes/forest.json":["prefabs/oak.json"]}'
 	editor._save_world()
+	if FileAccess.file_exists(workspace.path_join("worlds/greenhaven.json")):
+		_fail("missing prefab must be rejected")
+		return
+	editor._prefabs.text = '{"biomes/forest.json":["prefabs/tree.json"]}'
+	editor._save_world()
 	if editor._world_file != "greenhaven.json" or editor._world_dirty or editor._world.get("islands", {}).get("count") != 2:
-		_fail("save independent World")
+		_fail("save independent World: " + studio._status.text)
 		return
 	editor._city_interval.value = 2
 	editor._save_policy()

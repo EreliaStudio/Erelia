@@ -179,6 +179,40 @@ func _run() -> void:
 	if Prefab.validate(workspace, broken).is_empty():
 		_fail("invalid orientation")
 		return
+	# Bulk editing shares the sparse document and is one atomic undo step.
+	var baseline := editor.collect()
+	editor._palette.select(0)
+	editor._orientation.select(6)
+	for axis in range(3):
+		editor._brush_first[axis].value = 1
+		editor._brush_last[axis].value = 0
+	editor._apply_brush(false)
+	if editor._document.cells.size() != 10 or editor._document.cells[Vector3i.ONE].orientation != 6:
+		_fail("inclusive reversed brush corners")
+		return
+	editor._undo()
+	if editor.collect() != baseline:
+		_fail("single undo restores brush")
+		return
+	editor._redo()
+	editor._palette.select(editor._palette.item_count - 1)
+	editor._apply_brush(false)
+	if editor._document.cells[Vector3i.ONE].voxel != Prefab.AIR or editor._document.cells[Vector3i.ONE].orientation != 0:
+		_fail("volume carving")
+		return
+	editor._apply_brush(true)
+	if editor.collect() != baseline:
+		_fail("volume erasure preserves surrounding cells")
+		return
+	editor._undo()
+	if editor._document.cells[Vector3i.ONE].voxel != Prefab.AIR:
+		_fail("undo volume erasure")
+		return
+	editor._undo()
+	editor._undo()
+	if editor.collect() != baseline or editor._document.edit_volume(Vector3i.ZERO, Vector3i(-1, 0, 0), Prefab.AIR, 0, false).is_empty():
+		_fail("invalid volume leaves document unchanged")
+		return
 	# Round-trip a large volume exceeding both old authoring and JSON limits.
 	var maximum := Prefab.create("large-volume")
 	maximum["size"] = [128, 64, 128]
@@ -193,6 +227,10 @@ func _run() -> void:
 	editor.load_asset("large-volume.json")
 	if editor._document.size != Vector3i(128, 64, 128) or editor._document.cells.size() != 12000:
 		_fail("large editor load")
+		return
+	var large_before := editor._document.cells.size()
+	if editor._document.edit_volume(Vector3i.ZERO, Vector3i(127, 63, 127), Prefab.AIR, 0, false).is_empty() or editor._document.cells.size() != large_before:
+		_fail("oversized brush must not modify the document")
 		return
 	editor._size_fields[0].value = 256
 	editor._size_fields[1].value = 128

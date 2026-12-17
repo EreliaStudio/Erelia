@@ -40,9 +40,10 @@ def pack_paths(path):
 
 manifests = []
 for directory, exe, role in (
-    ("client", "Erelia.exe", "client"),
+    ("client", "EreliaClient.exe", "client"),
+    ("client-linux", "EreliaClient", "client"),
     ("server-windows", "EreliaServer.exe", "server"),
-    ("server-linux", "EreliaServer.x86_64", "server"),
+    ("server-linux", "EreliaServer", "server"),
 ):
     target = BUILD / directory
     config = json.loads((target / "config.json").read_text())
@@ -61,7 +62,7 @@ for directory, exe, role in (
         assert "creatures/hero.gltf.txt" in actual
         assert "creatures/hero.json" in actual
     else:
-        assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes", "dungeons", "rooms", "camps", "octotiles"} <= folders
+        assert {"shapes", "voxels", "servers", "worlds", "prefabs", "biomes", "dungeons", "rooms", "camps", "octotiles", "behaviors", "entities"} <= folders
         assert "textures" not in folders and "creatures" not in folders
     manifests.append(manifest)
     result = subprocess.run([sys.argv[1], "--headless", "--script", "tests/installed_content_test.gd",
@@ -70,21 +71,29 @@ for directory, exe, role in (
     assert result.returncode == 0 and "INSTALLED_CONTENT_PASSED" in result.stdout and "SCRIPT ERROR" not in result.stderr
 
 assert len({m["shared_revision"] for m in manifests}) == 1
-assert manifests[1] == manifests[2]
-server_bundle = BUILD / "client" / "server"
-for source in (BUILD / "server-windows").rglob("*"):
-    if source.is_file():
-        assert (server_bundle / source.relative_to(BUILD / "server-windows")).read_bytes() == source.read_bytes()
-studio = pack_paths(BUILD / "content-studio/EreliaContentStudio.exe")
-assert "content/worlds/world-1.json" in studio
-assert "content/worlds/world-4.json" in studio
-assert "content/dungeons/citadel.json" in studio
-assert "content/rooms/atrium.json" in studio
-assert "content/camps/default.json" in studio
-assert "content/octotiles/room-stone.json" in studio
-assert "content/voxels/grass-block.json" in studio
-assert "content/prefabs/cottage.json" in studio
-assert "content/biomes/forest.json" in studio
-assert "content/creatures/hero.gltf.txt" in studio
-assert "content/creatures/hero.json" in studio
+assert manifests[0] == manifests[1]
+assert manifests[2] == manifests[3]
+for client, server, name in (("client", "server-windows", "EreliaServer.exe"), ("client-linux", "server-linux", "EreliaServer")):
+    server_bundle = BUILD / client / "server"
+    assert (server_bundle / name).is_file()
+    inventory = {p.relative_to(server_bundle) for p in server_bundle.rglob("*") if p.is_file()}
+    expected = {p.relative_to(BUILD / server) for p in (BUILD / server).rglob("*") if p.is_file()}
+    assert inventory == expected
+    for source in expected:
+        assert (server_bundle / source).read_bytes() == (BUILD / server / source).read_bytes()
+for directory, exe in (("content-studio", "EreliaContentCreator.exe"), ("content-studio-linux", "EreliaContentCreator")):
+    studio = pack_paths(BUILD / directory / exe)
+    assert "content/worlds/world-1.json" in studio
+    assert "content/worlds/world-4.json" in studio
+    assert "content/dungeons/citadel.json" in studio
+    assert "content/rooms/atrium.json" in studio
+    assert "content/camps/default.json" in studio
+    assert "content/octotiles/room-stone.json" in studio
+    assert "content/voxels/grass-block.json" in studio
+    assert "content/prefabs/cottage.json" in studio
+    assert "content/biomes/forest.json" in studio
+    assert "content/creatures/hero.gltf.txt" in studio
+    assert "content/creatures/hero.json" in studio
+    assert "content/behaviors/monster.json" in studio
+    assert "content/entities/fixtures.json" in studio
 print("CONTENT_PACKAGES_PASSED")

@@ -6,10 +6,16 @@ on:
       - '!dev/**'
       - 'dev/windows-auth-installer'
   pull_request:
+  workflow_call:
+    inputs:
+      publish_packages:
+        description: Upload verified application archives for the release workflow
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       publish_packages:
-        description: Publish account server binaries (expires after one day)
+        description: Publish account server binaries (expires after seven days)
         type: boolean
         default: false
 permissions:
@@ -77,19 +83,25 @@ jobs:
           ../../../build/account-linux/EreliaAccountServer --config="$PWD/../config.example.json" &
           gateway_pid=$!
           python3 ../test_keycloak.py
+      - name: Verify both native distributions
+        working-directory: .
+        run: |
+          build/account-linux/EreliaAccountServer --help
+          python3 tools/verify_distribution.py build/account-windows EreliaAccountServer windows --archive build/dist/EreliaAccountServer-Windows-x64.zip
+          python3 tools/verify_distribution.py build/account-linux EreliaAccountServer linux --archive build/dist/EreliaAccountServer-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
           retention-days: 7
-          name: EreliaAccountServer-Windows-x64-Installer
-          path: build/account-windows/
+          name: EreliaAccountServer-Windows-x64
+          path: build/dist/EreliaAccountServer-Windows-x64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
-          retention-days: 1
+          retention-days: 7
           name: EreliaAccountServer-Linux-x64
-          path: build/account-linux/
+          path: build/dist/EreliaAccountServer-Linux-x64.tar.gz
           if-no-files-found: error
   windows_credentials:
     name: Windows remembered-session DPAPI

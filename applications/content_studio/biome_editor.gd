@@ -35,6 +35,7 @@ func _ready() -> void:
 	left.add_child(toolbar)
 	button(toolbar, "New", _new)
 	button(toolbar, "Save", save)
+	asset_actions(left)
 	files.custom_minimum_size.y = 58
 	files.item_selected.connect(_select)
 	left.add_child(files)

@@ -28,8 +28,10 @@ var _selected_cell := Vector3i.ZERO
 var _version := 2
 var _unit_reference := ""
 var _category := LineEdit.new()
-var _recipe := TextEdit.new()
-var _procedural := TextEdit.new()
+const Fields = preload("res://applications/content_studio/content_fields.gd")
+const Structured = preload("res://applications/content_studio/structured_json.gd")
+var _recipe := Structured.new()
+var _procedural := Structured.new()
 var _variant := SpinBox.new()
 var _preview := Preview.new()
 var _show_sockets := CheckBox.new()
@@ -115,11 +117,9 @@ func build_fields() -> void:
 	inspector.add_child(_category)
 	_category.text_changed.connect(func(_value: String) -> void: changed())
 	label(inspector, "Composite recipe: slots with id, at, optional, candidates (room and rotations), exclusive_group. Leave empty for a fixed room.")
-	_recipe.custom_minimum_size.y = 140
 	inspector.add_child(_recipe)
 	_recipe.text_changed.connect(changed)
 	label(inspector, "Optional procedural bounds: min_cells, max_cells, min_levels, max_levels")
-	_procedural.custom_minimum_size.y = 75
 	inspector.add_child(_procedural)
 	_procedural.text_changed.connect(changed)
 	label(inspector, "Resolved room variant / procedural seed")
@@ -143,6 +143,13 @@ func validate(candidate: Dictionary) -> String:
 
 
 func render_fields() -> void:
+	var axis := Fields.integer(0, -64, 64)
+	var slot := Fields.object({"id": Fields.text("slot"), "at": Fields.tuple([axis, axis, axis], [0, 0, 0], ["X", "Y", "Z"]),
+		"optional": Fields.toggle(false), "exclusive_group": Fields.text(),
+		"candidates": Fields.array(Fields.object({"room": Fields.ref(["rooms"]), "rotations": Fields.array(Fields.choices([0, 1, 2, 3], 0), [0], 4)}))})
+	_recipe.configure(workspace, Fields.object({"slots": Fields.array(slot, [], 16)}, {"slots": []}), true)
+	_procedural.configure(workspace, Fields.object({"min_cells": Fields.integer(1, 1, 32), "max_cells": Fields.integer(2, 1, 32),
+		"min_levels": Fields.integer(1, 1, 4), "max_levels": Fields.integer(1, 1, 4)}, {"min_cells": 1, "max_cells": 2}), true)
 	_category.text = data.get("category", "")
 	_recipe.text = JSON.stringify(data.composite, "  ") if data.has("composite") else ""
 	_procedural.text = JSON.stringify(data.procedural, "  ") if data.has("procedural") else ""

@@ -1,5 +1,6 @@
 extends HBoxContainer
 const Creature = preload("res://shared/entities/creature_view.gd")
+const References = preload("res://applications/content_studio/asset_references.gd")
 const JsonFile = preload("res://shared/content_json.gd")
 
 var _root := ""
@@ -18,8 +19,11 @@ var _message := Label.new()
 var _dialog := FileDialog.new()
 var _id := LineEdit.new()
 var _socket := LineEdit.new()
+var _socket_list := OptionButton.new()
+var _asset_list := OptionButton.new()
 var _asset := LineEdit.new()
 var _updating := false
+var _loaded_id := ""
 
 
 func _ready() -> void:
@@ -33,10 +37,14 @@ func _ready() -> void:
 	scroll.add_child(controls)
 	_id.placeholder_text = "Creature ID"
 	controls.add_child(_id)
+	_id.text_changed.connect(func(_value: String) -> void: _dirty = true)
 	controls.add_child(_files)
 	_files.item_selected.connect(_load_selected)
 	_button(controls, "Import GLB / glTF", func() -> void: _import_accessory = false; _dialog.popup_centered_ratio(0.7))
-	_button(controls, "Save creature", _save)
+	_button(controls, "Save creature / Save as", _save)
+	_button(controls, "Copy creature", duplicate_creature)
+	_button(controls, "Rename creature", _request_creature_rename)
+	_button(controls, "Delete creature", _request_creature_delete)
 	_button(controls, "Discard edits", func() -> void: open_workspace(_root.get_base_dir()))
 	controls.add_child(_parts)
 	_parts.item_selected.connect(_select_part)
@@ -50,9 +58,17 @@ func _ready() -> void:
 		spin.value_changed.connect(_resize)
 		controls.add_child(spin)
 		_scale.append(spin)
+	_socket_list.add_item("Select an existing socket")
+	_socket_list.item_selected.connect(_select_socket)
+	controls.add_child(_socket_list)
 	_socket.placeholder_text = "Socket ID"
 	controls.add_child(_socket)
-	_button(controls, "Define socket on selected node", _define_socket)
+	_button(controls, "Define / rebind socket on selected node", _define_socket)
+	_button(controls, "Delete socket and attachment", _delete_socket)
+	_asset_list.item_selected.connect(func(index: int) -> void:
+		if index > 0:
+			_asset.text = _asset_list.get_item_text(index))
+	controls.add_child(_asset_list)
 	_asset.placeholder_text = "Accessory GLB filename"
 	controls.add_child(_asset)
 	_button(controls, "Import accessory", func() -> void: _import_accessory = true; _dialog.popup_centered_ratio(0.7))
@@ -61,6 +77,8 @@ func _ready() -> void:
 		if _creature != null:
 			_creature.clear_attachment(_socket.text)
 			_definition.get("attachments", {}).erase(_socket.text)
+			_asset.text = ""
+			_asset_list.select(0)
 			_dirty = true)
 	for state in Creature.STATES:
 		_animations.add_item(state)
@@ -123,7 +141,12 @@ func open_workspace(path: String) -> void:
 		_creature.queue_free()
 		_creature = null
 	_definition.clear()
+	_loaded_id = ""
 	_parts.clear()
+	_socket.text = ""
+	_asset.text = ""
+	_refresh_socket_choices()
+	_refresh_asset_choices()
 	_files.clear()
 	for filename in DirAccess.get_files_at(_root):
 		if filename.ends_with(".json"):
@@ -136,9 +159,13 @@ func open_workspace(path: String) -> void:
 
 func _load_selected(index: int) -> void:
 	if _dirty:
+		for i in range(_files.item_count):
+			if _files.get_item_text(i) == _loaded_id:
+				_files.select(i)
 		_message.text = "Save your edits before switching creatures."
 		return
 	_id.text = _files.get_item_text(index)
+	_loaded_id = _id.text
 	_definition = Creature.load_definition(_root, _id.text)
 	_preview()
 
@@ -164,6 +191,10 @@ func _preview() -> void:
 	for clip in next.player.get_animation_list():
 		_clip_names.add_item(clip)
 	_select_clip(_animations.selected)
+	if _animations.selected >= 0:
+		next.play_state(Creature.STATES[_animations.selected])
+	_refresh_socket_choices()
+	_refresh_asset_choices()
 	_message.text = "Preview ready."
 
 
@@ -191,6 +222,7 @@ func _import(path: String) -> void:
 			return
 		candidate.free()
 		_asset.text = path.get_file()
+		_refresh_asset_choices()
 		_message.text = "Accessory imported. Select a socket to assign it."
 		return
 	var imported := Creature.default_definition()
@@ -204,6 +236,7 @@ func _import(path: String) -> void:
 		_message.text = error
 		return
 	_definition = imported
+	_loaded_id = ""
 	_id.text = path.get_file().get_basename().to_lower()
 	_dirty = true
 	_preview()
@@ -233,9 +266,69 @@ func _define_socket() -> void:
 		_message.text = "Select a node and provide a valid socket ID."
 		return
 	var path := _parts.get_item_text(_parts.selected)
+	if not _creature.define_socket(_socket.text, path):
+		_message.text = "Invalid socket or part."
+		return
 	_definition["sockets"][_socket.text] = path
-	_creature.sockets[_socket.text] = _creature.parts[path]
 	_dirty = true
+	_refresh_socket_choices()
+	_message.text = "Socket bound to " + path
+
+
+func _refresh_socket_choices() -> void:
+	_socket_list.clear()
+	_socket_list.add_item("Select an existing socket")
+	var ids: Array = _definition.get("sockets", {}).keys()
+	ids.sort()
+	for id in ids:
+		_socket_list.add_item(id)
+		if id == _socket.text:
+			_socket_list.select(_socket_list.item_count - 1)
+
+
+func _refresh_asset_choices() -> void:
+	_asset_list.clear()
+	_asset_list.add_item("Select an imported accessory")
+	var filenames: Dictionary = {}
+	for file in DirAccess.get_files_at(_root):
+		var filename := file.trim_suffix(".txt") if file.ends_with(".gltf.txt") else file
+		if filename.get_extension().to_lower() in ["glb", "gltf"]:
+			filenames[filename] = true
+	var sorted: Array = filenames.keys()
+	sorted.sort()
+	for filename in sorted:
+		_asset_list.add_item(filename)
+		if filename == _asset.text:
+			_asset_list.select(_asset_list.item_count - 1)
+
+
+func _select_socket(index: int) -> void:
+	if index <= 0 or index >= _socket_list.item_count:
+		return
+	_socket.text = _socket_list.get_item_text(index)
+	var path: String = _definition.sockets[_socket.text]
+	for i in range(_parts.item_count):
+		if _parts.get_item_text(i) == path:
+			_parts.select(i)
+			_select_part(i)
+			break
+	_asset.text = _definition.get("attachments", {}).get(_socket.text, "")
+	_refresh_asset_choices()
+
+
+func _delete_socket() -> void:
+	if _creature == null or not _definition.get("sockets", {}).has(_socket.text):
+		_message.text = "Select a defined socket."
+		return
+	_creature.remove_socket(_socket.text)
+	_definition.sockets.erase(_socket.text)
+	_definition.get("attachments", {}).erase(_socket.text)
+	_socket.text = ""
+	_asset.text = ""
+	_dirty = true
+	_refresh_socket_choices()
+	_refresh_asset_choices()
+	_message.text = "Socket and attachment removed; model files retained."
 
 
 func _attach() -> void:
@@ -247,6 +340,7 @@ func _attach() -> void:
 				_definition["attachments"] = {}
 			_definition["attachments"][_socket.text] = _asset.text
 			_dirty = true
+			_refresh_asset_choices()
 
 
 func _select_clip(index: int) -> void:
@@ -274,6 +368,9 @@ func _save() -> void:
 	if _root.begins_with("res://") or not JsonFile.valid_id(_id.text):
 		_message.text = "Writable workspace and valid ID required."
 		return
+	if _id.text != _loaded_id and FileAccess.file_exists(_root.path_join(_id.text + ".json")):
+		_message.text = "Creature ID already exists. Choose a new ID or open the saved creature."
+		return
 	var validation := Creature.new()
 	_scene.add_child(validation)
 	var error := validation.configure(_root, _definition, false)
@@ -283,6 +380,7 @@ func _save() -> void:
 	_message.text = "Saved." if error.is_empty() else error
 	if error.is_empty():
 		_dirty = false
+		_loaded_id = _id.text
 		var found := false
 		for i in range(_files.item_count):
 			if _files.get_item_text(i) == _id.text:
@@ -292,3 +390,89 @@ func _save() -> void:
 		if not found:
 			_files.add_item(_id.text)
 			_files.select(_files.item_count - 1)
+
+func duplicate_creature() -> void:
+	if _root.begins_with("res://") or _loaded_id.is_empty() or _dirty:
+		_message.text = "Save the selected creature in a writable workspace first."
+		return
+	var base := _loaded_id.substr(0, 17)
+	var id := base + "-copy"
+	var suffix := 2
+	while FileAccess.file_exists(_root.path_join(id + ".json")):
+		id = base + "-" + str(suffix)
+		suffix += 1
+	_id.text = id
+	_loaded_id = ""
+	_dirty = true
+	_message.text = "Copy draft — choose an ID and save."
+
+
+func _creature_removal_error() -> String:
+	if _root.begins_with("res://") or _loaded_id.is_empty() or _dirty:
+		return "Save the selected creature in a writable workspace first."
+	return References.removal_error(_root.get_base_dir(), "creatures/" + _loaded_id + ".json")
+
+
+func _request_creature_delete() -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.dialog_text = "Delete unreferenced creature " + _loaded_id + "? Shared model files will be retained."
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		delete_creature()
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func delete_creature() -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	if DirAccess.remove_absolute(_root.path_join(_loaded_id + ".json")) != OK:
+		_message.text = "Cannot delete creature."
+		return
+	open_workspace(_root.get_base_dir())
+	_message.text = "Creature deleted."
+
+
+func _request_creature_rename() -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Rename unreferenced creature"
+	var field := LineEdit.new()
+	field.text = _loaded_id
+	dialog.add_child(field)
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		rename_creature(field.text)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(350, 110))
+
+
+func rename_creature(id: String) -> void:
+	var error := _creature_removal_error()
+	if not error.is_empty():
+		_message.text = error
+		return
+	if not JsonFile.valid_id(id) or FileAccess.file_exists(_root.path_join(id + ".json")):
+		_message.text = "Invalid or occupied creature ID."
+		return
+	if DirAccess.rename_absolute(_root.path_join(_loaded_id + ".json"), _root.path_join(id + ".json")) != OK:
+		_message.text = "Cannot rename creature."
+		return
+	open_workspace(_root.get_base_dir())
+	for i in range(_files.item_count):
+		if _files.get_item_text(i) == id:
+			_files.select(i)
+			_load_selected(i)
+			break
+	_message.text = "Creature renamed."

@@ -68,7 +68,17 @@ func configure(root: String, config: Dictionary, world_seed: String, catalog: Di
 	if references.size() > 1:
 		# Compose the authored roots under a transient root, using the first
 		# root as the base and the others as coherent local alternatives.
-		base["id"] = "world-composition-" + str(config["id"]).sha256_text().substr(0, 20)
+		# The transient root must obey the same 24-character ID contract
+		# and must not shadow any authored biome in the resolved graph.
+		var transient := ""
+		for attempt in range(256):
+			var candidate := "world-" + JSON.stringify([config["id"], attempt]).sha256_text().substr(0, 18)
+			if not FileAccess.file_exists(root.path_join("biomes/" + candidate + ".json")):
+				transient = candidate
+				break
+		if transient.is_empty():
+			return "Cannot allocate a transient World biome ID."
+		base["id"] = transient
 		var children: Array = base.get("sub_biomes", [])
 		for i in range(1, references.size()):
 			var exists := false

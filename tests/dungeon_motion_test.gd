@@ -28,14 +28,28 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	_catalog = Chunk.catalog(ROOT)
-	var error := _geometry.configure(ROOT, _catalog["references"])
+	var workspace := OS.get_environment("TEST_STUDIO_ROOT") if "--studio-authored" in OS.get_cmdline_user_args() else ""
+	var content_root := ROOT if workspace.is_empty() else workspace
+	_catalog = Chunk.catalog(content_root)
+	if _catalog.has("error"):
+		_fail(str(_catalog.error))
+		return
+	var error := _geometry.configure(content_root, _catalog["references"])
 	if not error.is_empty():
 		_fail(error)
 		return
 	_store.geometry = _geometry
 	_store.terrain.dimensions = Vector3i(256, 128, 256)
 	_store.terrain.flat = true
+	if "--studio-authored" in OS.get_cmdline_user_args():
+		if workspace.is_empty() or not await _generated("dungeons/evidence-dungeon.json", "composite-5", workspace, false):
+			_fail("Studio-authored dungeon physical routes")
+			return
+		_motion.close()
+		_store.shutdown()
+		print("STUDIO_AUTHORED_DUNGEON_MOTION_PASSED")
+		quit()
+		return
 	for direction: Vector2i in DIRECTIONS:
 		if not await _stairs(direction):
 			_fail("stair ascent/descent: " + str(direction))
@@ -317,12 +331,12 @@ func _routes(start: Vector3i, site: Dictionary) -> Dictionary:
 	return previous
 
 
-func _generated(reference: String, seed: String) -> bool:
-	var composer := Composer.new(ROOT)
+func _generated(reference: String, seed: String, content_root: String = ROOT, append_reference: bool = true) -> bool:
+	var composer := Composer.new(content_root)
 	var kit := composer.dungeon(reference)
 	if kit.has("error"):
 		return false
-	var plan := Dungeon.new().plan(kit, seed + ":" + reference)
+	var plan := Dungeon.new().plan(kit, seed + ":" + reference if append_reference else seed)
 	if plan.has("error"):
 		print(plan)
 		return false

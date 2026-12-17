@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "hero": {"model_id": "hero", "display_name": "Hero"},
+  "npc": {"model_id": "npc", "display_name": "Npc"},
+  "monster": {"model_id": "monster", "display_name": "Monster"},
+  "monster_behavior": "behaviors/monster.json",
+  "monster_profile": {"radius": 0.26, "height": 1.8, "step_height": 1.0, "floor_normal": 0.6427876}
+}

@@ -14,10 +14,12 @@ import urllib.request
 godot = sys.argv[1]
 visual = "--visual" in sys.argv[2:]
 creatures_only = "--creatures-only" in sys.argv[2:]
+squads_only = "--squads-only" in sys.argv[2:] or "--monsters-only" in sys.argv[2:]
+monsters_only = "--monsters-only" in sys.argv[2:]
 town_only = "--town-only" in sys.argv[2:]
 hosting_only = "--hosting-only" in sys.argv[2:]
 portal_only = "--portal-only" in sys.argv[2:]
-server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only", "--creatures-only")] or [godot, "--headless", "--", "--server"]
+server_command = [arg for arg in sys.argv[2:] if arg not in ("--visual", "--town-only", "--hosting-only", "--portal-only", "--creatures-only", "--squads-only", "--monsters-only")] or [godot, "--headless", "--", "--server"]
 root = pathlib.Path(__file__).resolve().parents[1]
 account_script = root / "applications/account_server/account_server.py"
 password = "Test fixture password 2026"
@@ -38,9 +40,10 @@ def wait_for(process, path, marker, seconds=20):
 def check_script(script, marker, env, graphical=False):
     command = [godot] + ([] if graphical else ["--headless"]) + ["--script", script]
     if graphical:
-        if town_only or portal_only:
+        if town_only or portal_only or monsters_only:
             command[1:1] = ["--max-fps", "30", "--audio-driver", "Dummy"]
-        command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
+        if not os.environ.get("DISPLAY"):
+            command = ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24"] + command
     timeout = 90
     if script == "tests/world_network_test.gd":
         timeout = 600
@@ -104,11 +107,13 @@ with tempfile.TemporaryDirectory() as temp:
     packaged = pathlib.Path(server_command[0]).resolve() != pathlib.Path(godot).resolve()
     if not packaged:
         env["ERELIA_SERVER_CONFIG"] = "res://content/servers/official.json"
-    if portal_only:
+    if portal_only or squads_only:
         flat_path = temp / "portal-worlds.json"
         flat_path.write_text(json.dumps([{"id": "world-1", "name": "Portal origin"},
                                         {"id": "world-2", "name": "Portal destination"}]))
         env["ERELIA_SERVER_CONFIG"] = str(flat_path)
+    if squads_only:
+        env["ERELIA_ENABLE_SQUADS"] = "1"
     server_envs = {}
     server_commands = {}
 
@@ -133,7 +138,7 @@ with tempfile.TemporaryDirectory() as temp:
         env["TEST_SERVER_A"] = a["server_id"]
         env["TEST_SERVER_B"] = b["server_id"]
         authority = start(account_cmd + ["serve"], "account", "ACCOUNT_READY")
-        for index in range(3):
+        for index in range(5 if squads_only else 3):
             data = {"email": f"player{index}@example.test", "password": password}
             registered = post("/register", data)
             env[f"TEST_SESSION_{index}"] = registered["session"]
@@ -166,10 +171,10 @@ with tempfile.TemporaryDirectory() as temp:
         post("/ticket", {"server_id": a["server_id"]}, revoked, 401)
         post("/redeem", dict(redeem, ticket=unused), a["server_secret"], 403)
         with sqlite3.connect(db) as conn:
-            assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 3
+            assert conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == (5 if squads_only else 3)
             assert conn.execute("SELECT COUNT(*) FROM accounts WHERE password=?", (password,)).fetchone()[0] == 0
         print("ACCOUNT_API_TESTS_PASSED")
-        if not visual and not town_only and not portal_only:
+        if not visual and not town_only and not portal_only and not squads_only:
             # No provisioning or server credential is used for this instance.
             direct_env = dict(env, ERELIA_SERVER_ID="direct-fixture",
                               ERELIA_WORLD_STATE=str(temp / "direct-state.sqlite3"),
@@ -223,6 +228,14 @@ with tempfile.TemporaryDirectory() as temp:
             server = start(command, "game-" + key, "SERVER_READY", server_env)
             if key == "A":
                 server_a = server
+        if monsters_only:
+            check_script("tests/monster_network_test.gd", "MONSTER_NETWORK_PASSED", env, graphical=visual)
+            sys.exit(0)
+        if squads_only:
+            check_script("tests/squad_network_test.gd", "SQUAD_NETWORK_TEST_PASSED", env, graphical=visual)
+            check_script("tests/party_registry_test.gd", "PARTY_REGISTRY_PASSED", env)
+            check_script("tests/party_network_test.gd", "PARTY_NETWORK_PASSED", env)
+            sys.exit(0)
         if hosting_only and not visual:
             check_script("tests/visual_test.gd", "VISUAL_TEST_PASSED", env)
             sys.exit(0)
