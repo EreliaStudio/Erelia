@@ -59,8 +59,8 @@ func _spawn(kind: String, at: Vector3, profile: Profile = null) -> Entity:
 	return registry.spawn(Definition.new(kind, kind, kind, kind.capitalize()), "world", at, "", store, -1, profile)
 
 
-func _hero(owner: String, at: Vector3) -> Entity:
-	var hero := registry.spawn(Definition.new("hero", Definition.HERO, "hero", "Hero"), "world", at, owner, store)
+func _hero(owner: String, at: Vector3, slot: int = 0) -> Entity:
+	var hero := registry.spawn(Definition.new("hero", Definition.HERO, "hero", "Hero"), "world", at, owner, store, slot)
 	if hero == null:
 		return null
 	hero.motion.attach(store.physics.space)
@@ -99,6 +99,10 @@ func _run() -> void:
 	for z in range(11):
 		for y in range(1, 4):
 			_put(8, y, z)
+	# A second physical floor above the origin, with ample head clearance.
+	for x in range(4, 7):
+		for z in range(4, 7):
+			_put(x, 4, z)
 	_publish()
 	await physics_frame
 	await physics_frame
@@ -145,7 +149,7 @@ func _run() -> void:
 		_finish("chase failed %s state %s" % [monster.position, controller.state])
 		return
 	# A second visible Hero may be closer, but must not steal a retained target.
-	var rival := _hero("rival", monster.position + Vector3(0.1, 0.04, 0.75))
+	var rival := _hero("visible", monster.position + Vector3(0.1, 0.04, 0.75), 1)
 	if rival == null:
 		_finish("rival placement")
 		return
@@ -170,5 +174,74 @@ func _run() -> void:
 			break
 	if monster.position.distance_to(home) > 0.7 or controller.decisions > 45:
 		_finish("home return or decision budget")
+		return
+	# Fresh state at supported home: a target on an upper floor must be
+	# rejected by collision even with a full spherical field of view.
+	controller.close()
+	config.vision_angle = 360.0
+	controller = Monster.new(monster, store, nav, config)
+	var upper := _hero("upper", Vector3(5.5, 5.04, 5.5))
+	if upper == null or controller.can_see(upper):
+		_finish("stacked floor visibility")
+		return
+	controller.close()
+	config.vision_angle = 120.0
+	controller = Monster.new(monster, store, nav, config)
+	monster.facing = 0.0
+	hero.world_id = "world"
+	hero.motion.place(Vector3(5.5, 1.04, 9.5))
+	heroes = [hero]
+	for i in range(48):
+		await _next()
+		controller.step(heroes, tick)
+		if controller.state == Monster.State.CHASE:
+			break
+	if controller.state != Monster.State.CHASE:
+		_finish("second acquisition")
+		return
+	var remembered := controller.last_seen
+	# Fixture relocation represents the target leaving the cone; the
+	# monster itself is never repositioned by the test.
+	if not hero.motion.place(Vector3(5.5, 1.04, 2.5)):
+		_finish("loss fixture placement")
+		return
+	var searched := false
+	var returned := false
+	for i in range(180):
+		await _next()
+		controller.step(heroes, tick)
+		if controller.last_seen != remembered:
+			_finish("hidden target leaked live coordinates")
+			return
+		searched = searched or controller.state == Monster.State.SEARCH_LAST_SEEN
+		returned = returned or controller.state == Monster.State.RETURN_HOME
+		if searched and returned:
+			break
+	if not searched or not returned:
+		_finish("last-seen expiry transition")
+		return
+	controller.close()
+	# Patrol on a fresh controller with a nearby Hero outside its vision.
+	config.vision_distance = 1.0
+	config.patrol_offsets = [[2, 0, 0]]
+	controller = Monster.new(monster, store, nav, config)
+	var patrol_origin := monster.position
+	var blocker := _spawn(Definition.NPC, patrol_origin + Vector3(0.9, 0.04, 0))
+	if blocker == null:
+		_finish("avoidance fixture")
+		return
+	var neighbors: Array[Entity] = [blocker]
+	var lateral := 0.0
+	for i in range(240):
+		await _next()
+		controller.step(heroes, tick, neighbors)
+		lateral = maxf(lateral, absf(monster.position.z - patrol_origin.z))
+		if monster.position.distance_to(blocker.position) < 0.45:
+			_finish("soft avoidance allowed overlap")
+			return
+		if monster.position.x - patrol_origin.x > 1.3:
+			break
+	if controller.state != Monster.State.PATROL or monster.position.x - patrol_origin.x <= 1.3 or lateral < 0.35:
+		_finish("patrol did not walk")
 		return
 	_finish()

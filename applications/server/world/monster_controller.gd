@@ -157,6 +157,8 @@ func step(heroes: Array[Entity], tick: int, neighbors: Array[Entity] = []) -> vo
 	if _motor.status == "blocked":
 		if _blocked_since < 0:
 			_blocked_since = tick
+	elif _motor.status == "moving":
+		_blocked_since = -1
 	elif _motor.status == "arrived":
 		_blocked_since = -1
 		if state == State.RETURN_HOME:

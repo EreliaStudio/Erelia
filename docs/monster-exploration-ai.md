@@ -68,3 +68,12 @@ no completed graph searches. See `monster-load-smoke-evidence.json`.
 This is not representative many-monster qualification. ERE-57 still
 requires generated terrain, distributed actors, multiple monsters,
 matched baseline, RTT/jitter and endurance.
+
+Second smoke after removing per-neighbor/per-LOS profile allocations:
+59.904 Hz minimum, 9.370 ms worst work p99, zero tick-work overruns,
+53.499 ms worst tick gap. The short smoke met its nominal timing
+threshold, but the first sample did not and no graph searches completed.
+This is not a stable capacity guarantee. Raw data retains both runs.
+The expanded focused fixture also passes actual stacked-floor occlusion,
+loss of sight (an unchanged remembered coordinate), search expiry, patrol,
+and a terrain-certified sidestep around a stationary NPC, under 4.5.1.
