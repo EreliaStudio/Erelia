@@ -547,6 +547,8 @@ func _gate_walk(stream: Stream, session: Session, observer: Observer, store: Sto
 func _round_trips(stream: Stream, worlds: Registry, sites: Array) -> bool:
 	var session := Session.new(WebSocketPeer.new())
 	session.account_id = "test"
+	# Direct fixture bypasses authentication; model the authenticated session.
+	session.opened = true
 	var send := func(_session: RefCounted, _message: Dictionary) -> void: pass
 	var world := worlds.world("world-1")
 	var preparation := await stream.prepare(world, worlds, self)

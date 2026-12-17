@@ -7,6 +7,8 @@ const View = preload("res://applications/client/exploration_view.gd")
 const Store = preload("res://applications/server/world/chunk_store.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
 const Observer = preload("res://applications/server/world/exploration_observer.gd")
+const EntityRegistry = preload("res://applications/server/world/entity_registry.gd")
+const EntityDefinition = preload("res://shared/entities/entity_definition.gd")
 const Registry = preload("res://applications/server/world/world_registry.gd")
 const Config = preload("res://shared/world_config.gd")
 
@@ -175,7 +177,9 @@ static func _stream(tree: SceneTree, view: View, code: int) -> bool:
 static func _interest() -> bool:
 	var store := Store.new()
 	store.terrain.dimensions = Vector3i(256, 96, 256)
-	var observer := Observer.new()
+	var entities := EntityRegistry.new()
+	var entity := entities.spawn(EntityDefinition.new("hero", EntityDefinition.HERO, "hero", "Hero"), "test", Vector3.ZERO, "test-account", store)
+	var observer := Observer.new(entity)
 	observer.motion.position = Vector3(128, 48, 128)
 	observer.interest(store)
 	observer.sent = observer.wanted.duplicate()
@@ -196,7 +200,9 @@ static func _interest() -> bool:
 		if int(observer.wanted[coordinate]) < last:
 			return false
 		last = int(observer.wanted[coordinate])
-	return observer.ordered_interest.size() == 75 and observer.ordered_interest[0] == Vector3i.ZERO
+	var valid := observer.ordered_interest.size() == 75 and observer.ordered_interest[0] == Vector3i.ZERO
+	entities.close()
+	return valid
 
 
 static func _retirement(tree: SceneTree) -> bool:
