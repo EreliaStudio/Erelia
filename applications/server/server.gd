@@ -84,6 +84,8 @@ func start(port: int, address: String, local_id: String = "", local_state: Strin
 	_router.register("command.execute", _commands.execute)
 	_router.register("exploration.enter", _enter_exploration)
 	_router.register("exploration.input", _exploration_input)
+	_router.register("squad.select", _select_hero)
+	_router.register("squad.mode", _hero_mode)
 	_router.register("city.open", _city_open)
 	_router.register("site.interact", _site_interact)
 	_router.register("city.build", _city_build)
@@ -210,6 +212,22 @@ func _exploration_input(account_id: String, id: String, params: Dictionary) -> D
 	if session == null:
 		return Protocol.failure(id, "disconnected", "Session unavailable.")
 	var error := _exploration.input(session, params)
+	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _select_hero(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var error := _exploration.select_hero(session, params)
+	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
+
+
+func _hero_mode(account_id: String, id: String, params: Dictionary) -> Dictionary:
+	var session := _session_for(account_id)
+	if session == null:
+		return Protocol.failure(id, "disconnected", "Session unavailable.")
+	var error := _exploration.set_hero_mode(session, params)
 	return Protocol.response(id, {}) if error.is_empty() else Protocol.failure(id, error, error.replace("_", " "))
 
 

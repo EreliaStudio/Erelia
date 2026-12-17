@@ -18,7 +18,11 @@ var position: Vector3:
 	get:
 		return controlled.position
 var direction := Vector2.ZERO
-var animation_speed := 0.0
+var animation_speed: float:
+	get:
+		return controlled.animation_speed
+	set(value):
+		controlled.animation_speed = value
 var jump := false
 var last_input := 0
 var epoch := ""
@@ -31,7 +35,11 @@ var ready: bool:
 		return controlled.ready
 	set(value):
 		controlled.ready = value
-var recover_after_edit := false
+var recover_after_edit: bool:
+	get:
+		return controlled.recover_after_edit
+	set(value):
+		controlled.recover_after_edit = value
 var portal_pending := false
 var wanted: Dictionary = {}
 var sent: Dictionary = {}
@@ -45,7 +53,11 @@ var snapshot_at := 0
 var _interest_center: Variant = null
 var _interest_radius := Vector3i.ZERO
 var _interest_limit := Vector3i.ZERO
-var last_safe: Variant
+var last_safe: Variant:
+	get:
+		return controlled.last_safe
+	set(value):
+		controlled.last_safe = value
 var _spawn_position := Vector3.ZERO
 var _restoring := false
 var _spawn_columns: Array[Vector2i] = []
@@ -55,6 +67,26 @@ const SPAWN_COLUMNS_PER_TICK := 3
 
 func _init(entity: Entity) -> void:
 	controlled = entity
+
+
+# The owning stream must verify the target still belongs to the same live
+# registry/squad before calling this. Unlike reset(), a control change
+# preserves both entities' positions, body RIDs and physical state.
+func bind_controlled(entity: Entity) -> String:
+	if portal_pending or entity == null or not entity.ready or entity.motion == null \
+			or entity.owner_account_id.is_empty() or entity.owner_account_id != controlled.owner_account_id \
+			or entity.world_id != controlled.world_id:
+		return "invalid_control_target"
+	if entity == controlled:
+		return ""
+	controlled = entity
+	reset_inputs()
+	# Previous unsequenced movement must not bypass the new control epoch.
+	sequenced = true
+	last_snapshot.clear()
+	snapshot_at = 0
+	_interest_center = null
+	return ""
 
 
 func reset(id: String, spawn: Vector3, store: Store, saved: Variant = null) -> void:
