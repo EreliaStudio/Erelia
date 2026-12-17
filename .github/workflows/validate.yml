@@ -446,16 +446,16 @@ jobs:
       - name: Test packaged Linux server
         run: python3 tests/run_network.py "$GODOT" "$PWD/build/server-linux/EreliaServer.x86_64" --headless
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && github.head_ref == 'dev/windows-auth-installer') }}
         with:
-          retention-days: 1
+          retention-days: 7
           name: Erelia-Windows-x64
           path: build/client/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_packages == true }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'pull_request' && github.head_ref == 'dev/windows-auth-installer') }}
         with:
-          retention-days: 1
+          retention-days: 7
           name: EreliaServer-Windows-x64
           path: build/server-windows/
           if-no-files-found: error

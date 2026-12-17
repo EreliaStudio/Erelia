@@ -17,6 +17,7 @@ var _account_id := ""
 var _servers: Array[String] = []
 var _saves: Array[Dictionary] = []
 var _busy := false
+var _remember_login: CheckBox
 var _oidc := OIDC.new()
 var _hosting := Hosting.new()
 var _history := History.new()
@@ -26,6 +27,14 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	get_tree().auto_accept_quit = false
 	_show_login()
+	_busy = true
+	_status.text = "Checking for a remembered session..."
+	var identity := await _oidc.restore(self)
+	_busy = false
+	if not identity.has("error"):
+		_accept_identity(identity, _oidc.access_token)
+	else:
+		_show_login("" if identity.get("error") == "no_saved_session" else _error(identity))
 
 
 func _process(_delta: float) -> void:
@@ -93,6 +102,10 @@ func _field(title: String, placeholder: String) -> LineEdit:
 func _show_login(message: String = "") -> void:
 	_new_page("ERELIA")
 	_status.text = message if not message.is_empty() else "Sign in with your Erelia account to play."
+	_remember_login = CheckBox.new()
+	_remember_login.text = "Keep me signed in on this device"
+	_remember_login.disabled = not OIDC.Remembered.supported()
+	_page.add_child(_remember_login)
 	_button(_page, "Sign in / Register", _authenticate)
 	_button(_page, "Cancel login", _oidc.cancel)
 	_button(_page, "Quit", _quit)
@@ -103,7 +116,7 @@ func _authenticate() -> void:
 		return
 	_busy = true
 	_status.text = "Complete sign-in or registration in your browser."
-	var identity := await _oidc.sign_in(self)
+	var identity := await _oidc.sign_in(self, _remember_login.button_pressed)
 	_busy = false
 	if identity.has("error"):
 		_status.text = _error(identity)
@@ -115,7 +128,7 @@ func _accept_identity(identity: Dictionary, token: String) -> void:
 	_account_id = identity["account_id"]
 	_name = identity["name"]
 	_session = token
-	_show_main()
+	_show_main("Signed in, but this device could not securely save the session." if _oidc.storage_warning else "")
 
 
 func _show_main(message: String = "") -> void:
@@ -364,4 +377,4 @@ func _quit() -> void:
 
 
 func _error(result: Dictionary) -> String:
-	return str(result.get("error", "invalid_account_response")).replace("_", " ").capitalize()
+	return OIDC.login_error(str(result.get("error", "invalid_account_response")))

@@ -2,12 +2,15 @@ extends RefCounted
 
 const Config = preload("res://shared/runtime_config.gd")
 const Accounts = preload("res://shared/account_api.gd")
+const Remembered = preload("res://applications/client/remembered_session.gd")
 const CALLBACK_TIMEOUT_MS := 300000
 
 var access_token := ""
 var _refresh_token := ""
 var _expires_at := 0
 var _cancelled := false
+var _remember := false
+var storage_warning := false
 
 
 func active() -> bool:
@@ -18,7 +21,11 @@ func cancel() -> void:
 	_cancelled = true
 
 
-func sign_in(parent: Node) -> Dictionary:
+func sign_in(parent: Node, remember: bool = false) -> Dictionary:
+	_clear()
+	_remember = remember and Remembered.supported()
+	storage_warning = false
+	Remembered.forget()
 	_cancelled = false
 	var issuer := Config.oidc_issuer()
 	if not Config.valid_issuer(issuer, Config.development()):
@@ -33,7 +40,7 @@ func sign_in(parent: Node) -> Dictionary:
 	var challenge := Marshalls.raw_to_base64(verifier.sha256_buffer()).replace("+", "-").replace("/", "_").trim_suffix("=")
 	var authorize := issuer + "/protocol/openid-connect/auth?" + _form({
 		"response_type": "code", "client_id": Config.oidc_client_id(), "redirect_uri": redirect,
-		"scope": "openid profile email", "state": state, "code_challenge": challenge,
+		"scope": "openid profile email offline_access" if _remember else "openid profile email", "state": state, "code_challenge": challenge,
 		"code_challenge_method": "S256", "prompt": "login"})
 	if OS.shell_open(authorize) != OK:
 		listener.stop()
@@ -46,10 +53,50 @@ func sign_in(parent: Node) -> Dictionary:
 		"redirect_uri": redirect, "code_verifier": verifier, "code": callback["code"]})
 	if not _accept_tokens(result):
 		return {"error": str(result.get("error", "invalid_oidc_response"))}
+	if _cancelled:
+		await sign_out(parent)
+		return {"error": "login_cancelled"}
 	var identity := await Accounts.post(parent, "/identity", {}, access_token)
+	if _cancelled:
+		await sign_out(parent)
+		return {"error": "login_cancelled"}
 	if identity.has("error") or not identity.get("account_id") is String or not identity.get("name") is String:
 		await sign_out(parent)
 		return {"error": str(identity.get("error", "invalid_account_response"))}
+	if _remember and not await Remembered.save(parent, _refresh_token):
+		storage_warning = true
+		Remembered.forget()
+	return identity
+
+
+func restore(parent: Node) -> Dictionary:
+	_clear()
+	storage_warning = false
+	if not Config.valid_issuer(Config.oidc_issuer(), Config.development()):
+		return {"error": "invalid_oidc_configuration"}
+	var saved := await Remembered.load_token(parent)
+	if saved.is_empty():
+		return {"error": "no_saved_session"}
+	_remember = true
+	var result := await _token(parent, {"grant_type": "refresh_token", "client_id": Config.oidc_client_id(), "refresh_token": saved})
+	if not _accept_tokens(result):
+		# Keep encrypted credentials across temporary network failures.
+		if result.get("error") != "identity_service_unavailable":
+			Remembered.forget()
+		_clear()
+		return {"error": str(result.get("error", "invalid_oidc_response"))}
+	# Persist the rotated refresh token before obtaining the gateway identity.
+	if not await Remembered.save(parent, _refresh_token):
+		storage_warning = true
+		Remembered.forget()
+	var identity := await Accounts.post(parent, "/identity", {}, access_token)
+	if identity.has("error") or not identity.get("account_id") is String or not identity.get("name") is String:
+		var code := str(identity.get("error", "invalid_account_response"))
+		if code in ["invalid_session", "email_verification_required"]:
+			await sign_out(parent)
+		else:
+			_clear()
+		return {"error": code}
 	return identity
 
 
@@ -61,14 +108,21 @@ func refresh(parent: Node) -> bool:
 	var result := await _token(parent, {"grant_type": "refresh_token", "client_id": Config.oidc_client_id(),
 		"refresh_token": _refresh_token})
 	if not _accept_tokens(result):
+		if result.get("error") != "identity_service_unavailable":
+			Remembered.forget()
 		_clear()
 		return false
+	if _remember and not await Remembered.save(parent, _refresh_token):
+		storage_warning = true
+		Remembered.forget()
 	return true
 
 
 func sign_out(parent: Node) -> void:
 	var refresh_token := _refresh_token
 	var token := access_token
+	Remembered.forget()
+	_remember = false
 	_clear()
 	if not refresh_token.is_empty():
 		await _post_form(parent, Config.oidc_issuer() + "/protocol/openid-connect/revoke",
@@ -115,6 +169,8 @@ func _post_form(parent: Node, url: String, fields: Dictionary) -> Dictionary:
 	var completed: Array = await request.request_completed
 	request.queue_free()
 	if completed[0] != HTTPRequest.RESULT_SUCCESS:
+		return {"error": "identity_service_unavailable"}
+	if completed[1] >= 500 or completed[1] == 429:
 		return {"error": "identity_service_unavailable"}
 	if completed[1] != 200:
 		return {"error": "identity_request_rejected"}
@@ -184,3 +240,18 @@ func _await_callback(parent: Node, listener: TCPServer, state: String, issuer: S
 				return result
 		await parent.get_tree().process_frame
 	return {"error": "login_cancelled" if _cancelled else "login_timeout"}
+
+static func login_error(code: String) -> String:
+	match code:
+		"invalid_session":
+			return "Your identity session was rejected. Sign in again. If it persists, contact the account server administrator."
+		"email_verification_required":
+			return "Verify your email address using the confirmation message, then sign in again."
+		"identity_configuration_error":
+			return "The account service is missing required identity claims. Ask the administrator to update Keycloak."
+		"identity_unavailable", "identity_service_unavailable", "account_service_unavailable":
+			return "The authentication service is unavailable. Try again when it is running."
+		"login_cancelled":
+			return "Sign-in cancelled."
+		_:
+			return code.replace("_", " ").capitalize()

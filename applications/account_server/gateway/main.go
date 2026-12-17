@@ -27,6 +27,8 @@ const maxTickets = 4096
 var hex64 = regexp.MustCompile("^[0-9a-f]{64}$")
 var opaque = regexp.MustCompile("^[A-Za-z0-9_-]{43}$")
 var errUnauthorized = errors.New("invalid identity")
+var errMissingClaims = errors.New("identity provider omitted required claims")
+var errEmailUnverified = errors.New("email verification required")
 
 type identity struct {
 	AccountID string `json:"account_id"`
@@ -58,7 +60,7 @@ func (v verifier) verify(ctx context.Context, token string) (identity, error) {
 		Expires int64 `json:"exp"`
 		Audience json.RawMessage `json:"aud"`
 		Type string `json:"typ"`
-		EmailVerified bool `json:"email_verified"`
+		EmailVerified *bool `json:"email_verified"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&claims); err != nil {
 		return identity{}, err
@@ -68,8 +70,19 @@ func (v verifier) verify(ctx context.Context, token string) (identity, error) {
 	if json.Unmarshal(claims.Audience, &single) == nil { aud = []string{single} } else if json.Unmarshal(claims.Audience, &aud) != nil { return identity{}, errUnauthorized }
 	allowed := false
 	for _, a := range aud { if a == v.audience { allowed = true } }
-	if !claims.Active || claims.Issuer != v.issuer || claims.Subject == "" || len(claims.Subject) > 256 || claims.Expires <= time.Now().Unix() || !allowed || claims.Type != "Bearer" || !claims.EmailVerified {
+	if !claims.Active || claims.Issuer != v.issuer || claims.Expires <= time.Now().Unix() || !allowed || claims.Type != "Bearer" {
 		return identity{}, errUnauthorized
+	}
+	// A valid, audience-bound response without these mandatory claims usually
+	// indicates missing Keycloak scope mappers. Never derive identity from email.
+	if claims.Subject == "" || claims.EmailVerified == nil {
+		return identity{}, errMissingClaims
+	}
+	if len(claims.Subject) > 256 {
+		return identity{}, errUnauthorized
+	}
+	if !*claims.EmailVerified {
+		return identity{}, errEmailUnverified
 	}
 	// Stable, issuer-scoped pseudonym; legacy account migration is separate.
 	id := hash(v.issuer+"\x00"+claims.Subject)
@@ -125,6 +138,22 @@ func reply(w http.ResponseWriter, status int, body any) {
 
 func fail(w http.ResponseWriter, status int, code string) { reply(w,status,map[string]string{"error":code}) }
 
+// Only fixed error categories are logged; never log tokens, claims or user identifiers.
+func identityFailure(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errUnauthorized):
+		fail(w, 401, "invalid_session")
+	case errors.Is(err, errEmailUnverified):
+		fail(w, 401, "email_verification_required")
+	case errors.Is(err, errMissingClaims):
+		log.Print("OIDC introspection omitted required identity claims; check the basic and email scopes")
+		fail(w, 503, "identity_configuration_error")
+	default:
+		log.Print("OIDC introspection request failed")
+		fail(w, 503, "identity_unavailable")
+	}
+}
+
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
 		reply(w,200,map[string]string{"status":"ok"}); return
@@ -143,7 +172,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok { fail(w,401,"invalid_session"); return }
 		id, err := g.verify(ctx,bearer)
 		if err != nil {
-			if errors.Is(err,errUnauthorized) { fail(w,401,"invalid_session") } else { fail(w,503,"identity_unavailable") }; return
+			identityFailure(w, err); return
 		}
 		reply(w,200,id)
 	case "/direct-ticket":
@@ -151,7 +180,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"),"Bearer ")
 		if !ok { fail(w,401,"invalid_session"); return }
 		if _, err := g.verify(ctx,bearer); err != nil {
-			if errors.Is(err,errUnauthorized) { fail(w,401,"invalid_session") } else { fail(w,503,"identity_unavailable") }; return
+			identityFailure(w, err); return
 		}
 		value, err := g.issue(fields["challenge"],bearer)
 		if err != nil { fail(w,503,"busy"); return }
@@ -162,7 +191,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !ok { fail(w,403,"invalid_ticket"); return }
 		id, err := g.verify(ctx,t.accessToken)
 		if err != nil {
-			if errors.Is(err,errUnauthorized) { fail(w,403,"invalid_ticket") } else { fail(w,503,"identity_unavailable") }; return
+			if errors.Is(err,errUnauthorized) || errors.Is(err,errEmailUnverified) { fail(w,403,"invalid_ticket") } else { identityFailure(w, err) }; return
 		}
 		reply(w,200,id)
 	default: fail(w,404,"unknown_route")

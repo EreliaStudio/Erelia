@@ -9,7 +9,10 @@
     All published ports are loopback-only. Never use this for public hosting.
 #>
 [CmdletBinding()]
-param()
+param(
+    [ValidateSet('Auto','Mailpit','Smtp')][string]$MailMode = 'Auto',
+    [switch]$ConfigureMail
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -26,6 +29,8 @@ $issuer = "$identityUrl/realms/erelia"
 $stateDir = Join-Path $env:LOCALAPPDATA 'Erelia\AccountServer\local-auth'
 $stateFile = Join-Path $stateDir 'credentials.json'
 $overrideFile = Join-Path $stateDir 'compose.local.yaml'
+$mailSettingsFile = Join-Path $stateDir 'smtp.json'
+$setupFile = Join-Path $root 'auth_setup.ps1'
 
 function New-Secret {
     $bytes = New-Object byte[] 32
@@ -81,12 +86,13 @@ foreach ($name in $managedVariables) {
 }
 
 try {
-    foreach ($path in @($exe, $configFile, $composeFile, $realmFile)) {
+    foreach ($path in @($exe, $configFile, $composeFile, $realmFile, $setupFile)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             throw "Missing $path. Extract the complete Windows account-server package."
         }
     }
 
+    . $setupFile
     $config = Get-Content -LiteralPath $configFile -Raw | ConvertFrom-Json
     if ($config.development -ne $true -or $config.listen -ne '127.0.0.1:8080' -or
         $config.issuer -ne $issuer -or $config.client_id -ne 'erelia-gateway' -or
@@ -167,24 +173,68 @@ try {
     $env:ERELIA_OIDC_CLIENT_SECRET = Read-Secret $saved.oidc
     $env:OIDC_HOSTNAME = $identityUrl
 
+    # SMTP settings are stored separately from existing account/database secrets.
+    # An explicit mode switch or -ConfigureMail replaces only the mail settings.
+    $storedMail = $null
+    if (Test-Path -LiteralPath $mailSettingsFile) {
+        $storedMail = Get-Content -LiteralPath $mailSettingsFile -Raw | ConvertFrom-Json
+    }
+    if ($MailMode -eq 'Auto') {
+        if ($null -ne $storedMail -and -not $ConfigureMail) { $MailMode = $storedMail.mode }
+        else {
+            $choice = Read-Host 'Mail mode: Smtp (real email) or Mailpit (local test) [Smtp]'
+            $MailMode = if ([string]::IsNullOrWhiteSpace($choice)) { 'Smtp' } else { $choice.Trim() }
+        }
+    }
+    if ($MailMode -notin @('Mailpit','Smtp')) { throw 'Select Smtp or Mailpit.' }
+    $mailRecord = @{mode=$MailMode}
+    if ($MailMode -eq 'Smtp') {
+        if ($null -eq $storedMail -or $storedMail.mode -ne 'Smtp' -or $ConfigureMail) {
+            $serverName = Read-Host 'SMTP DNS hostname (e.g. smtp-relay.brevo.com)'
+            $portText = Read-Host 'SMTP port [587]'
+            if ([string]::IsNullOrWhiteSpace($portText)) { $portText = '587' }
+            $port = 0
+            if (-not [int]::TryParse($portText, [ref]$port)) { throw 'SMTP port must be an integer.' }
+            $tlsMode = Read-Host 'TLS mode: StartTls or ImplicitTls [StartTls]'
+            if ([string]::IsNullOrWhiteSpace($tlsMode)) { $tlsMode = 'StartTls' }
+            $sender = Read-Host 'Verified sender email address'
+            $username = Read-Host 'SMTP username'
+            $securePassword = Read-Host 'SMTP key/password' -AsSecureString
+            $mailRecord = @{ mode='Smtp'; serverName=$serverName; port=$port; tlsMode=$tlsMode;
+                sender=$sender; username=$username; password=(ConvertFrom-SecureString $securePassword) }
+        } else {
+            $mailRecord = @{ mode='Smtp'; serverName=$storedMail.serverName; port=$storedMail.port;
+                tlsMode=$storedMail.tlsMode; sender=$storedMail.sender; username=$storedMail.username; password=$storedMail.password }
+        }
+        $smtp = New-SmtpSettings -Mode Smtp -ServerName $mailRecord.serverName -Port $mailRecord.port -TlsMode $mailRecord.tlsMode -Sender $mailRecord.sender -Username $mailRecord.username -Password (Read-Secret $mailRecord.password)
+    } else {
+        $smtp = New-SmtpSettings -Mode Mailpit
+    }
+
     # Extend the supplied deployment without changing its realm import or ports.
     # SMTP is reachable only from the internal Compose network; the mailbox UI
     # is published on loopback. Messages never go to real external recipients.
     @'
 services:
   mailpit:
+    profiles: ["local-mail"]
     image: axllent/mailpit:v1.27.4
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
 '@ | Set-Content -LiteralPath $overrideFile -Encoding ASCII
 
-    Write-Host '[3/5] Starting PostgreSQL, Keycloak and the local mailbox...'
-    Invoke-Compose up -d
+    Write-Host "[3/5] Starting PostgreSQL and Keycloak (mail mode: $MailMode)..."
+    if ($MailMode -eq 'Mailpit') {
+        Invoke-Compose --profile local-mail up -d
+    } else {
+        Invoke-Compose --profile local-mail stop mailpit
+        Invoke-Compose up -d
+    }
     $discovery = Wait-Http "$issuer/.well-known/openid-configuration" 600
     if ($discovery.issuer -ne $issuer) { throw 'Keycloak issuer does not match config.json.' }
 
-    Write-Host '[4/5] Verifying the confidential client and configuring local SMTP...'
+    Write-Host '[4/5] Verifying the confidential client, migrating the realm and configuring SMTP...'
     try {
         $bytes = [Text.Encoding]::UTF8.GetBytes("erelia-gateway:$($env:ERELIA_OIDC_CLIENT_SECRET)")
         $basic = [Convert]::ToBase64String($bytes)
@@ -205,22 +255,32 @@ services:
         $realmUrl = "$identityUrl/admin/realms/erelia"
         $current = Invoke-RestMethod -Uri $realmUrl -Headers $headers -TimeoutSec 15
         if (-not $current.verifyEmail) { throw 'Email verification is disabled in the existing realm.' }
-        $smtp = @{
-            host = 'mailpit'; port = '1025'; from = 'accounts@erelia.test'
-            fromDisplayName = 'Erelia Local'; auth = 'false'; ssl = 'false'; starttls = 'false'
-        }
+        Set-EreliaBasicScope -RealmUrl $realmUrl -Headers $headers
         Invoke-RestMethod -Method Put -Uri $realmUrl -Headers $headers -ContentType 'application/json' -Body (@{ smtpServer = $smtp } | ConvertTo-Json -Depth 4) -TimeoutSec 15 | Out-Null
         $updated = Invoke-RestMethod -Uri $realmUrl -Headers $headers -TimeoutSec 15
-        if ($updated.smtpServer.host -ne 'mailpit' -or -not $updated.verifyEmail) { throw 'SMTP setup could not be verified.' }
+        foreach ($key in @('host','port','from','auth','ssl','starttls')) {
+            if ([string]$updated.smtpServer.$key -ne [string]$smtp[$key]) { throw "SMTP setting $key could not be verified." }
+        }
+        if (-not $updated.verifyEmail) { throw 'Email verification is not enabled.' }
     } catch {
-        throw 'Unable to configure local SMTP using the saved administrator credentials. Check the existing Keycloak realm; no database reset was attempted.'
+        throw 'Unable to migrate the realm or configure SMTP. Check the existing Keycloak client, basic scope and administrator credentials; no database reset was attempted.'
     }
 
-    $mailbox = Wait-Http 'http://127.0.0.1:8025/readyz' 60
+    # Persist only after the administration API accepted and returned the settings.
+    # The password is encrypted by Windows DPAPI for this Windows user.
+    $pendingMail = "$mailSettingsFile.tmp"
+    $mailRecord | ConvertTo-Json | Set-Content -LiteralPath $pendingMail -Encoding UTF8
+    if (Test-Path -LiteralPath $mailSettingsFile) {
+        $backupMail = "$mailSettingsFile.previous"
+        [IO.File]::Replace($pendingMail, $mailSettingsFile, $backupMail)
+        Remove-Item -LiteralPath $backupMail -Force -ErrorAction SilentlyContinue
+    } else { Move-Item -LiteralPath $pendingMail -Destination $mailSettingsFile }
+    if ($MailMode -eq 'Mailpit') { $mailbox = Wait-Http 'http://127.0.0.1:8025/readyz' 60 }
+    else { Write-Host 'SMTP configured. Real delivery must be tested with registration or password recovery.' }
 
     Write-Host '[5/5] Starting Erelia Account Server...'
     Write-Host 'Identity provider: http://127.0.0.1:8081'
-    Write-Host 'Verification emails: http://127.0.0.1:8025'
+    if ($MailMode -eq 'Mailpit') { Write-Host 'Verification emails: http://127.0.0.1:8025' }
     Write-Host 'Gateway health: http://127.0.0.1:8080/healthz'
     Write-Host 'Keep this terminal open. Ctrl+C stops the gateway; Docker services retain their data.'
     $gateway = Start-Process -FilePath $exe -WorkingDirectory $root -ArgumentList ('--config="' + $configFile + '"') -NoNewWindow -PassThru

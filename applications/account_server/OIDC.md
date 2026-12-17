@@ -24,3 +24,37 @@ The ID derives from issuer and subject. Existing Python account IDs are not equi
 The old Python service remains temporarily for existing integration fixtures while Godot migrates to the new protocol. This is not a completed replacement or a production readiness claim.
 
 References: RFC 8252, RFC 9700, https://www.keycloak.org/server/hostname and https://www.keycloak.org/server/reverseproxy.
+
+## Windows local installation and update
+
+Extract the entire Windows ZIP, stop any previous account gateway, then run
+`Unblock-File .\install.ps1` and `.\install.ps1 -MailMode Smtp` in PowerShell.
+Choose your verified sender, authenticated SMTP host, port and TLS mode.
+For Brevo, use `smtp-relay.brevo.com`, port 587 and `StartTls`, or port 465
+and `ImplicitTls`, using your SMTP login and SMTP key (not your account password).
+Do not share SMTP keys. Sender/domain verification is handled by the provider.
+The installer uses Windows DPAPI for the SMTP password and keeps the original
+database and gateway credentials unchanged. Run the same script at subsequent
+starts; use `-ConfigureMail` to replace the saved SMTP configuration or
+`-MailMode Mailpit` for local-only test messages. Real SMTP delivery must be
+verified by registering/recovering a real test account.
+The local gateway and identity hostname remain loopback-only: verification links
+can be followed only on the same machine. Public deployments require HTTPS and
+the separately configured external issuer.
+
+The imported realm now includes the Keycloak 26 `basic` default scope because it
+supplies `sub`, and the optional `offline_access` scope. On existing installs
+the script assigns these scopes through the admin REST API, without deleting
+the realm, recreating users, changing their subjects or rotating secrets.
+An authentication attempt issued before that repair must be repeated.
+For non-Windows deployments, manually add `basic` as a default client scope
+and `offline_access` as an optional client scope of `erelia-client` in Keycloak.
+
+The Windows client offers opt-in **Keep me signed in on this device**. It still
+uses the system browser and authorization-code S256 PKCE for the first login.
+Only the offline refresh token is stored, protected by Windows DPAPI and
+namespaced by issuer, client and gateway. On startup it refreshes and validates
+the identity against the gateway before opening the main menu. Explicit logout
+deletes the local encrypted token and attempts server-side token revocation.
+Keycloak offline session expiry/revocation still applies; no plaintext fallback
+is enabled on other operating systems. Do not select this option on shared PCs.

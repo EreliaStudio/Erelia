@@ -17,7 +17,7 @@ permissions:
 jobs:
   gateway:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: applications/account_server/gateway
@@ -39,7 +39,44 @@ jobs:
             cp ../OIDC.md "$target/README.md"
             cp -r ../deployment "$target/deployment"
           done
-          cp ../install.ps1 ../../../build/account-windows/install.ps1
+          cp ../install.ps1 ../auth_setup.ps1 ../../../build/account-windows/
+      - name: Validate PowerShell syntax and SMTP settings
+        shell: pwsh
+        run: |
+          $files = @('../install.ps1', '../auth_setup.ps1', '../test_auth_setup.ps1')
+          foreach ($file in $files) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { throw "PowerShell parse error in $file" }
+          }
+          & ../test_auth_setup.ps1
+      - name: Real Keycloak PKCE and gateway integration
+        env:
+          POSTGRES_PASSWORD: ci-database-only
+          KEYCLOAK_ADMIN_USERNAME: ci-admin
+          KEYCLOAK_ADMIN_PASSWORD: ci-admin-password-only
+          ERELIA_OIDC_CLIENT_SECRET: ci-gateway-secret-only
+          OIDC_HOSTNAME: http://127.0.0.1:8081
+        run: |
+          set -euo pipefail
+          cat > /tmp/erelia-auth-mail.yaml <<'EOF'
+          services:
+            mailpit:
+              image: axllent/mailpit:v1.27.4
+              ports:
+                - "127.0.0.1:8025:8025"
+          EOF
+          compose=(docker compose --project-name erelia-auth-ci -f ../deployment/compose.yaml -f /tmp/erelia-auth-mail.yaml)
+          gateway_pid=""
+          cleanup() {
+            if [[ -n "$gateway_pid" ]]; then kill "$gateway_pid" 2>/dev/null || true; fi
+            "${compose[@]}" down -v --remove-orphans
+          }
+          trap cleanup EXIT
+          "${compose[@]}" up -d
+          ../../../build/account-linux/EreliaAccountServer --config="$PWD/../config.example.json" &
+          gateway_pid=$!
+          python3 ../test_keycloak.py
       - uses: actions/upload-artifact@v4
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_packages == true) || (github.event_name == 'push' && github.ref == 'refs/heads/dev/windows-auth-installer') }}
         with:
@@ -54,3 +91,34 @@ jobs:
           name: EreliaAccountServer-Linux-x64
           path: build/account-linux/
           if-no-files-found: error
+  windows_credentials:
+    name: Windows remembered-session DPAPI
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test DPAPI using pinned Godot on Windows
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = '4.5.1'
+          $asset = "Godot_v$v-stable_win64.exe.zip"
+          $url = "https://github.com/godotengine/godot-builds/releases/download/$v-stable"
+          $tmp = Join-Path $env:RUNNER_TEMP 'godot-dpapi'
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          Invoke-WebRequest -UseBasicParsing "$url/$asset" -OutFile "$tmp/$asset"
+          Invoke-WebRequest -UseBasicParsing "$url/SHA512-SUMS.txt" -OutFile "$tmp/SHA512-SUMS.txt"
+          $expected = ((Get-Content "$tmp/SHA512-SUMS.txt" | Where-Object { $_ -like "* $asset" }) -split '\s+')[0]
+          if ((Get-FileHash "$tmp/$asset" -Algorithm SHA512).Hash -ne $expected) { throw 'Godot checksum mismatch' }
+          Expand-Archive "$tmp/$asset" "$tmp/engine"
+          $godot = (Get-ChildItem "$tmp/engine" -Filter '*_console.exe' -Recurse | Select-Object -First 1).FullName
+          $project = Join-Path $tmp 'project'
+          New-Item -ItemType Directory -Path "$project/applications/client","$project/shared","$project/tests" | Out-Null
+          '[application]' + [Environment]::NewLine + 'config/name="Erelia DPAPI CI"' | Set-Content "$project/project.godot" -Encoding ASCII
+          Copy-Item applications/client/remembered_session.gd "$project/applications/client/"
+          Copy-Item shared/runtime_config.gd,shared/content_json.gd "$project/shared/"
+          Copy-Item tests/remembered_session_test.gd "$project/tests/"
+          foreach ($phase in @('save','restore')) {
+            & $godot --headless --path $project --script tests/remembered_session_test.gd -- $phase 2>&1 | Tee-Object "$tmp/$phase.log"
+            if ($LASTEXITCODE -ne 0 -or -not (Select-String -Quiet -Path "$tmp/$phase.log" -Pattern 'REMEMBERED_SESSION_TEST_PASSED') -or (Select-String -Quiet -Path "$tmp/$phase.log" -Pattern 'SCRIPT ERROR|Parse Error')) { throw "DPAPI phase $phase failed" }
+          }
