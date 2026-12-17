@@ -216,6 +216,9 @@ jobs:
         run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6
       - name: Smoke-test real movement prediction with TCP delay and jitter
         run: python3 tests/run_performance.py "$GODOT" --players 4 --seconds 6 --prediction-rtt-ms 50 --jitter-ms 5
+      - name: Run three-Hero squad network scenario
+        timeout-minutes: 3
+        run: python3 tests/run_network.py "$GODOT" --squads-only
       - name: Run real-client and server tests
         run: python3 tests/run_network.py "$GODOT"
       - name: Assert no automatic evidence images
