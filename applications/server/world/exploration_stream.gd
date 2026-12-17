@@ -14,6 +14,7 @@ const Behavior = preload("res://shared/entities/monster_behavior.gd")
 const Profile = preload("res://shared/navigation/navigation_profile.gd")
 var _monsters: Dictionary = {}
 var _monster_config: Dictionary = {}
+var _monster_step_max_ms := 0.0
 var _actors_by_world: Dictionary = {}
 var _heroes_by_world: Dictionary = {}
 const HeroSquad = preload("res://applications/server/world/hero_squad.gd")
@@ -765,10 +766,14 @@ func simulate(sessions: Array, worlds: RefCounted, send: Callable, transfer: Cal
 		if transfer.is_valid() and was_ready and observer.ready and previous != observer.position and previous.distance_squared_to(observer.position) <= 2.25:
 			_portal_entry(session, observer, worlds, previous, transfer, send)
 
+	var monster_started := Time.get_ticks_usec() if _metrics_enabled else 0
 	for id in _monsters:
 		var actor := _entities.get_entity(id)
 		if actor != null:
 			_monsters[id].step(_heroes_by_world.get(actor.world_id, [] as Array[RuntimeEntity]), _simulation_tick, _actors_by_world.get(actor.world_id, [] as Array[RuntimeEntity]))
+
+	if _metrics_enabled:
+		_monster_step_max_ms = maxf(_monster_step_max_ms, float(Time.get_ticks_usec() - monster_started) / 1000.0)
 
 
 # Service work is on the main thread (physics publication is not thread-safe),
@@ -1369,6 +1374,11 @@ func ready_count() -> int:
 
 
 func runtime_stats() -> Dictionary:
+	var monster_decisions := 0
+	var monster_los_checks := 0
+	for monster: Monster in _monsters.values():
+		monster_decisions += monster.decisions
+		monster_los_checks += monster.los_checks
 	var chunks := 0
 	var pending := 0
 	var dirty := 0
@@ -1378,7 +1388,7 @@ func runtime_stats() -> Dictionary:
 		dirty += store.dirty_count()
 	return {"observers": _observers.size(), "entities": _entities.size(), "ready": ready_count(), "worlds": _stores.size(),
 		"squads": _squads.size(), "owned_heroes": _squads.size() * HeroSquad.SIZE if _squad_enabled else _observers.size(),
-		"follower_controllers": _followers.size(), "monster_controllers": _monsters.size(), "navigation": navigation.stats(),
+		"follower_controllers": _followers.size(), "monster_controllers": _monsters.size(), "monster_decisions": monster_decisions, "monster_los_checks": monster_los_checks, "monster_step_max_ms": _monster_step_max_ms, "navigation": navigation.stats(),
 		"chunks": chunks, "generation_pending": pending, "collision_dirty": dirty,
 		"layout_pending": _layout_tasks.size(), "peak_layout_pending": _peak_layout_pending,
 		"layout_max_ms": _layout_max_ms, "service_max_ms": _service_max_ms,
