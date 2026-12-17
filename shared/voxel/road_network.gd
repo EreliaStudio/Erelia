@@ -155,9 +155,18 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 					_attach(site["access"], _site_width(site), site["id"])
 					if issues.size() == failures:
 						active_accesses.append(site["access"])
+	# Portal access geometry is independent of the city's current road width.
+	# Preserve the full five-wide landings in the saved plan, even when the
+	# connecting primary roads are only three voxels wide.
+	var portal_pads := _complete_portal_landings(terrain.portals, unlocked)
 	city.set_road_snapshot(_snapshot())
 	if not unlocked and finish.x >= 0:
 		columns = Visibility.before_exit(routes, columns, finish, active_accesses)
+		# Visibility crops road ribbons by their width. Restore the complete
+		# active portal landings, not the hidden forward landing.
+		for access: Vector2i in portal_pads:
+			if access != finish:
+				columns.merge(portal_pads[access])
 	city.exterior_roads = columns.duplicate()
 	city.finish_walls(columns)
 	terrain.exterior.apply_airports(city, events)
@@ -170,6 +179,34 @@ func build(terrain: RefCounted, city: RefCounted, events: Dictionary, unlocked: 
 	_terrain = null
 	for error in issues:
 		push_warning(error)
+
+
+# A registered root alone is not a constructed route. Only materialize a
+# landing if an actual route reaches it, and validate every extra column
+# against the same terrain, obstacle and immutable-profile constraints.
+func _complete_portal_landings(portals: Array, unlocked: bool) -> Dictionary:
+	var pads: Dictionary = {}
+	var reached: Dictionary = {}
+	for route in routes:
+		for center: Vector2i in route["centers"]:
+			reached[center] = true
+	var sample: Callable = _terrain.column_sampler()
+	for portal: Dictionary in portals:
+		var access: Vector2i = portal["access"]
+		if not reached.has(access):
+			continue
+		var hidden: bool = portal["id"] == "forward" and not unlocked
+		if hidden:
+			_set_closed_landing(access, 2, false)
+		var pad := _endpoint_plan(access, 5, sample)
+		if hidden:
+			_set_closed_landing(access, 2, true)
+		if pad.has("error"):
+			issues.append("%s at %s: unsupported_five_wide_portal_landing" % [portal["id"], access])
+			continue
+		pads[access] = pad["columns"]
+		columns.merge(pad["columns"])
+	return pads
 
 
 # A remote camp needs a local road even while its airport is locked.

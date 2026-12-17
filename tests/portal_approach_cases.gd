@@ -229,6 +229,11 @@ static func _growth() -> String:
 			# The exit landing and its road must remain hidden until progression unlocks it.
 			if not _connected(scenario, true, exit_open):
 				return "discontinuous portal road network or premature exit access (%s)" % context
+			# Five-wide portal pads must not force early primary roads to
+			# ignore the width selected by the city's progression catalog.
+			for route: Dictionary in scenario.roads.routes:
+				if route.get("primary", false) and int(route["width"]) != int(scenario.overlay.road_style.width):
+					return "primary road ignores progression width (%s)" % context
 			if not scenario.overlay.hall_footprint.has_area() or Example.Layout.intersects_road(scenario.overlay.hall_footprint, scenario.roads.columns):
 				return "exterior road crosses the reserved Hall footprint (%s)" % context
 			if scenario.overlay.unconnected_lots != 0:
@@ -254,6 +259,7 @@ static func _growth() -> String:
 static func _connected(scenario: Dictionary, town: bool, exit_open: bool = true) -> bool:
 	var roads = scenario.roads
 	if not roads.issues.is_empty() or roads.routes.is_empty():
+		print("PORTAL_NETWORK issues=", roads.issues, " route_count=", roads.routes.size())
 		return false
 	var pending: Array = roads.routes.duplicate()
 	var reached: Dictionary = {pending[0]["centers"][0]: true}
@@ -261,6 +267,7 @@ static func _connected(scenario: Dictionary, town: bool, exit_open: bool = true)
 		var remaining: Array = []
 		for route in pending:
 			if not Checks.route_geometry(route, roads.columns):
+				print("PORTAL_NETWORK invalid route geometry: ", route.get("id", ""))
 				return false
 			var joined := false
 			for point in route["centers"]:
@@ -273,15 +280,21 @@ static func _connected(scenario: Dictionary, town: bool, exit_open: bool = true)
 			else:
 				remaining.append(route)
 		if remaining.size() == pending.size():
+			print("PORTAL_NETWORK disconnected routes: ", remaining.map(func(route: Dictionary) -> String: return str(route.get("id", ""))))
 			return false
 		pending = remaining
 	for portal in scenario.terrain.portals:
 		if portal["id"] == "forward" and not exit_open:
 			var landing := Rect2i(portal["access"] - Vector2i.ONE * 2, Vector2i.ONE * 5)
 			if reached.has(portal["access"]) or Example.Layout.intersects_road(landing, roads.columns):
+				print("PORTAL_NETWORK locked landing exposed: ", portal["access"])
 				return false
 			continue
-		if not reached.has(portal["access"]) or not _pad(roads.columns, portal["access"], portal["origin"].y):
+		if not reached.has(portal["access"]):
+			print("PORTAL_NETWORK unreachable portal: ", portal["id"], " at ", portal["access"])
+			return false
+		if not _pad(roads.columns, portal["access"], portal["origin"].y):
+			print("PORTAL_NETWORK incomplete five-wide landing: ", portal["id"], " at ", portal["access"])
 			return false
 	if town:
 		for gate in scenario.overlay.exits:
@@ -289,6 +302,7 @@ static func _connected(scenario: Dictionary, town: bool, exit_open: bool = true)
 			var direction := Vector2i(gate["direction"][0], gate["direction"][1])
 			if reached.has(point + direction * int(gate["length"])):
 				return true
+		print("PORTAL_NETWORK no connected town gate; candidates=", scenario.overlay.exits)
 		return false
 	return true
 
