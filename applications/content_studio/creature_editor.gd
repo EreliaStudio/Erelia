@@ -19,6 +19,8 @@ var _message := Label.new()
 var _dialog := FileDialog.new()
 var _id := LineEdit.new()
 var _socket := LineEdit.new()
+var _socket_list := OptionButton.new()
+var _asset_list := OptionButton.new()
 var _asset := LineEdit.new()
 var _updating := false
 var _loaded_id := ""
@@ -56,9 +58,17 @@ func _ready() -> void:
 		spin.value_changed.connect(_resize)
 		controls.add_child(spin)
 		_scale.append(spin)
+	_socket_list.add_item("Select an existing socket")
+	_socket_list.item_selected.connect(_select_socket)
+	controls.add_child(_socket_list)
 	_socket.placeholder_text = "Socket ID"
 	controls.add_child(_socket)
-	_button(controls, "Define socket on selected node", _define_socket)
+	_button(controls, "Define / rebind socket on selected node", _define_socket)
+	_button(controls, "Delete socket and attachment", _delete_socket)
+	_asset_list.item_selected.connect(func(index: int) -> void:
+		if index > 0:
+			_asset.text = _asset_list.get_item_text(index))
+	controls.add_child(_asset_list)
 	_asset.placeholder_text = "Accessory GLB filename"
 	controls.add_child(_asset)
 	_button(controls, "Import accessory", func() -> void: _import_accessory = true; _dialog.popup_centered_ratio(0.7))
@@ -67,6 +77,8 @@ func _ready() -> void:
 		if _creature != null:
 			_creature.clear_attachment(_socket.text)
 			_definition.get("attachments", {}).erase(_socket.text)
+			_asset.text = ""
+			_asset_list.select(0)
 			_dirty = true)
 	for state in Creature.STATES:
 		_animations.add_item(state)
@@ -131,6 +143,10 @@ func open_workspace(path: String) -> void:
 	_definition.clear()
 	_loaded_id = ""
 	_parts.clear()
+	_socket.text = ""
+	_asset.text = ""
+	_refresh_socket_choices()
+	_refresh_asset_choices()
 	_files.clear()
 	for filename in DirAccess.get_files_at(_root):
 		if filename.ends_with(".json"):
@@ -177,6 +193,8 @@ func _preview() -> void:
 	_select_clip(_animations.selected)
 	if _animations.selected >= 0:
 		next.play_state(Creature.STATES[_animations.selected])
+	_refresh_socket_choices()
+	_refresh_asset_choices()
 	_message.text = "Preview ready."
 
 
@@ -204,6 +222,7 @@ func _import(path: String) -> void:
 			return
 		candidate.free()
 		_asset.text = path.get_file()
+		_refresh_asset_choices()
 		_message.text = "Accessory imported. Select a socket to assign it."
 		return
 	var imported := Creature.default_definition()
@@ -247,9 +266,69 @@ func _define_socket() -> void:
 		_message.text = "Select a node and provide a valid socket ID."
 		return
 	var path := _parts.get_item_text(_parts.selected)
+	if not _creature.define_socket(_socket.text, path):
+		_message.text = "Invalid socket or part."
+		return
 	_definition["sockets"][_socket.text] = path
-	_creature.sockets[_socket.text] = _creature.parts[path]
 	_dirty = true
+	_refresh_socket_choices()
+	_message.text = "Socket bound to " + path
+
+
+func _refresh_socket_choices() -> void:
+	_socket_list.clear()
+	_socket_list.add_item("Select an existing socket")
+	var ids: Array = _definition.get("sockets", {}).keys()
+	ids.sort()
+	for id in ids:
+		_socket_list.add_item(id)
+		if id == _socket.text:
+			_socket_list.select(_socket_list.item_count - 1)
+
+
+func _refresh_asset_choices() -> void:
+	_asset_list.clear()
+	_asset_list.add_item("Select an imported accessory")
+	var filenames: Dictionary = {}
+	for file in DirAccess.get_files_at(_root):
+		var filename := file.trim_suffix(".txt") if file.ends_with(".gltf.txt") else file
+		if filename.get_extension().to_lower() in ["glb", "gltf"]:
+			filenames[filename] = true
+	var sorted: Array = filenames.keys()
+	sorted.sort()
+	for filename in sorted:
+		_asset_list.add_item(filename)
+		if filename == _asset.text:
+			_asset_list.select(_asset_list.item_count - 1)
+
+
+func _select_socket(index: int) -> void:
+	if index <= 0 or index >= _socket_list.item_count:
+		return
+	_socket.text = _socket_list.get_item_text(index)
+	var path: String = _definition.sockets[_socket.text]
+	for i in range(_parts.item_count):
+		if _parts.get_item_text(i) == path:
+			_parts.select(i)
+			_select_part(i)
+			break
+	_asset.text = _definition.get("attachments", {}).get(_socket.text, "")
+	_refresh_asset_choices()
+
+
+func _delete_socket() -> void:
+	if _creature == null or not _definition.get("sockets", {}).has(_socket.text):
+		_message.text = "Select a defined socket."
+		return
+	_creature.remove_socket(_socket.text)
+	_definition.sockets.erase(_socket.text)
+	_definition.get("attachments", {}).erase(_socket.text)
+	_socket.text = ""
+	_asset.text = ""
+	_dirty = true
+	_refresh_socket_choices()
+	_refresh_asset_choices()
+	_message.text = "Socket and attachment removed; model files retained."
 
 
 func _attach() -> void:
@@ -261,6 +340,7 @@ func _attach() -> void:
 				_definition["attachments"] = {}
 			_definition["attachments"][_socket.text] = _asset.text
 			_dirty = true
+			_refresh_asset_choices()
 
 
 func _select_clip(index: int) -> void:

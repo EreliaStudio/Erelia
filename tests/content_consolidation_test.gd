@@ -7,6 +7,8 @@ const Fixtures = preload("res://shared/entities/fixture_catalog.gd")
 const City = preload("res://applications/server/world/city_definition.gd")
 const Camp = preload("res://shared/voxel/camp_definition.gd")
 const Dependencies = preload("res://applications/content_studio/dependency_validation.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
 const Stream = preload("res://applications/server/world/exploration_stream.gd")
 
 
@@ -48,6 +50,36 @@ func _run() -> void:
 	world_editor.delete_world()
 	if not _check(not FileAccess.file_exists(workspace.path_join("worlds/renamed-world.json")), "world delete"):
 		return
+	# Multiple authored root biomes must reach the native terrain graph.
+	world_editor._load_world("world-1.json")
+	world_editor.duplicate_world()
+	world_editor._world_id.text = "multi-biome"
+	world_editor._references.biomes.text = "biomes/forest.json, biomes/meadow.json"
+	world_editor._save_world()
+	if not _check(world_editor._world_file == "multi-biome.json", "multi-biome world saves: " + studio._status.text):
+		return
+	var multi: Dictionary = JsonFile.read(workspace.path_join("worlds/multi-biome.json")).data
+	var terrain := Terrain.new()
+	var terrain_error := terrain.configure(workspace, multi, "multi-seed", Chunk.catalog(workspace))
+	if not _check(terrain_error.is_empty() and terrain.prepared.graph.definitions.has("meadow") and terrain.prepared.graph.order.size() == 2, "native multi-biome composition: " + terrain_error):
+		return
+	# Simulate a damaged external World dependency. An otherwise valid
+	# upstream biome edit must fail closed instead of persisting blindly.
+	var broken_world := multi.duplicate(true)
+	broken_world.minor_dungeons = ["dungeons/nonexistent.json"]
+	JsonFile.write(workspace.path_join("worlds/multi-biome.json"), broken_world)
+	var biome_path := "biomes/forest.json"
+	var initial_biome: Dictionary = JsonFile.read(workspace.path_join(biome_path)).data
+	var candidate_biome := initial_biome.duplicate(true)
+	candidate_biome.height.maximum += 1
+	var dependency_error := Dependencies.check(workspace, biome_path, candidate_biome)
+	if not _check("worlds/multi-biome.json" in dependency_error and JsonFile.read(workspace.path_join(biome_path)).data == initial_biome, "invalid World dependency blocks upstream write: " + dependency_error):
+		return
+	JsonFile.write(workspace.path_join("worlds/multi-biome.json"), multi)
+	if not _check(Dependencies.check(workspace, biome_path, candidate_biome).is_empty(), "valid multi-biome dependency transaction"):
+		return
+	world_editor._load_world("multi-biome.json")
+	world_editor.delete_world()
 	var creature := studio._creature_editor
 	creature.duplicate_creature()
 	creature._id.text = "test-creature"

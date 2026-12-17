@@ -13,6 +13,9 @@ const Camp = preload("res://shared/voxel/camp_definition.gd")
 const City = preload("res://applications/server/world/city_definition.gd")
 const Composer = preload("res://shared/voxel/site_composer.gd")
 const World = preload("res://shared/world_config.gd")
+const Server = preload("res://shared/server_config.gd")
+const Terrain = preload("res://shared/voxel/world_terrain.gd")
+const Chunk = preload("res://shared/voxel/chunk.gd")
 
 # Revalidate explicitly dependent authoring assets against an isolated candidate.
 # The live workspace is never modified, even on a failed dependency check.
@@ -40,7 +43,7 @@ static func check(root: String, reference: String, candidate: Dictionary) -> Str
 		var changed: String = affected[cursor]
 		cursor += 1
 		for path: String in documents:
-			if not path in affected and References._contains(documents[path], changed, ""):
+			if not path in affected and _depends_on(path, documents[path], changed):
 				affected.append(path)
 	if affected.size() == 1:
 		return ""
@@ -56,6 +59,55 @@ static func check(root: String, reference: String, candidate: Dictionary) -> Str
 				break
 	_remove(sandbox)
 	return error
+
+
+static func _depends_on(path: String, data: Variant, changed: String) -> bool:
+	if References._contains(data, changed, ""):
+		return true
+	if not data is Dictionary or not path.begins_with("worlds/"):
+		return false
+	# Any world may host a city under the server cadence. Camps similarly
+	# use a default kit when enabled without an explicit asset reference.
+	return changed == data.get("city_definition", City.DEFAULT_REFERENCE) or ((data.get("camps", 0) is float or data.get("camps", 0) is int) and data.get("camps", 0) > 0 and changed == data.get("camp_definition", Camp.DEFAULT))
+
+
+# Same validation for direct World saves and upstream asset transactions.
+static func world_error(root: String, data: Dictionary) -> String:
+	var error := World.validate(data)
+	if not error.is_empty():
+		return error
+	for reference in data.biomes:
+		var biome := Biome.load_file(root, reference)
+		if biome.has("error"):
+			return str(biome.error)
+	for references in data.prefabs.values():
+		for reference in references:
+			var prefab := Prefab.load_file(root, reference)
+			if prefab.has("error"):
+				return str(prefab.error)
+	var dungeons: Array = data.minor_dungeons.duplicate()
+	if not data.grand_dungeon.is_empty():
+		dungeons.append(data.grand_dungeon)
+	for reference in dungeons:
+		var loaded := JsonFile.read(root.path_join(reference))
+		if loaded.has("error") or not loaded.get("data") is Dictionary:
+			return "Invalid dungeon reference: " + reference
+		var definition := Composer.new(root).dungeon_definition(loaded.data)
+		if definition.has("error"):
+			return str(definition.error)
+	if data.has("camp_definition") or int(data.get("camps", 0)) > 0:
+		var camp := Camp.load_file(root, data.get("camp_definition", Camp.DEFAULT))
+		if camp.has("error"):
+			return str(camp.error)
+	# Legacy worlds with no authored override retain the runtime default.
+	if data.has("city_prefabs") or data.has("city_definition"):
+		var city := City.for_world(root, data)
+		if city.has("error"):
+			return str(city.error)
+	var catalog := Chunk.catalog(root)
+	if catalog.has("error"):
+		return str(catalog.error)
+	return Terrain.new().configure(root, data, data.seed, catalog)
 
 
 static func _snapshot(root: String, sandbox: String, documents: Dictionary, reference: String, candidate: Dictionary) -> String:
@@ -104,10 +156,15 @@ static func _validate(root: String, reference: String, data: Variant) -> String:
 		"cities":
 			return City.validate(root, data).get("error", "")
 		"worlds":
-			var error := World.validate(data)
+			return world_error(root, data)
+		"servers":
+			var error := Server.validate(data)
 			if not error.is_empty():
 				return error
-			return City.for_world(root, data).get("error", "") if data.has("city_prefabs") or data.has("city_definition") else ""
+			for city_reference in data.get("city_definitions", {}).values():
+				var city := City.load_file(root, {}, city_reference)
+				if city.has("error"):
+					return str(city.error)
 	return ""
 
 

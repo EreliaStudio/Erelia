@@ -16,6 +16,9 @@ var _orientation := OptionButton.new()
 var _rotation := OptionButton.new()
 var _summary := Label.new()
 var _pick_anchor := Button.new()
+var _brush_popup := PopupPanel.new()
+var _brush_first: Array[SpinBox] = []
+var _brush_last: Array[SpinBox] = []
 const MarkerForm = preload("res://applications/content_studio/structured_json.gd")
 const MarkerFields = preload("res://applications/content_studio/content_fields.gd")
 var _marker_input := MarkerForm.new()
@@ -120,6 +123,20 @@ func build_fields() -> void:
 	button(controls, "Frame", _view.frame)
 	button(controls, "Undo", _undo)
 	button(controls, "Redo", _redo)
+	button(controls, "Volume brush", _open_brush)
+	add_child(_brush_popup)
+	var brush := VBoxContainer.new()
+	_brush_popup.add_child(brush)
+	_caption(brush, "Inclusive voxel coordinates (X / Y / Z)")
+	_caption(brush, "First corner")
+	_brush_first = _vector_fields(brush, 0, Prefab.MAX_DIMENSION - 1)
+	_caption(brush, "Opposite corner")
+	_brush_last = _vector_fields(brush, 0, Prefab.MAX_DIMENSION - 1)
+	_caption(brush, "Fill uses the selected palette voxel and orientation.")
+	_caption(brush, "Erase removes cells; the Air palette entry carves.")
+	var brush_actions := _toolbar(brush)
+	button(brush_actions, "Fill volume", func() -> void: _apply_brush(false))
+	button(brush_actions, "Erase volume", func() -> void: _apply_brush(true))
 	view_column.add_child(_view)
 	_view.custom_minimum_size = Vector2(320, 230)
 	_caption(view_column, "LMB: place • RMB: erase • MMB: orbit • Shift+MMB: pan • Wheel: zoom")
@@ -256,6 +273,30 @@ func _edit_cell(point: Vector3i, erase: bool) -> void:
 			_modified()
 	elif not reference.is_empty() and _document.put(point, reference, _orientation.selected):
 		_modified()
+
+
+func _open_brush() -> void:
+	if _rotation.selected != 0:
+		status.text = "Return to the unrotated preview before editing."
+		return
+	for axis in range(3):
+		_brush_first[axis].max_value = _document.size[axis] - 1
+		_brush_last[axis].max_value = _document.size[axis] - 1
+	_brush_first[1].value = _layer.value
+	_brush_last[1].value = _layer.value
+	_brush_popup.popup_centered(Vector2i(440, 250))
+
+
+func _apply_brush(remove: bool) -> void:
+	if _rotation.selected != 0:
+		return
+	var error := _document.edit_volume(_read_vector(_brush_first), _read_vector(_brush_last), _palette.reference(), _orientation.selected, remove)
+	if not error.is_empty():
+		status.text = error
+		return
+	_modified()
+	_brush_popup.hide()
+	status.text = "Volume updated. Undo restores the entire operation."
 
 
 func _undo() -> void:

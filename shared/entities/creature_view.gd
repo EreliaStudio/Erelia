@@ -156,6 +156,25 @@ static func valid_scale(value: Variant) -> bool:
 	return true
 
 
+# Rebinding a socket moves its current accessory immediately, preserving its
+# local transform, so the preview matches a reloaded creature definition.
+func define_socket(id: String, path: String) -> bool:
+	if not JsonFile.valid_id(id) or not parts.has(path):
+		return false
+	var node: Node3D = parts[path]
+	if _attachments.has(id):
+		var accessory: Node3D = _attachments[id]
+		if accessory.get_parent() != node:
+			accessory.reparent(node, false)
+	sockets[id] = node
+	return true
+
+
+func remove_socket(id: String) -> void:
+	clear_attachment(id)
+	sockets.erase(id)
+
+
 func set_attachment(id: String, root: String, filename: String) -> String:
 	if not sockets.has(id):
 		return "Unknown socket."
