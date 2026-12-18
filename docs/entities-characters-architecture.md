@@ -219,6 +219,14 @@ copying Godot classes.
   Skinning, IK, freeform imported meshes and per-model collision geometry are
   out of scope. Collision and navigation profiles stay separate from visual
   models.
+- **Textures**: forms carry authoring base colours for preview and baking. A
+  textured model references one albedo atlas under `textures/models/`; the
+  Studio lists, imports and selects files from that folder, while editing
+  happens externally. UV slots stay stable across non-topology edits.
+  `Bake texture` generates an atlas from the authoring colours; duplicating a
+  model with another texture produces a variant while preserving
+  Element/AttachmentPoint IDs and clip compatibility. There are no per-part or
+  per-species colour overrides in the runtime.
 - **Clip**: an object-independent sequence of chronological steps. A step may
   address AttachmentPoint rotation (quaternion), Element translation and
   Element scale. Interpolation uses Sparkle's Linear, Quadratic, Cubic and
@@ -250,17 +258,21 @@ copying Godot classes.
 
 ### Content Studio ownership
 
-- **Modeling** owns native models: geometry, Elements, materials, UVs and
-  AttachmentPoints. It includes a temporary preview of proportions and
-  attachments but does not write actor proportions or animation keys.
+- **Modeling** owns native models: geometry, Elements, base materials, UVs,
+  texture bake/selection and AttachmentPoints. It includes a temporary preview
+  of proportions and attachments but does not write actor proportions or
+  animation keys.
 - **Animation** owns reusable clips, key/step editing and playback preview. The
   timeline is a derived per-target view over steps. It never edits geometry.
 - **Actor appearance** binds a model, proportions, accessories, playback set and
   semantic states. It is shared by Hero/NPC bindings and later Monsters; it is
   not a fourth geometry or clip editor.
-- **Monsters** owns species, behavior tuning and species-specific appearance
-  variants. **Shapes**, **Blocks** and **Prefabs** keep voxel geometry and
-  placement; they do not share mesh data with native models.
+- **Monsters** owns the `monsters/<id>.json` species catalog, native model or
+  duplicated texture variant selection, equipment on free sockets, provisional
+  HP/AP/MP authoring, exploration behavior and a reserved future gambit
+  surface. **Shapes**, **Blocks** and **Prefabs** keep voxel geometry and
+  placement; they do not share mesh data with native models. Camps and
+  Dungeons reference species IDs only and never embed visual or combat data.
 
 ### Delivery and verification
 
