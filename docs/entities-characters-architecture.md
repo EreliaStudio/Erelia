@@ -253,8 +253,11 @@ copying Godot classes.
   format are deleted, not adapted. The presentation controller, proportions,
   free-point attachments, first-person visibility and collider behavior remain
   Erelia client concerns.
-- Models, clips and appearances are client-only content. The server carries
-  appearance/model identifiers and never opens or packages visual files.
+- Models, clips, appearances and `textures/models/` are client-only content.
+  The server carries appearance/model identifiers and never opens or packages
+  visual files. `monsters/<id>.json` is duplicated in both client and server
+  packages: the server reads species/behaviour and other non-visual gameplay
+  data, while the client resolves the appearance from its own copy.
 
 ### Content Studio ownership
 
@@ -264,18 +267,17 @@ copying Godot classes.
   animation keys.
 - **Animation** owns reusable clips, key/step editing and playback preview. The
   timeline is a derived per-target view over steps. It never edits geometry.
-- **Actor appearance** binds a model, proportions, accessories, playback set and
-  semantic states. It is shared by Hero/NPC bindings and later Monsters; it is
-  not a fourth geometry or clip editor.
-- **Monsters** owns the `monsters/<id>.json` species catalog, native model or
-  duplicated texture variant selection, equipment on free sockets, provisional
-  HP (Health Points), AP (Action Points) and MP (Movement Points) authoring,
-  exploration behavior and a reserved future gambit surface. AP and MP are the
-  action and movement budgets future combat and gambits will spend; no extra
-  combat stats are frozen yet and no combat runtime consumes them. **Shapes**,
+- **Actor appearance** is `appearances/<id>.json`: a model reference,
+  proportions, playback set and semantic states. It is shared by Hero/NPC
+  bindings and Monsters; it is not a geometry, texture, artifact or clip editor.
+- **Monsters** owns the `monsters/<id>.json` species catalog: appearance
+  reference, exploration behavior and a reserved monster-only artifact list.
+  Artifacts attach only to a monster on free AttachmentPoints; a later artifact
+  contract may give each one its own model/socket binding, stats and behavior.
+  No combat stats, HP/AP/MP or gambits are part of this slice. **Shapes**,
   **Blocks** and **Prefabs** keep voxel geometry and placement; they do not
   share mesh data with native models. Camps and Dungeons reference species IDs
-  only and never embed visual or combat data.
+  only and never embed visual data.
 
 ### Delivery and verification
 
