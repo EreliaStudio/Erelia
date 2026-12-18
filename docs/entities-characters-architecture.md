@@ -91,7 +91,11 @@ EntityRegistry owns every live entity; ExplorationObserver holds a reference to 
 - Most risk is in network transition and observer ownership/portal teardown. Integrate in reviewable Stories with compatibility tests. Do not let late membership deltas or skipped motion batches leak views. Account persistence unchanged; future roster persistence not prematurely modeled.
 - Contract requires approval; exact content schema, public signatures, packet envelope and visual trial remain provisional. No API is committed as code. No tests run for this documentation-only proposal. Existing performance qualification gaps remain.
 
-## Revision: Blockbench-first creature presentation (2026-12-17)
+## Superseded revision: Blockbench-first creature presentation (2026-12-17)
+
+Superseded on 2026-12-18 by the native-first revision below. The glTF loader,
+Blockbench validation gate and creature format described here are not part of
+the target and are scheduled for removal.
 
 The maintainer requested external Blockbench authoring, native Godot animation,
 per-element proportions, accessories and a playable, visibly animated Hero.
@@ -178,3 +182,83 @@ The compact wire result meets the 60 Hz target and returns aggregate network
 payload to approximately baseline in this test. CPU p99 and client memory remain
 higher. This is not a GPU benchmark, sustained endurance test, or a claim that
 all production Worlds have the same performance.
+
+## Revision: Native-first model and clip authoring (2026-12-18)
+
+The maintainer chose a clean native-first visual pipeline. This supersedes the
+Blockbench-first revision, the glTF creature format and the external-tool
+validation gate above. Blockbench and the GLB/glTF creature pipeline are removed
+with no compatibility layer. Existing skinning, glTF import and Blockbench
+workflows are not migrated.
+
+The target is also a functional prototype for Sparkle's Model3D concepts. The
+portable part is the data and playback semantics: Element, AttachmentPoint,
+Animation and Animator. Godot provides rendering, scene nodes and input in
+Erelia; a later Sparkle implementation can consume the same contract without
+copying Godot classes.
+
+### Native assets
+
+- **Model**: a tree of rigid Elements. Each Element has a stable ID separate
+  from its display name, an `anchor` rest transform, geometry pieces,
+  materials/UVs and named AttachmentPoints. An AttachmentPoint has a local
+  transform and may contain one child Element. A point with a structural child
+  is presented as a joint; an empty point is a free socket. There is no second
+  joint/socket data type.
+- **Geometry**: native parametric low-poly primitives, extruded planar profiles
+  and planarity-preserving face edits. Elements remain rigid. Skinning, IK,
+  freeform imported meshes and per-model collision geometry are out of scope.
+  Collision and navigation profiles stay separate from visual models.
+- **Clip**: an object-independent sequence of chronological steps. A step may
+  address AttachmentPoint rotation (quaternion), Element translation and
+  Element scale. Interpolation uses Sparkle's Linear, Quadratic, Cubic and
+  Logarithmic time curves. Compiled channels are derived and are not stored as
+  a second source of truth.
+- **Playback set and appearance**: a clip does not know whether it is the
+  default and has no intrinsic exit. Default/exit selection, concurrent-clip
+  compatibility and Erelia semantic state bindings (idle, walk, run, jump, fall,
+  land) belong to a separate appearance or playback profile. The appearance
+  references a model, proportion multipliers, accessories on free points and
+  clip bindings. Proportions are applied outside clip-driven scale so animated
+  scale never erases actor proportions.
+
+### Runtime
+
+- One shared native loader, validator and clip player serves Content Studio and
+  the game. Native clips sample channels onto Element and AttachmentPoint
+  transforms using Sparkle Animator rules: the default loops; one-shot clips
+  finish and start their exit; starting a clip captures the current pose for
+  channels whose first key is after t=0; disjoint clips may run together and
+  overlapping target ownership is rejected explicitly.
+- Native actor presentation does not use `GLTFDocument` or `AnimationPlayer`.
+  The old creature loader, bundled `hero.gltf` and the old `creatures/*.json`
+  format are deleted, not adapted. The presentation controller, proportions,
+  free-point attachments, first-person visibility and collider behavior remain
+  Erelia client concerns.
+- Models, clips and appearances are client-only content. The server carries
+  appearance/model identifiers and never opens or packages visual files.
+
+### Content Studio ownership
+
+- **Modeling** owns native models: geometry, Elements, materials, UVs and
+  AttachmentPoints. It includes a temporary preview of proportions and
+  attachments but does not write actor proportions or animation keys.
+- **Animation** owns reusable clips, key/step editing and playback preview. The
+  timeline is a derived per-target view over steps. It never edits geometry.
+- **Actor appearance** binds a model, proportions, accessories, playback set and
+  semantic states. It is shared by Hero/NPC bindings and later Monsters; it is
+  not a fourth geometry or clip editor.
+- **Monsters** owns species, behavior tuning and species-specific appearance
+  variants. **Shapes**, **Blocks** and **Prefabs** keep voxel geometry and
+  placement; they do not share mesh data with native models.
+
+### Delivery and verification
+
+The work is split across ERE-83 (portable model/clip contract and runtime),
+ERE-62 (Modeling), ERE-66 (Animation), ERE-84 (native actor appearances),
+ERE-82 (native bundled actor visuals and removal of the glTF pipeline) and
+ERE-68 (Monsters). ERE-36 and ERE-37 are canceled. ERE-38 depends on ERE-82.
+No dual runtime or backward-compatibility fixture is kept: before the old loader
+and assets are deleted, the bundled Hero, NPC and monster are recreated as real
+native assets in the Studio. Automated contract, playback, validation, packaging
+and multiplayer regression tests plus real runtime captures are required.
