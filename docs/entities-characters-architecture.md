@@ -213,12 +213,12 @@ copying Godot classes.
   its root anchor is its mounting pivot. Linked instances expand under the host
   with namespaced IDs; cycles, duplicate instance IDs and removal of a
   referenced part are rejected.
-- **Geometry**: native parametric low-poly solids including box, slab, tapered
-  box/wedge, cylinder, cone, pyramid, n-sided prism, low-poly sphere, extruded
-  planar profiles and planarity-preserving face edits. Elements remain rigid.
-  Skinning, IK, freeform imported meshes and per-model collision geometry are
-  out of scope. Collision and navigation profiles stay separate from visual
-  models.
+- **Geometry**: native parametric low-poly solids for the first contract include
+  box, slab, tapered box/wedge, cylinder, cone, pyramid, n-sided prism and
+  low-poly sphere. Extruded planar profiles and planarity-preserving face edits
+  are deferred to ERE-85. Elements remain rigid. Skinning, IK, freeform imported
+  meshes and per-model collision geometry are out of scope. Collision and
+  navigation profiles stay separate from visual models.
 - **Textures**: forms carry authoring base colours for preview and baking. A
   textured model references one albedo atlas under `textures/models/`; the
   Studio lists, imports and selects files from that folder, while editing
