@@ -205,10 +205,20 @@ copying Godot classes.
   transform and may contain one child Element. A point with a structural child
   is presented as a joint; an empty point is a free socket. There is no second
   joint/socket data type.
-- **Geometry**: native parametric low-poly primitives, extruded planar profiles
-  and planarity-preserving face edits. Elements remain rigid. Skinning, IK,
-  freeform imported meshes and per-model collision geometry are out of scope.
-  Collision and navigation profiles stay separate from visual models.
+- **Model root and parts**: each model has one geometry-less Model root at the
+  ground origin. Moving or rotating it transforms the whole model while child
+  anchors stay local; ground helpers translate it so the lowest visible
+  rest-pose point reaches Y = 0. An AttachmentPoint child may be a linked part
+  reference with a local instance ID. The part uses the same model format and
+  its root anchor is its mounting pivot. Linked instances expand under the host
+  with namespaced IDs; cycles, duplicate instance IDs and removal of a
+  referenced part are rejected.
+- **Geometry**: native parametric low-poly solids including box, slab, tapered
+  box/wedge, cylinder, cone, pyramid, n-sided prism, low-poly sphere, extruded
+  planar profiles and planarity-preserving face edits. Elements remain rigid.
+  Skinning, IK, freeform imported meshes and per-model collision geometry are
+  out of scope. Collision and navigation profiles stay separate from visual
+  models.
 - **Clip**: an object-independent sequence of chronological steps. A step may
   address AttachmentPoint rotation (quaternion), Element translation and
   Element scale. Interpolation uses Sparkle's Linear, Quadratic, Cubic and
