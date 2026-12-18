@@ -269,10 +269,13 @@ copying Godot classes.
   not a fourth geometry or clip editor.
 - **Monsters** owns the `monsters/<id>.json` species catalog, native model or
   duplicated texture variant selection, equipment on free sockets, provisional
-  HP/AP/MP authoring, exploration behavior and a reserved future gambit
-  surface. **Shapes**, **Blocks** and **Prefabs** keep voxel geometry and
-  placement; they do not share mesh data with native models. Camps and
-  Dungeons reference species IDs only and never embed visual or combat data.
+  HP (Health Points), AP (Action Points) and MP (Movement Points) authoring,
+  exploration behavior and a reserved future gambit surface. AP and MP are the
+  action and movement budgets future combat and gambits will spend; no extra
+  combat stats are frozen yet and no combat runtime consumes them. **Shapes**,
+  **Blocks** and **Prefabs** keep voxel geometry and placement; they do not
+  share mesh data with native models. Camps and Dungeons reference species IDs
+  only and never embed visual or combat data.
 
 ### Delivery and verification
 
