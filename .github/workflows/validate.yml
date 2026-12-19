@@ -184,6 +184,8 @@ jobs:
         run: python3 tests/run_studio_shell.py "$GODOT"
       - name: Test in-game prefabs creative workspace
         run: python3 tests/run_prefab_workspace.py "$GODOT"
+      - name: Test in-game shapes creative workspace
+        run: python3 tests/run_shapes_workspace.py "$GODOT"
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
       - name: Validate consolidated content editors and server bindings
