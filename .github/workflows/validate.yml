@@ -608,17 +608,19 @@ jobs:
           (cd applications/account_server/direct && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o ../../../build/account-server-direct/EreliaAccountServer.exe .)
       - name: Install NSIS
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis
-      - name: Test the installer builder and build the Windows installer
+      - name: Test the installer builder and build both Windows installers
         run: |
           set -euo pipefail
           python3 tests/installer_test.py
-          python3 tools/build_installer.py
+          python3 tools/build_installer.py --kind game
+          python3 tools/build_installer.py --kind account
           python3 - <<'PY'
           import pathlib
-          path = pathlib.Path("build/dist/EreliaSetup-Windows-x64.exe")
-          assert path.is_file() and path.stat().st_size > 64 * 1024
-          assert path.read_bytes()[:2] == b"MZ"
-          print("WINDOWS_INSTALLER_BUILT", path, path.stat().st_size)
+          for name in ("EreliaSetup-Windows-x64.exe", "EreliaAccountServerSetup-Windows-x64.exe"):
+              path = pathlib.Path("build/dist") / name
+              assert path.is_file() and path.stat().st_size > 64 * 1024
+              assert path.read_bytes()[:2] == b"MZ"
+              print("WINDOWS_INSTALLER_BUILT", path, path.stat().st_size)
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
@@ -655,6 +657,13 @@ jobs:
           name: EreliaSetup-Windows-x64
           path: build/dist/EreliaSetup-Windows-x64.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.publish_packages == true }}
+        with:
+          retention-days: 7
+          name: EreliaAccountServerSetup-Windows-x64
+          path: build/dist/EreliaAccountServerSetup-Windows-x64.exe
+          if-no-files-found: error
 
   windows-installed-smoke:
     name: Native Windows application smoke tests
@@ -676,19 +685,28 @@ jobs:
           foreach ($app in @('EreliaClient', 'EreliaServer')) {
             Expand-Archive -LiteralPath "archives/$app-Windows-x64.zip" -DestinationPath "installed/$app"
           }
-      - name: Test the Windows installer silently
+      - name: Test both Windows installers silently
         if: ${{ inputs.publish_packages == true }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = (Resolve-Path 'archives/EreliaSetup-Windows-x64.exe').Path
-          $target = Join-Path $env:RUNNER_TEMP 'EreliaInstalled'
-          $process = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$target") -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
-          foreach ($relative in @('Client\EreliaClient.exe', 'Server\EreliaServer.exe', 'AccountServer\EreliaAccountServer.exe')) {
-            if (-not (Test-Path (Join-Path $target $relative))) { throw "Installer did not install $relative" }
+          $gameInstaller = (Resolve-Path 'archives/EreliaSetup-Windows-x64.exe').Path
+          $gameTarget = Join-Path $env:RUNNER_TEMP 'EreliaGameInstalled'
+          $process = Start-Process -FilePath $gameInstaller -ArgumentList @('/S', "/D=$gameTarget") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Game installer exited with code $($process.ExitCode)" }
+          foreach ($relative in @('Client\EreliaClient.exe', 'Server\EreliaServer.exe', 'Uninstall.exe')) {
+            if (-not (Test-Path (Join-Path $gameTarget $relative))) { throw "Game installer did not install $relative" }
           }
-          $account = Join-Path $target 'AccountServer\EreliaAccountServer.exe'
+          if (Test-Path (Join-Path $gameTarget 'AccountServer')) { throw 'Game installer must not install AccountServer' }
+
+          $accountInstaller = (Resolve-Path 'archives/EreliaAccountServerSetup-Windows-x64.exe').Path
+          $accountTarget = Join-Path $env:RUNNER_TEMP 'EreliaAccountServerInstalled'
+          $process = Start-Process -FilePath $accountInstaller -ArgumentList @('/S', "/D=$accountTarget") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Account server installer exited with code $($process.ExitCode)" }
+          foreach ($relative in @('AccountServer\EreliaAccountServer.exe', 'Uninstall.exe')) {
+            if (-not (Test-Path (Join-Path $accountTarget $relative))) { throw "Account server installer did not install $relative" }
+          }
+          $account = Join-Path $accountTarget 'AccountServer\EreliaAccountServer.exe'
           $accountProcess = Start-Process -FilePath $account -ArgumentList @('--listen', '127.0.0.1:18080', '--data', (Join-Path $env:RUNNER_TEMP 'erelia-installer-accounts.json')) -PassThru
           try {
             $ready = $false
@@ -702,7 +720,6 @@ jobs:
           } finally {
             if (-not $accountProcess.HasExited) { Stop-Process -Id $accountProcess.Id -Force }
           }
-          if (-not (Test-Path (Join-Path $target 'Uninstall.exe'))) { throw 'Uninstaller missing' }
       - name: Run native executables and verify persisted workspace and database
         run: python tests/native_distribution_smoke.py installed
   # Assembly and coastal tests also verify Studio/server generation parity.

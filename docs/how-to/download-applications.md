@@ -16,18 +16,25 @@ On Linux, use `tar -xzf EreliaClient-Linux-x64.tar.gz` (substitute the
 corresponding name); executable permissions are preserved. The Linux client
 needs a graphical environment; the game server is headless.
 
-### Windows one-click installer
+### Windows installers
 
-Windows releases also publish `EreliaSetup-Windows-x64.exe`. Run it directly;
-it installs the Erelia client with its bundled local server, the dedicated
-game server and the direct account server in one operation, creates Start Menu
-shortcuts (including `Erelia Account Server` for the in-game username/password
-flow), and registers an uninstaller. The default per-user location is
-`%LOCALAPPDATA%\Programs\Erelia`; no administrator elevation is required.
+Windows releases publish two separate one-click installers:
+
+- `EreliaSetup-Windows-x64.exe` installs the game: the Erelia client with its
+  bundled local server and the dedicated Erelia server. It creates the
+  `Erelia` and `Erelia Server` Start Menu shortcuts (plus a Desktop shortcut for
+  the client) and an uninstaller. The default per-user location is
+  `%LOCALAPPDATA%\Programs\Erelia`; no administrator elevation is required.
+- `EreliaAccountServerSetup-Windows-x64.exe` installs the account server
+  separately, under `%LOCALAPPDATA%\Programs\Erelia Account Server`, with its
+  own `Erelia Account Server` Start Menu shortcut and uninstaller. The account
+  server is not installed by the game installer.
+
 The direct account server stores its data in `%APPDATA%\Erelia\accounts.json`
-and listens on `127.0.0.1:8080` by default. Start its shortcut before using
-online/signed-in play, or use `Play offline` without it. The standalone
-archives remain available for server deployments and manual Linux installs.
+and listens on `127.0.0.1:8080` by default. Install and start it on the
+machine that hosts accounts before using online/signed-in play, or use
+`Play offline` without it. The standalone archives remain available for server
+deployments and manual Linux installs.
 
 Keep the entire distribution together: the client includes the matching
 platform's dedicated server under `server/` for solo play; both have

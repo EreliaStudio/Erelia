@@ -8,8 +8,10 @@ import zipfile
 APPLICATIONS = ("EreliaClient", "EreliaServer", "EreliaAccountServer")
 ASSETS = {f"{app}-{suffix}" for app in APPLICATIONS
           for suffix in ("Windows-x64.zip", "Linux-x64.tar.gz")}
-INSTALLER = "EreliaSetup-Windows-x64.exe"
-ASSETS.add(INSTALLER)
+GAME_INSTALLER = "EreliaSetup-Windows-x64.exe"
+ACCOUNT_INSTALLER = "EreliaAccountServerSetup-Windows-x64.exe"
+INSTALLERS = {GAME_INSTALLER, ACCOUNT_INSTALLER}
+ASSETS |= INSTALLERS
 MANIFEST = "PACKAGE-MANIFEST.sha256"
 
 
@@ -68,7 +70,7 @@ def prepare(root):
         path = root / name
         if not path.is_file() or path.is_symlink() or not path.stat().st_size:
             raise ValueError(f"Invalid release asset: {name}")
-        if name == INSTALLER:
+        if name in INSTALLERS:
             verify_installer(path)
         else:
             verify_archive(path)
