@@ -6,6 +6,40 @@ const BORDER := Color("#526072")
 const TEXT := Color("#edf0f5")
 const MUTED := Color("#aab4c1")
 const ACCENT := Color("#365d88")
+const ACTIVE := Color("#78c8ff")
+const ACTIVE_DARK := Color("#24415f")
+const PANEL_DEEP := Color("#0f1724")
+const PANEL_RAISED := Color("#1a2636")
+const DANGER := Color("#ff8f8f")
+
+
+static func create_studio() -> Theme:
+	var result := create()
+	result.set_color("font_color", "Label", TEXT)
+	result.set_color("font_color", "Button", TEXT)
+	result.set_color("font_hover_color", "Button", Color.WHITE)
+	result.set_color("font_pressed_color", "Button", PANEL_DEEP)
+	result.set_color("font_focus_color", "Button", Color.WHITE)
+	result.set_color("font_disabled_color", "Button", MUTED.darkened(0.35))
+	result.set_stylebox("panel", "PanelContainer", _surface(PANEL_RAISED, BORDER))
+	result.set_stylebox("normal", "Button", _surface(SURFACE, BORDER))
+	result.set_stylebox("hover", "Button", _surface(ACTIVE_DARK, ACTIVE))
+	result.set_stylebox("pressed", "Button", _surface(ACTIVE, ACTIVE))
+	result.set_stylebox("disabled", "Button", _surface(PANEL_DEEP, BORDER.darkened(0.35)))
+	var focus := _surface(Color.TRANSPARENT, ACTIVE)
+	focus.draw_center = false
+	result.set_stylebox("focus", "Button", focus)
+	result.add_type("PrimaryButton")
+	result.set_type_variation("PrimaryButton", "Button")
+	result.set_stylebox("normal", "PrimaryButton", _surface(ACTIVE.darkened(0.25), ACTIVE))
+	result.set_stylebox("hover", "PrimaryButton", _surface(ACTIVE, Color.WHITE))
+	result.set_stylebox("pressed", "PrimaryButton", _surface(ACTIVE.darkened(0.4), ACTIVE))
+	result.add_type("DangerButton")
+	result.set_type_variation("DangerButton", "Button")
+	result.set_stylebox("normal", "DangerButton", _surface(Color("#3a2028"), Color("#8a4654")))
+	result.set_stylebox("hover", "DangerButton", _surface(Color("#5b2632"), DANGER))
+	result.set_stylebox("pressed", "DangerButton", _surface(Color("#7a2d3c"), DANGER))
+	return result
 
 
 static func create() -> Theme:

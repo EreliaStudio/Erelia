@@ -1,5 +1,7 @@
 extends Control
 
+signal studio_requested
+
 const Offline = preload("res://shared/offline_session.gd")
 const Accounts = preload("res://shared/account_api.gd")
 const Config = preload("res://shared/runtime_config.gd")
@@ -24,6 +26,7 @@ var _remember_login: CheckBox
 var _oidc := OIDC.new()
 var _hosting := Hosting.new()
 var _history := History.new()
+var _studio_active := false
 
 
 func _ready() -> void:
@@ -45,12 +48,38 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _studio_active:
+		return
 	_hosting.poll()
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _studio_active:
 		_quit()
+
+
+func suspend_for_studio() -> void:
+	_studio_active = true
+	visible = false
+	set_process(false)
+
+
+func resume_from_studio() -> void:
+	_studio_active = false
+	visible = true
+	set_process(true)
+	if _page == null:
+		return
+	for child in _page.find_children("*", "Button", true, false):
+		if child is Button and child.visible and not child.disabled:
+			child.grab_focus()
+			break
+
+
+func _request_studio() -> void:
+	if _studio_active:
+		return
+	studio_requested.emit()
 
 
 func _exit_tree() -> void:
@@ -115,6 +144,7 @@ func _show_login(message: String = "") -> void:
 	_page.add_child(_remember_login)
 	_button(_page, "Sign in / Register", _authenticate)
 	_button(_page, "Play offline", _enter_offline)
+	_button(_page, "Content Studio", _request_studio)
 	_button(_page, "Cancel login", _oidc.cancel)
 	_button(_page, "Quit", _quit)
 
@@ -168,6 +198,7 @@ func _show_main(message: String = "") -> void:
 	_button(_page, "Continue Game", _show_saves)
 	if not _offline:
 		_button(_page, "Online", _show_online)
+	_button(_page, "Content Studio", _request_studio)
 	_button(_page, "Settings", _show_settings)
 	if _offline:
 		_button(_page, "Back to sign in", _leave_offline)

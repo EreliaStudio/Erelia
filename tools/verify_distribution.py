@@ -86,7 +86,7 @@ def verify(root, app, platform, archive=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=pathlib.Path)
-    parser.add_argument("app", choices=["EreliaClient", "EreliaServer", "EreliaContentCreator", "EreliaAccountServer"])
+    parser.add_argument("app", choices=["EreliaClient", "EreliaServer", "EreliaAccountServer"])
     parser.add_argument("platform", choices=["windows", "linux"])
     parser.add_argument("--archive", type=pathlib.Path)
     args = parser.parse_args()

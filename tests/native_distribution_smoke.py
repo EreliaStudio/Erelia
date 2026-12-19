@@ -31,15 +31,8 @@ def main(root):
     env = dict(os.environ)
     with tempfile.TemporaryDirectory(prefix="erelia-native-") as temp:
         temp = pathlib.Path(temp)
-        workspace = temp / "studio workspace"
-        workspace.mkdir()
-        studio = root / "EreliaContentCreator" / ("EreliaContentCreator" + extension)
         client = root / "EreliaClient" / ("EreliaClient" + extension)
         server = root / "EreliaServer" / ("EreliaServer" + extension)
-        smoke(studio, ["--", "--studio-smoke-workspace=" + workspace.as_posix()],
-              temp / "studio.log", env, "STUDIO_EXPORTED_SMOKE_PASSED")
-        if not (workspace / "entities/fixtures.json").is_file():
-            raise RuntimeError("Studio did not create its external workspace")
         smoke(client, ["--quit-after", "60"], temp / "client.log", env)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))

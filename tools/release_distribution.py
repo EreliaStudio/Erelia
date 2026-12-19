@@ -5,7 +5,7 @@ import sys
 import tarfile
 import zipfile
 
-APPLICATIONS = ("EreliaClient", "EreliaServer", "EreliaContentCreator", "EreliaAccountServer")
+APPLICATIONS = ("EreliaClient", "EreliaServer", "EreliaAccountServer")
 ASSETS = {f"{app}-{suffix}" for app in APPLICATIONS
           for suffix in ("Windows-x64.zip", "Linux-x64.tar.gz")}
 MANIFEST = "PACKAGE-MANIFEST.sha256"

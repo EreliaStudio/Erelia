@@ -28,7 +28,7 @@ Network: World travel is triggered exclusively by entering a registered non-bloc
 
 ## Content Studio
 
-Launch `EreliaContentCreator.exe` or `godot -- --content-studio`. Create or open an external content workspace. The Worlds tab authors reusable World files (ID, name, optional fixed seed, generator, dimensions, biome/prefab and dungeon references). The city interval is a single progression setting at the top of the tab. There is no manual server-floor editor. Seed and floor count remain host configuration fields.
+Launch the normal game client and choose **Content Studio** from the game menu. The Studio opens in an isolated local workspace managed under the user data directory and returns to the game menu when closed. The old standalone `EreliaContentCreator` distribution and external workspace folder browser are removed.
 
 The resolved plan is stored transactionally in SQLite before players connect. Restart restores the exact assigned definitions and flags, even if new templates are added or old ones edited. Changing the policy of an existing automatic server is rejected rather than silently regenerating its worlds; create a new database for a new progression. v0.0.3 saves migrate the unlocked prefix using the matching World IDs; no terrain existed in that release. Keep a backup. Earlier unmerged review configurations are not a supported release format.
 

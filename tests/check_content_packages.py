@@ -81,19 +81,4 @@ for client, server, name in (("client", "server-windows", "EreliaServer.exe"), (
     assert inventory == expected
     for source in expected:
         assert (server_bundle / source).read_bytes() == (BUILD / server / source).read_bytes()
-for directory, exe in (("content-studio", "EreliaContentCreator.exe"), ("content-studio-linux", "EreliaContentCreator")):
-    studio = pack_paths(BUILD / directory / exe)
-    assert "content/worlds/world-1.json" in studio
-    assert "content/worlds/world-4.json" in studio
-    assert "content/dungeons/citadel.json" in studio
-    assert "content/rooms/atrium.json" in studio
-    assert "content/camps/default.json" in studio
-    assert "content/octotiles/room-stone.json" in studio
-    assert "content/voxels/grass-block.json" in studio
-    assert "content/prefabs/cottage.json" in studio
-    assert "content/biomes/forest.json" in studio
-    assert "content/creatures/hero.gltf.txt" in studio
-    assert "content/creatures/hero.json" in studio
-    assert "content/behaviors/monster.json" in studio
-    assert "content/entities/fixtures.json" in studio
 print("CONTENT_PACKAGES_PASSED")
