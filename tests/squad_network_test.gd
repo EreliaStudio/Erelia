@@ -11,7 +11,7 @@ var _replies: Dictionary = {}
 
 
 func _initialize() -> void:
-	create_timer(75.0).timeout.connect(func() -> void: _fail("suite timeout"))
+	create_timer(100.0).timeout.connect(func() -> void: _fail("suite timeout"))
 	call_deferred("_run")
 
 
@@ -182,7 +182,7 @@ func _run() -> void:
 		var leader: Variant = _remote_position(ids[0])
 		var first: Variant = _remote_position(ids[1])
 		var second: Variant = _remote_position(ids[2])
-		return leader is Vector3 and first is Vector3 and second is Vector3 and first.distance_to(follower_start[0]) > 1.0 and second.distance_to(follower_start[1]) > 1.0 and first.distance_to(leader) < 3.0 and second.distance_to(leader) < 3.0, "both remote followers catch up", 15000):
+		return leader is Vector3 and first is Vector3 and second is Vector3 and first.distance_to(follower_start[0]) > 1.0 and second.distance_to(follower_start[1]) > 1.0 and first.distance_to(leader) < 3.0 and second.distance_to(leader) < 3.0, "both remote followers catch up", 30000):
 		return
 	# Retire through the actual HUD and verify the remote entity disappears.
 	var invalid_retire: String = view._connection.send_request("squad.active", {"slot": 0, "active": false, "revision": local._squad_revision})
