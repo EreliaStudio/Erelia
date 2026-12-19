@@ -17,6 +17,7 @@ SESSION_TTL = 8 * 3600
 TICKET_TTL = 30
 MAX_BODY = 8192
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+USERNAME = re.compile(r"[a-z0-9][a-z0-9_-]{2,31}")
 HASH_SLOTS = threading.BoundedSemaphore(2)
 CHALLENGE = re.compile(r"[0-9a-f]{64}")
 PROOF = re.compile(r"[0-9a-f]{64}")
@@ -106,9 +107,16 @@ class Store:
         return {"server_id": server_id, "server_secret": secret}
 
     def authenticate(self, data, register):
-        email = field(data, "email", 254).strip().lower()
+        if "username" in data:
+            identifier = field(data, "username", 32).strip().lower()
+            if not USERNAME.fullmatch(identifier):
+                raise ApiError(400, "invalid_credentials_format")
+        else:
+            identifier = field(data, "email", 254).strip().lower()
+            if not EMAIL.fullmatch(identifier):
+                raise ApiError(400, "invalid_credentials_format")
         password = field(data, "password", 128)
-        if not EMAIL.fullmatch(email) or len(password) < 15:
+        if len(password) < 15:
             raise ApiError(400, "invalid_credentials_format")
         if register:
             salt = secrets.token_bytes(16)
@@ -118,12 +126,12 @@ class Store:
             try:
                 with self.db() as conn:
                     conn.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?)",
-                                 (account, email, salt, hashed, name))
+                                 (account, identifier, salt, hashed, name))
             except sqlite3.IntegrityError:
                 raise ApiError(409, "registration_unavailable") from None
         else:
             with self.db() as conn:
-                row = conn.execute("SELECT * FROM accounts WHERE email=?", (email,)).fetchone()
+                row = conn.execute("SELECT * FROM accounts WHERE email=?", (identifier,)).fetchone()
             calculated = password_hash(password, row["salt"] if row else bytes(16))
             if not row or not hmac.compare_digest(calculated, row["password"]):
                 raise ApiError(401, "invalid_credentials")
@@ -136,7 +144,7 @@ class Store:
             conn.execute("DELETE FROM direct_tickets WHERE expires<=?", (now,))
             conn.execute("INSERT INTO sessions VALUES (?, ?, ?)",
                          (digest(session), account, now + SESSION_TTL))
-        return {"session": session, "name": name, "account_id": account}
+        return {"session": session, "name": name, "account_id": account, "username": identifier}
 
     @staticmethod
     def account(conn, session):
@@ -204,6 +212,11 @@ class Store:
                 conn.execute("DELETE FROM tickets WHERE token=?", (ticket,))
                 return {"account_id": row["account"], "name": row["name"]}
             account = self.account(conn, bearer)
+            if path == "/identity":
+                row = conn.execute("SELECT name, email FROM accounts WHERE id=?", (account,)).fetchone()
+                if not row:
+                    raise ApiError(401, "invalid_session")
+                return {"account_id": account, "name": row["name"], "username": row["email"]}
             if path == "/servers":
                 return {"servers": [dict(row) for row in conn.execute(
                     "SELECT id,name,endpoint,visibility FROM servers WHERE visibility!='private' ORDER BY name LIMIT 200")]}

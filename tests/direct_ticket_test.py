@@ -66,6 +66,27 @@ class DirectTickets(unittest.TestCase):
         with self.assertRaises(accounts.ApiError):
             self.store.dispatch("/direct-ticket", {"challenge": "invalid"}, self.session)
 
+    def test_username_registration_login_and_identity(self):
+        password = "Direct username fixture 2026"
+        registered = self.store.dispatch("/register", {
+            "username": "builder_one", "password": password}, "")
+        self.assertEqual(registered["username"], "builder_one")
+        logged_in = self.store.dispatch("/login", {
+            "username": "builder_one", "password": password}, "")
+        self.assertEqual(logged_in["account_id"], registered["account_id"])
+        identity = self.store.dispatch("/identity", {}, logged_in["session"])
+        self.assertEqual(identity, {
+            "account_id": registered["account_id"],
+            "name": registered["name"],
+            "username": "builder_one",
+        })
+        with self.assertRaises(accounts.ApiError) as error:
+            self.store.dispatch("/login", {"username": "builder_one", "password": "Wrong password 2026"}, "")
+        self.assertEqual(error.exception.status, 401)
+        with self.assertRaises(accounts.ApiError) as error:
+            self.store.dispatch("/register", {"username": "builder_one", "password": password}, "")
+        self.assertEqual(error.exception.status, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

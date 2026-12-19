@@ -11,7 +11,7 @@ static func supported() -> bool:
 
 
 static func _path() -> String:
-	return "user://oidc-" + (Config.oidc_issuer() + "\n" + Config.oidc_client_id() + "\n" + Config.account_url()).sha256_text() + ".dpapi"
+	return "user://account-" + Config.account_url().sha256_text() + ".dpapi"
 
 
 static func forget() -> void:
