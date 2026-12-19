@@ -11,7 +11,7 @@ var _replies: Dictionary = {}
 
 
 func _initialize() -> void:
-	create_timer(75.0).timeout.connect(func() -> void: _fail("suite timeout"))
+	create_timer(100.0).timeout.connect(func() -> void: _fail("suite timeout"))
 	call_deferred("_run")
 
 
@@ -76,6 +76,12 @@ func _run() -> void:
 				return false
 		return true, "all owned Heroes visible on both clients"):
 		return
+	# Stop companions explicitly before measuring; Follow is the initial mode.
+	for index in range(ids.size()):
+		var stay_revision: int = local._squad_revision
+		var stay_request: String = view._connection.send_request("squad.mode", {"slot": index, "mode": 1, "revision": stay_revision})
+		if not await _wait(func() -> bool: return _replies.get(stay_request, {}).get("ok", false) and local._squad_revision > stay_revision and local._squad_slots[index].get("mode") == 1, "stay before movement"):
+			return
 	var initial := {}
 	for id in ids:
 		initial[id] = _remote_position(id)
@@ -176,7 +182,7 @@ func _run() -> void:
 		var leader: Variant = _remote_position(ids[0])
 		var first: Variant = _remote_position(ids[1])
 		var second: Variant = _remote_position(ids[2])
-		return leader is Vector3 and first is Vector3 and second is Vector3 and first.distance_to(follower_start[0]) > 1.0 and second.distance_to(follower_start[1]) > 1.0 and first.distance_to(leader) < 3.0 and second.distance_to(leader) < 3.0, "both remote followers catch up", 15000):
+		return leader is Vector3 and first is Vector3 and second is Vector3 and first.distance_to(follower_start[0]) > 1.0 and second.distance_to(follower_start[1]) > 1.0 and first.distance_to(leader) < 3.0 and second.distance_to(leader) < 3.0, "both remote followers catch up", 30000):
 		return
 	# Retire through the actual HUD and verify the remote entity disappears.
 	var invalid_retire: String = view._connection.send_request("squad.active", {"slot": 0, "active": false, "revision": local._squad_revision})

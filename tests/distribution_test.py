@@ -93,7 +93,7 @@ class DistributionTest(unittest.TestCase):
             self.make_release_archive(missing)
             prepare(root)
             lines = (root / "SHA256SUMS.txt").read_text().splitlines()
-            self.assertEqual(len(lines), 8)
+            self.assertEqual(len(lines), len(ASSETS))
             for line in lines:
                 checksum, name = line.split("  ", 1)
                 self.assertEqual(checksum, hashlib.sha256((root / name).read_bytes()).hexdigest())

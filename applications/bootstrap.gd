@@ -2,14 +2,15 @@ extends Node
 
 const Server = preload("res://applications/server/server.gd")
 const Menu = preload("res://applications/client/account_menu.gd")
+const StudioApp = preload("res://applications/content_studio/studio_app.gd")
 const Config = preload("res://shared/runtime_config.gd")
+
+var _menu: Menu
+var _studio: StudioApp
 
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
-	if OS.has_feature("content_studio") or args.has("--content-studio"):
-		get_tree().change_scene_to_file.call_deferred("res://applications/content_studio/studio.tscn")
-		return
 	var dedicated := OS.has_feature("dedicated_server") or args.has("--server")
 	var error := Config.initialize("server" if dedicated else "client", args)
 	if not error.is_empty():
@@ -51,4 +52,24 @@ func _ready() -> void:
 		if server.start(port, address, local_id, local_state, local_owner, local_control, args.has("--offline-local"), local_auth_owner) != OK:
 			get_tree().quit(1)
 	else:
-		add_child(Menu.new())
+		_menu = Menu.new()
+		_menu.studio_requested.connect(_open_studio)
+		add_child(_menu)
+
+
+func _open_studio() -> void:
+	if _studio != null:
+		return
+	_menu.suspend_for_studio()
+	_studio = StudioApp.new()
+	_studio.closed.connect(_close_studio)
+	add_child(_studio)
+
+
+func _close_studio() -> void:
+	if _studio == null:
+		return
+	remove_child(_studio)
+	_studio.queue_free()
+	_studio = null
+	_menu.resume_from_studio()
