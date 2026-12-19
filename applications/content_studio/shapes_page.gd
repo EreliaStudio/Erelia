@@ -7,6 +7,7 @@ const Dependencies = preload("res://applications/content_studio/dependency_valid
 const References = preload("res://applications/content_studio/asset_references.gd")
 const PageLayout = preload("res://applications/content_studio/studio_page_layout.gd")
 const WorkspaceView = preload("res://applications/content_studio/shape_workspace_view.gd")
+const UvEditor = preload("res://applications/content_studio/shape_uv_editor.gd")
 const StudioPalette = preload("res://applications/client/ui/game_theme.gd")
 
 const DEFAULT_CUBE := "res://content/shapes/cube.json"
@@ -41,6 +42,7 @@ var _inspector_face := Label.new()
 var _inspector_validation := Label.new()
 var _inspector_message := Label.new()
 var _inspector_message_panel := PanelContainer.new()
+var _inspector_scroll := ScrollContainer.new()
 var _preset_select := OptionButton.new()
 var _mode_select := OptionButton.new()
 var _depth_spin := SpinBox.new()
@@ -56,6 +58,22 @@ var _compact_inspector := Button.new()
 var _face_on_button := Button.new()
 
 var _selected_face := -1
+var _selected_faces: Array[int] = []
+var _slots_uv_panel := VBoxContainer.new()
+var _slots_uv_toggle := Button.new()
+var _selected_faces_label := Label.new()
+var _slot_select := OptionButton.new()
+var _assign_slot_button := Button.new()
+var _slot_new_edit := LineEdit.new()
+var _add_slot_button := Button.new()
+var _slot_affected_label := Label.new()
+var _slot_error_label := Label.new()
+var _uv_editor := UvEditor.new()
+var _uv_text_label := Label.new()
+var _orientation_preview := OptionButton.new()
+var _collision_preview := CheckButton.new()
+var _uv_before: Dictionary = {}
+var _uv_editing_index := -1
 var _pending_inset: Dictionary = {}
 var _preview_candidate: Dictionary = {}
 var _confirm_dialog: ConfirmationDialog
@@ -152,13 +170,12 @@ func _build_inspector() -> void:
 	_inspector_panel.name = "ShapeInspector"
 	_inspector_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inspector_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_inspector_panel.add_child(scroll)
+	_inspector_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_inspector_panel.add_child(_inspector_scroll)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 7)
-	scroll.add_child(box)
+	_inspector_scroll.add_child(box)
 	var title := Label.new()
 	title.text = "SHAPE INSPECTOR"
 	title.add_theme_color_override("font_color", StudioPalette.ACTIVE)
@@ -222,6 +239,64 @@ func _build_inspector() -> void:
 	_inspector_message.add_theme_color_override("font_color", StudioPalette.MUTED)
 	_inspector_message_panel.add_child(_inspector_message)
 	box.add_child(_inspector_message_panel)
+	box.add_child(HSeparator.new())
+	_slots_uv_toggle.name = "SlotsUvToggle"
+	_slots_uv_toggle.text = "Slots & UV ▸"
+	_slots_uv_toggle.pressed.connect(func() -> void:
+		_slots_uv_panel.visible = not _slots_uv_panel.visible
+		_slots_uv_toggle.text = "Slots & UV ▾" if _slots_uv_panel.visible else "Slots & UV ▸")
+	box.add_child(_slots_uv_toggle)
+	_slots_uv_panel.name = "SlotsUvPanel"
+	_slots_uv_panel.visible = false
+	_slots_uv_panel.add_theme_constant_override("separation", 6)
+	box.add_child(_slots_uv_panel)
+	_selected_faces_label.name = "SelectedFacesLabel"
+	_selected_faces_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_slots_uv_panel.add_child(_selected_faces_label)
+	_slots_uv_panel.add_child(_caption("Slot assignment"))
+	_slot_select.name = "SlotSelect"
+	_slots_uv_panel.add_child(_slot_select)
+	_assign_slot_button.name = "AssignSlotButton"
+	_assign_slot_button.text = "Assign selected face(s) to slot"
+	_assign_slot_button.pressed.connect(_assign_slot)
+	_slots_uv_panel.add_child(_assign_slot_button)
+	_slot_new_edit.name = "NewSlotInput"
+	_slot_new_edit.placeholder_text = "new slot id"
+	_slots_uv_panel.add_child(_slot_new_edit)
+	_add_slot_button.name = "AddSlotButton"
+	_add_slot_button.text = "Add named slot"
+	_add_slot_button.pressed.connect(_add_slot)
+	_slots_uv_panel.add_child(_add_slot_button)
+	_slot_affected_label.name = "AffectedBlocksLabel"
+	_slot_affected_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_slot_affected_label.add_theme_color_override("font_color", StudioPalette.MUTED)
+	_slots_uv_panel.add_child(_slot_affected_label)
+	_slot_error_label.name = "SlotErrorLabel"
+	_slot_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_slot_error_label.add_theme_color_override("font_color", StudioPalette.DANGER)
+	_slot_error_label.visible = false
+	_slots_uv_panel.add_child(_slot_error_label)
+	_slots_uv_panel.add_child(_caption("Per-face UV (0–1 checkerboard)"))
+	_uv_editor.name = "UvEditor"
+	_uv_editor.drag_started.connect(_on_uv_drag_started)
+	_uv_editor.uv_changed.connect(_on_uv_changed)
+	_uv_editor.drag_finished.connect(_on_uv_drag_finished)
+	_slots_uv_panel.add_child(_uv_editor)
+	_uv_text_label.name = "UvInfoLabel"
+	_uv_text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_uv_text_label.add_theme_color_override("font_color", StudioPalette.MUTED)
+	_slots_uv_panel.add_child(_uv_text_label)
+	_slots_uv_panel.add_child(_caption("Secondary previews"))
+	_orientation_preview.name = "OrientationPreview"
+	for flip in range(2):
+		for turn in range(4):
+			_orientation_preview.add_item("%d°%s" % [turn * 90, " inverted" if flip else ""])
+	_orientation_preview.item_selected.connect(func(_index: int) -> void: _refresh_view())
+	_slots_uv_panel.add_child(_orientation_preview)
+	_collision_preview.name = "CollisionPreview"
+	_collision_preview.text = "Preview collision geometry"
+	_collision_preview.toggled.connect(func(_enabled: bool) -> void: _refresh_view())
+	_slots_uv_panel.add_child(_collision_preview)
 	var hint := Label.new()
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color", StudioPalette.MUTED)
@@ -301,6 +376,7 @@ func open_workspace(path: String) -> void:
 	_selected_id = ""
 	_validation_state = "Validation: not run"
 	_selected_face = -1
+	_selected_faces.clear()
 	_pending_inset = {}
 	_preview_candidate = {}
 	_view.show_shape({})
@@ -396,9 +472,10 @@ func _open_shape(id: String) -> void:
 	_saved_snapshot = _snapshot_text()
 	_validation_state = "Validation: valid"
 	_selected_face = -1
+	_selected_faces.clear()
 	_pending_inset = {}
 	_preview_candidate = {}
-	_view.show_shape(_document.data, -1)
+	_refresh_view()
 	_view.frame_view()
 	_refresh_library_rows()
 	_id_edit.editable = false
@@ -421,9 +498,10 @@ func _new_shape() -> void:
 	_saved_snapshot = ""
 	_validation_state = "Validation: pending"
 	_selected_face = -1
+	_selected_faces.clear()
 	_pending_inset = {}
 	_preview_candidate = {}
-	_view.show_shape(_document.data, -1)
+	_refresh_view()
 	_view.frame_view()
 	_refresh_library_rows()
 	_id_edit.editable = true
@@ -472,9 +550,10 @@ func _request_duplicate_shape() -> void:
 	_saved_snapshot = ""
 	_validation_state = "Validation: pending"
 	_selected_face = -1
+	_selected_faces.clear()
 	_pending_inset = {}
 	_preview_candidate = {}
-	_view.show_shape(_document.data, -1)
+	_refresh_view()
 	_refresh_library_rows()
 	_id_edit.editable = true
 	_id_edit.text = candidate
@@ -538,17 +617,47 @@ func _restore_view_input() -> void:
 
 
 func _on_face_picked(face_index: int) -> void:
+	_select_face(face_index, Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_SHIFT))
+
+
+func _select_face(face_index: int, additive: bool = false) -> void:
 	if face_index < 0:
 		return
-	_selected_face = face_index
+	if additive:
+		if _selected_faces.has(face_index):
+			_selected_faces.erase(face_index)
+		else:
+			_selected_faces.append(face_index)
+	else:
+		_selected_faces = [face_index]
+	_selected_face = _selected_faces.back() if not _selected_faces.is_empty() else -1
 	_pending_inset = {}
 	_preview_candidate = {}
 	_apply_button.disabled = true
-	_face_on_button.disabled = false
-	_view.show_shape(_document.data, _selected_face)
+	_face_on_button.disabled = _selected_face < 0
+	_slot_error_label.visible = false
+	_refresh_view()
 	_preview_label.text = "Face %d selected. Choose a preset and place a polygon." % (face_index + 1)
 	_set_message("Selected face %d." % (face_index + 1))
 	_update_all()
+
+
+func _refresh_view() -> void:
+	if _document.data.is_empty():
+		_view.show_shape({})
+		return
+	var display_data: Dictionary = _document.data
+	var orientation := _orientation_preview.selected
+	var collision_preview := _collision_preview.button_pressed
+	if collision_preview:
+		var collision := Shape.collision(_workspace, _document.data)
+		if collision.has("error"):
+			_show_slot_error(str(collision["error"]))
+		else:
+			display_data = collision["data"]
+	var selected := _selected_face if orientation == 0 and not collision_preview else -1
+	var faces: Array = _selected_faces if selected >= 0 else []
+	_view.show_shape(display_data, selected, _pending_inset if selected >= 0 else {}, orientation, faces)
 
 
 func _place_polygon() -> void:
@@ -566,7 +675,7 @@ func _place_polygon() -> void:
 		return
 	_pending_inset = inset
 	_preview_candidate = {}
-	_view.show_shape(_document.data, _selected_face, _pending_inset)
+	_refresh_view()
 	_preview_extrusion()
 
 
@@ -589,14 +698,14 @@ func _preview_extrusion() -> void:
 	if result.has("error"):
 		_preview_candidate = {}
 		_apply_button.disabled = true
-		_view.show_shape(_document.data, _selected_face, _pending_inset)
+		_refresh_view()
 		_preview_label.text = str(result["error"])
 		_set_message(str(result["error"]))
 		_update_all()
 		return
 	_preview_candidate = result["data"]
 	_apply_button.disabled = false
-	_view.show_shape(_preview_candidate, -1)
+	_view.show_shape(_preview_candidate, -1, {}, _orientation_preview.selected)
 	_preview_label.text = "Preview: %s %s at depth %.2f — Apply commits one undoable operation." % [
 		"Add" if add_mode else "Remove", preset, _depth_spin.value]
 	_set_message(_preview_label.text)
@@ -611,10 +720,11 @@ func _apply_extrusion() -> void:
 	_pending_inset = {}
 	_preview_candidate = {}
 	_selected_face = -1
+	_selected_faces.clear()
 	_face_on_button.disabled = true
 	_apply_button.disabled = true
 	_validation_state = "Validation: pending"
-	_view.show_shape(_document.data, -1)
+	_refresh_view()
 	_preview_label.text = "Extrusion applied. Undo restores the prior geometry in one step."
 	_set_message("Extrusion applied.")
 	_update_all()
@@ -625,7 +735,7 @@ func _cancel_pending() -> void:
 	_pending_inset = {}
 	_preview_candidate = {}
 	_apply_button.disabled = true
-	_view.show_shape(_document.data, _selected_face)
+	_refresh_view()
 	_preview_label.text = "Cancelled. Select a face or place another polygon."
 	_set_message("Extrusion cancelled.")
 	_update_all()
@@ -675,7 +785,164 @@ func _update_all() -> void:
 	if _id_edit != null and _id_edit.text != str(_document.data.get("id", "")):
 		_id_edit.text = str(_document.data.get("id", ""))
 	_refresh_library_rows()
+	_refresh_slots_uv_panel()
 	_layout_overlays()
+
+
+func _affected_voxels() -> Array[String]:
+	var result: Array[String] = []
+	if _workspace.is_empty():
+		return result
+	var shape_reference := "shapes/" + str(_document.data.get("id", "")) + ".json"
+	if not DirAccess.dir_exists_absolute(_workspace.path_join("voxels")):
+		return result
+	var names := DirAccess.get_files_at(_workspace.path_join("voxels"))
+	names.sort()
+	for file in names:
+		if not file.ends_with(".json"):
+			continue
+		var loaded := JsonFile.read(_workspace.path_join("voxels").path_join(file), 0)
+		if loaded.has("error") or not loaded.get("data") is Dictionary:
+			continue
+		if str((loaded["data"] as Dictionary).get("shape", "")) == shape_reference:
+			result.append(file.get_basename())
+	return result
+
+
+func _show_slot_error(message: String) -> void:
+	_slot_error_label.text = message
+	_slot_error_label.visible = true
+	var affected := _affected_voxels()
+	if not affected.is_empty():
+		_slot_affected_label.text = "Affected blocks: " + ", ".join(affected)
+	else:
+		_slot_affected_label.text = "No blocks reference this shape."
+	_set_message(message)
+
+
+func _refresh_slots_uv_panel() -> void:
+	if _slots_uv_panel == null:
+		return
+	if _selected_faces.is_empty():
+		_selected_faces_label.text = "Selected faces: none"
+		_assign_slot_button.disabled = true
+		_uv_editor.set_vertices([])
+		_uv_text_label.text = "Select one or more faces to edit slots and UVs."
+		_slot_select.clear()
+	else:
+		var numbers: Array[String] = []
+		for index in _selected_faces:
+			numbers.append(str(index + 1))
+		_selected_faces_label.text = "Selected faces: " + ", ".join(numbers)
+		_assign_slot_button.disabled = false
+		var polygons: Array = _document.data.get("polygons", [])
+		var primary_slot := ""
+		if _selected_face >= 0 and _selected_face < polygons.size():
+			primary_slot = str((polygons[_selected_face] as Dictionary).get("slot", ""))
+			if _uv_editing_index < 0:
+				_uv_editor.set_vertices((polygons[_selected_face] as Dictionary).get("vertices", []))
+		var slots: Dictionary = _document.data.get("slots", {})
+		_slot_select.clear()
+		var selected := -1
+		for slot in slots:
+			_slot_select.add_item(str(slot))
+			if str(slot) == primary_slot:
+				selected = _slot_select.item_count - 1
+		if selected >= 0:
+			_slot_select.select(selected)
+		_uv_text_label.text = "Face %d: drag numbered UV handles; values stay in 0-1. Matching numbers appear on the 3D face." % (_selected_face + 1)
+	var affected := _affected_voxels()
+	_slot_affected_label.text = ("Affected blocks: " + ", ".join(affected)) if not affected.is_empty() else "No blocks reference this shape."
+
+
+func _assign_slot() -> void:
+	if _selected_faces.is_empty() or _slot_select.selected < 0:
+		_show_slot_error("Select at least one face and a target slot.")
+		return
+	var slot_name := _slot_select.get_item_text(_slot_select.selected)
+	var candidate: Dictionary = _document.data.duplicate(true)
+	for index in _selected_faces:
+		var polygons: Array = candidate.get("polygons", [])
+		if index < 0 or index >= polygons.size():
+			_show_slot_error("Selected face index is no longer valid.")
+			return
+		(polygons[index] as Dictionary)["slot"] = slot_name
+	var error := _validate_candidate(candidate)
+	if not error.is_empty():
+		_show_slot_error("Cannot change slot: " + error)
+		return
+	_document.apply(candidate)
+	_validation_state = "Validation: pending"
+	_slot_error_label.visible = false
+	_refresh_view()
+	_set_message("Assigned %d face(s) to slot %s." % [_selected_faces.size(), slot_name])
+	_update_all()
+	state_changed.emit()
+
+
+func _add_slot() -> void:
+	var slot_name := _slot_new_edit.text.strip_edges()
+	if not JsonFile.valid_id(slot_name):
+		_show_slot_error("Use a valid slot ID.")
+		return
+	var slots: Dictionary = _document.data.get("slots", {})
+	if slots.has(slot_name):
+		_show_slot_error("Slot already exists.")
+		return
+	var affected := _affected_voxels()
+	if not affected.is_empty():
+		_show_slot_error("Adding a slot would invalidate blocks: " + ", ".join(affected))
+		return
+	var candidate: Dictionary = _document.data.duplicate(true)
+	(candidate["slots"] as Dictionary)[slot_name] = 1
+	var error := _validate_candidate(candidate)
+	if not error.is_empty():
+		_show_slot_error("Cannot add slot: " + error)
+		return
+	_document.apply(candidate)
+	_validation_state = "Validation: pending"
+	_slot_new_edit.text = ""
+	_slot_error_label.visible = false
+	_set_message("Added slot " + slot_name + ".")
+	_refresh_view()
+	_update_all()
+	state_changed.emit()
+
+
+func _on_uv_drag_started() -> void:
+	_uv_before = _document.data.duplicate(true)
+
+
+func _on_uv_changed(vertex_index: int, uv: Vector2) -> void:
+	if _selected_face < 0 or _selected_face >= _document.data.get("polygons", []).size():
+		return
+	_uv_editing_index = vertex_index
+	var polygon: Dictionary = _document.data["polygons"][_selected_face]
+	var vertices: Array = polygon.get("vertices", [])
+	if vertex_index < 0 or vertex_index >= vertices.size():
+		return
+	(vertices[vertex_index] as Dictionary)["uv"] = [clampf(uv.x, 0.0, 1.0), clampf(uv.y, 0.0, 1.0)]
+	_validation_state = "Validation: pending"
+	_uv_text_label.text = "Face %d - vertex %d UV = (%.2f, %.2f)" % [_selected_face + 1, vertex_index + 1, uv.x, uv.y]
+	_view.show_shape(_document.data, _selected_face if _orientation_preview.selected == 0 else -1, {}, _orientation_preview.selected, _selected_faces if _orientation_preview.selected == 0 else [])
+	state_changed.emit()
+
+
+func _on_uv_drag_finished(_vertex_index: int) -> void:
+	if _uv_before.is_empty():
+		_uv_editing_index = -1
+		return
+	var current: Dictionary = _document.data.duplicate(true)
+	var previous := _uv_before.duplicate(true)
+	_document.data = previous
+	_document.apply(current)
+	_uv_before = {}
+	_uv_editing_index = -1
+	_validation_state = "Validation: pending"
+	_refresh_view()
+	_set_message("UV edit applied. Undo restores the previous UV.")
+	_update_all()
+	state_changed.emit()
 
 
 func _set_message(message: String) -> void:
@@ -710,12 +977,13 @@ func redo() -> void:
 
 func _after_history() -> void:
 	_selected_face = -1
+	_selected_faces.clear()
 	_pending_inset = {}
 	_preview_candidate = {}
 	_apply_button.disabled = true
 	_face_on_button.disabled = true
 	_validation_state = "Validation: pending"
-	_view.show_shape(_document.data, -1)
+	_refresh_view()
 	_set_message("Shape history updated.")
 	_update_all()
 	state_changed.emit()

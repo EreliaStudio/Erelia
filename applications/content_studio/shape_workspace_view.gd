@@ -10,12 +10,15 @@ var _viewport := SubViewport.new()
 var _camera := Camera3D.new()
 var _models := Node3D.new()
 var _wireframe := MeshInstance3D.new()
-var _face_highlight := MeshInstance3D.new()
+var _face_highlights := Node3D.new()
+var _vertex_labels := Node3D.new()
 var _inset_highlight := MeshInstance3D.new()
 var _gizmo := MeshInstance3D.new()
 var _hint := Label.new()
 var _data: Dictionary = {}
 var _selected_face := -1
+var _selected_faces: Array[int] = []
+var _orientation := 0
 var _inset_points: Array[Vector2] = []
 var _yaw := 0.75
 var _pitch := 0.45
@@ -54,7 +57,8 @@ func _ready() -> void:
 	_viewport.add_child(light)
 	_viewport.add_child(_models)
 	_viewport.add_child(_wireframe)
-	_viewport.add_child(_face_highlight)
+	_viewport.add_child(_face_highlights)
+	_viewport.add_child(_vertex_labels)
 	_viewport.add_child(_inset_highlight)
 	_viewport.add_child(_gizmo)
 	_viewport.add_child(_camera)
@@ -64,7 +68,6 @@ func _ready() -> void:
 	_camera.far = 100.0
 	_wireframe.mesh = _unit_wire_mesh()
 	_wireframe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_face_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_inset_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_gizmo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -112,15 +115,22 @@ func _unit_wire_mesh() -> ImmediateMesh:
 	return mesh
 
 
-func show_shape(data: Dictionary, selected_face: int = -1, inset: Dictionary = {}) -> void:
+func show_shape(data: Dictionary, selected_face: int = -1, inset: Dictionary = {}, orientation: int = 0, selected_faces: Array = []) -> void:
 	_data = data.duplicate(true)
 	_selected_face = selected_face
+	_orientation = orientation
+	_selected_faces.clear()
+	if selected_face >= 0:
+		_selected_faces.append(selected_face)
+	for face in selected_faces:
+		if not _selected_faces.has(int(face)):
+			_selected_faces.append(int(face))
 	_inset_points.clear()
 	for child in _models.get_children():
 		_models.remove_child(child)
 		child.queue_free()
 	if not data.is_empty() and not data.get("polygons", []).is_empty():
-		var mesh := Builder.build(data, "", {}, 0)
+		var mesh := Builder.build(data, "", {}, orientation)
 		var node := MeshInstance3D.new()
 		node.mesh = mesh
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -129,13 +139,32 @@ func show_shape(data: Dictionary, selected_face: int = -1, inset: Dictionary = {
 
 
 func _refresh_overlays(inset: Dictionary = {}) -> void:
-	_face_highlight.mesh = null
+	for child in _face_highlights.get_children():
+		_face_highlights.remove_child(child)
+		child.queue_free()
+	for child in _vertex_labels.get_children():
+		_vertex_labels.remove_child(child)
+		child.queue_free()
 	_inset_highlight.mesh = null
 	_gizmo.mesh = null
-	if _data.is_empty() or _selected_face < 0:
+	if _data.is_empty() or _selected_face < 0 or _orientation != 0:
 		return
 	var scratch := Document.new()
 	scratch.load_data(_data)
+	for face_index in _selected_faces:
+		var highlight_frame := scratch.face_frame(face_index)
+		if highlight_frame.is_empty():
+			continue
+		var face_points: Array[Vector2] = highlight_frame["points"]
+		var face_vertices: Array[Vector3] = []
+		for point in face_points:
+			face_vertices.append(scratch.face_point(highlight_frame, point) - Vector3(0.5, 0.5, 0.5))
+		var highlight_material := _polygon_mesh(face_vertices, highlight_frame["normal"], Color(1.0, 0.82, 0.35, 0.34 if face_index == _selected_face else 0.22))
+		if highlight_material != null:
+			var highlight_node := MeshInstance3D.new()
+			highlight_node.mesh = highlight_material
+			highlight_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_face_highlights.add_child(highlight_node)
 	var frame := scratch.face_frame(_selected_face)
 	if frame.is_empty():
 		return
@@ -144,7 +173,7 @@ func _refresh_overlays(inset: Dictionary = {}) -> void:
 	for point in face_points:
 		face_vertices.append(scratch.face_point(frame, point) - Vector3(0.5, 0.5, 0.5))
 	var normal: Vector3 = frame["normal"]
-	_face_highlight.mesh = _polygon_mesh(face_vertices, normal, Color(1.0, 0.82, 0.35, 0.38))
+	_add_vertex_labels(face_points, face_vertices, normal)
 	if inset.is_empty() or not inset.has("points"):
 		return
 	_inset_points = inset["points"]
@@ -157,6 +186,25 @@ func _refresh_overlays(inset: Dictionary = {}) -> void:
 		center += vertex
 	center /= float(maxi(1, inset_vertices.size()))
 	_gizmo.mesh = _axis_mesh(center + normal * 0.01, center + normal * 0.32, Color("#76dcff"))
+
+
+func _add_vertex_labels(face_points: Array[Vector2], face_vertices: Array[Vector3], normal: Vector3) -> void:
+	var font := ThemeDB.fallback_font
+	if font == null:
+		return
+	for i in range(face_vertices.size()):
+		var label := Label3D.new()
+		label.text = str(i + 1)
+		label.font = font
+		label.font_size = 24
+		label.pixel_size = 0.005
+		label.modulate = Color("#ffe08a")
+		label.outline_modulate = Color("#111820")
+		label.outline_size = 8
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.position = face_vertices[i] + normal * 0.025
+		_vertex_labels.add_child(label)
 
 
 func _polygon_mesh(vertices: Array[Vector3], normal: Vector3, color: Color) -> ArrayMesh:
