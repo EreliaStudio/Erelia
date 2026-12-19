@@ -11,7 +11,7 @@ import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 from verify_distribution import verify
-from release_distribution import ASSETS, prepare
+from release_distribution import ASSETS, INSTALLER, prepare
 
 
 class DistributionTest(unittest.TestCase):
@@ -53,6 +53,14 @@ class DistributionTest(unittest.TestCase):
                         self.assertIn("PACKAGE-MANIFEST.sha256", package.getnames())
 
     def make_release_archive(self, path, corrupt=False):
+        if path.name == INSTALLER:
+            header = bytearray(128)
+            header[:2] = b"MZ"
+            struct.pack_into("<I", header, 60, 64)
+            header[64:68] = b"PE\0\0"
+            payload = bytes(header) + b"\0" * (64 * 1024)
+            path.write_bytes(b"bad" if corrupt else payload)
+            return
         binary = path.name.split("-", 1)[0]
         if path.suffix == ".zip":
             binary += ".exe"
