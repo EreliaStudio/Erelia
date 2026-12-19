@@ -6,7 +6,7 @@ Choose a version and download the archive for your application and operating sys
 
 For local Windows operation, see the [HOWTO guides](docs/how-to/README.md) for copyable startup, restart and diagnostic commands.
 
-See [OIDC account gateway setup](applications/account_server/OIDC.md) for the standalone account service and identity provider. The client signs in through the browser, then offers New Game, Continue Game and Online. Local games start a separate server process with an isolated save. Online provides a configured official endpoint and locally remembered private endpoints. There is no client-side server directory. The World panel shows the current World, the portal chain and local players; physical entry into portal voxels is the only progression travel mechanism. Global chat and commands remain server-wide.
+The standalone Python account service accepts in-game username/password registration and sign-in directly from the client — no browser redirect is required. The client first shows the Erelia home screen, then offers New Game, Continue Game and Online after authentication. Local games start a separate server process with an isolated save. Online provides a configured official endpoint and locally remembered private endpoints. There is no client-side server directory. The World panel shows the current World, the portal chain and local players; physical entry into portal voxels is the only progression travel mechanism. Global chat and commands remain server-wide. The older [OIDC gateway notes](applications/account_server/OIDC.md) are retained for reference only.
 
 ## Tests
 

@@ -1,8 +1,5 @@
 {
   "development": true,
   "account_url": "http://127.0.0.1:8080",
-  "official_server": "ws://127.0.0.1:8765",
-  "oidc_issuer": "http://127.0.0.1:8081/realms/erelia",
-  "oidc_client_id": "erelia-client",
-  "oidc_callback_port": 53682
+  "official_server": "ws://127.0.0.1:8765"
 }

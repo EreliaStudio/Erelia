@@ -35,18 +35,17 @@ embedded Godot packs and archive contents. Packages are not code-signed.
 The shipped configurations are loopback development examples, not public
 hosting endpoints. Before distributing the client archive to remote players,
 configure its extracted `config.json` with the deployed HTTPS account
-endpoint and OIDC issuer, correct client ID and WSS official endpoint.
-Recipients can sign in and use Online / Connect Private to enter the
-host's WSS game address. The game server still uses its existing loopback
-listener behind a secure proxy; follow the existing deployment and TLS
-requirements. Even solo play requires a reachable account authority.
+endpoint and WSS official endpoint. Recipients register or sign in directly
+in-game with a username and password, then use Online / Connect Private to
+enter the host's WSS game address. The game server still uses its existing
+loopback listener behind a secure proxy; follow the existing deployment and
+TLS requirements. Even solo play requires a reachable account authority.
 
-The native Account Server is the Go OIDC gateway. It includes a sample
-configuration and the Keycloak/PostgreSQL deployment files; configure the
-identity provider and confidential client secret before starting it. See
-[OIDC setup](../../applications/account_server/OIDC.md). The optional
-`EreliaAccountServer-Dev-Python` Actions artifact is a separate legacy test
-fixture, not the native account executable or a drop-in replacement for OIDC.
+The direct in-game login flow uses the Python account service (`account_server.py`),
+published as the `EreliaAccountServer-Dev-Python` Actions artifact. The native
+Go `EreliaAccountServer` executable remains the legacy OIDC gateway and is not
+compatible with the direct username/password endpoints; see
+[OIDC setup](../../applications/account_server/OIDC.md) for that reference path.
 
 Do not mix commits or move executables away from their required folders.
 When upgrading, extract into a new directory and preserve personal config
