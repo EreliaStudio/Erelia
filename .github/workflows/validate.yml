@@ -651,14 +651,14 @@ jobs:
           path: build/dist/EreliaServer-Linux-x64.tar.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.publish_packages == true }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         with:
           retention-days: 7
           name: EreliaSetup-Windows-x64
           path: build/dist/EreliaSetup-Windows-x64.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.publish_packages == true }}
+        if: ${{ inputs.publish_packages == true || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         with:
           retention-days: 7
           name: EreliaAccountServerSetup-Windows-x64
