@@ -1,7 +1,11 @@
 # Run Erelia Account Server on Windows
 
-The current account gateway uses Go, Keycloak and PostgreSQL. The old Python
-service is retained only for legacy integration fixtures.
+The Godot client now registers and signs in directly in-game with a username
+and password against the Python account service (`account_server.py`) described
+below. No browser or OIDC redirect is involved in that flow.
+
+The Go gateway using Keycloak and PostgreSQL remains in the repository for the
+legacy OIDC deployment path; it is not used by the direct in-game login flow.
 
 1. Extract the complete Windows gateway ZIP. Stop a running gateway with Ctrl+C.
 2. Run `Unblock-File .\install.ps1`, then `.\install.ps1 -MailMode Smtp`.

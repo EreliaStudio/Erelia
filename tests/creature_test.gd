@@ -130,6 +130,12 @@ func _test() -> void:
 			editor._select_part(i)
 			editor._scale[0].value = 1.25
 			break
+	# Define the socket on ArmL explicitly; the proportion loop above left LegR selected.
+	for i in range(editor._parts.item_count):
+		if editor._parts.get_item_text(i) == "Torso/ArmL":
+			editor._parts.select(i)
+			editor._select_part(i)
+			break
 	editor._socket.text = "test_socket"
 	editor._define_socket()
 	editor._save()

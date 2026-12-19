@@ -1,14 +1,13 @@
 # Download Erelia applications
 
 Open **[GitHub Releases](https://github.com/EreliaStudio/Erelia/releases)**,
-choose a version, and download the matching asset. All four applications are
+choose a version, and download the matching asset. All three applications are
 built for Windows and Linux x86-64 from the same tagged commit.
 
 | Application | Windows ZIP / executable | Linux tarball / executable |
 | --- | --- | --- |
 | Client | EreliaClient-Windows-x64.zip / EreliaClient.exe | EreliaClient-Linux-x64.tar.gz / EreliaClient |
 | Game server | EreliaServer-Windows-x64.zip / EreliaServer.exe | EreliaServer-Linux-x64.tar.gz / EreliaServer |
-| Content Creator | EreliaContentCreator-Windows-x64.zip / EreliaContentCreator.exe | EreliaContentCreator-Linux-x64.tar.gz / EreliaContentCreator |
 | Account Server | EreliaAccountServer-Windows-x64.zip / EreliaAccountServer.exe | EreliaAccountServer-Linux-x64.tar.gz / EreliaAccountServer |
 
 Release assets have no Actions retention deadline; maintainers can remove old
@@ -19,13 +18,13 @@ The Linux client needs a graphical environment; the game server is headless.
 
 Keep the entire distribution together: the client includes the matching
 platform's dedicated server under `server/` for solo play; both have
-role-specific content, configuration and native SQLite libraries. The Content
-Creator includes its sample workspace and native library. It does not need
-a running game server to author content.
+role-specific content, configuration and native SQLite libraries. Content
+Studio is opened from the normal client game menu and does not require a
+running game server.
 
 Every distribution contains `PACKAGE-MANIFEST.sha256`. On Linux, run
 `sha256sum -c PACKAGE-MANIFEST.sha256` from the extracted directory.
-The release also contains `SHA256SUMS.txt` covering all eight archives.
+The release also contains `SHA256SUMS.txt` covering all six archives.
 Verify a downloaded Windows archive with PowerShell
 `Get-FileHash EreliaClient-Windows-x64.zip -Algorithm SHA256` and compare
 against the release checksum. The CI checks binary formats, content manifests,
@@ -36,18 +35,17 @@ embedded Godot packs and archive contents. Packages are not code-signed.
 The shipped configurations are loopback development examples, not public
 hosting endpoints. Before distributing the client archive to remote players,
 configure its extracted `config.json` with the deployed HTTPS account
-endpoint and OIDC issuer, correct client ID and WSS official endpoint.
-Recipients can sign in and use Online / Connect Private to enter the
-host's WSS game address. The game server still uses its existing loopback
-listener behind a secure proxy; follow the existing deployment and TLS
-requirements. Even solo play requires a reachable account authority.
+endpoint and WSS official endpoint. Recipients register or sign in directly
+in-game with a username and password, then use Online / Connect Private to
+enter the host's WSS game address. The game server still uses its existing
+loopback listener behind a secure proxy; follow the existing deployment and
+TLS requirements. Even solo play requires a reachable account authority.
 
-The native Account Server is the Go OIDC gateway. It includes a sample
-configuration and the Keycloak/PostgreSQL deployment files; configure the
-identity provider and confidential client secret before starting it. See
-[OIDC setup](../../applications/account_server/OIDC.md). The optional
-`EreliaAccountServer-Dev-Python` Actions artifact is a separate legacy test
-fixture, not the native account executable or a drop-in replacement for OIDC.
+The direct in-game login flow uses the Python account service (`account_server.py`),
+published as the `EreliaAccountServer-Dev-Python` Actions artifact. The native
+Go `EreliaAccountServer` executable remains the legacy OIDC gateway and is not
+compatible with the direct username/password endpoints; see
+[OIDC setup](../../applications/account_server/OIDC.md) for that reference path.
 
 Do not mix commits or move executables away from their required folders.
 When upgrading, extract into a new directory and preserve personal config
@@ -68,7 +66,7 @@ git push origin refs/tags/v0.0.15-rc.1
 The tagged commit must contain the release workflow. Stable tags use
 `vMAJOR.MINOR.PATCH`; suffixes such as `-rc.1` create prereleases.
 The Publish Erelia release workflow runs the game and account validation
-workflows, builds all eight archives, checks the exact asset set, and
+workflows, builds all six archives, checks the exact asset set, and
 publishes the Release only after both workflows succeed. Existing Releases
 are not overwritten. Check the [Actions page](https://github.com/EreliaStudio/Erelia/actions)
 for failures; an unsuccessful tag run is not a published build.
@@ -79,8 +77,8 @@ Do not retag an already distributed version; publish a new tag instead.
 Open the [Actions page](https://github.com/EreliaStudio/Erelia/actions)
 or the PR Checks tab, select the runs for the same commit, and download
 the named artifacts from the Summary pages (GitHub sign-in is required).
-The game workflow publishes six artifacts and the account workflow
-publishes two. The consolidation PR uploads automatically; manual
-workflow runs can select `publish_packages`. These artifacts expire after
-seven days. Each outer GitHub artifact ZIP contains the corresponding
-release-style ZIP or tar.gz; extract the outer ZIP first.
+The game workflow publishes the client and server archives and the account
+workflow publishes the account-server archives when `publish_packages` is
+selected. These artifacts expire after seven days. Each outer GitHub
+artifact ZIP contains the corresponding release-style ZIP or tar.gz;
+extract the outer ZIP first.

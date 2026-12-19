@@ -180,6 +180,14 @@ jobs:
             build/town-evidence/06-progressive-town-level-2.png
             build/town-evidence/07-town-exit-*.png
           if-no-files-found: warn
+      - name: Test in-game studio shell and workspace lifecycle
+        run: python3 tests/run_studio_shell.py "$GODOT"
+      - name: Test in-game prefabs creative workspace
+        run: python3 tests/run_prefab_workspace.py "$GODOT"
+      - name: Test in-game shapes creative workspace
+        run: python3 tests/run_shapes_workspace.py "$GODOT"
+      - name: Test in-game shapes slots and UV authoring
+        run: python3 tests/run_shapes_uv.py "$GODOT"
       - name: Test studio catalog authoring
         run: python3 tests/run_studio.py "$GODOT"
       - name: Validate consolidated content editors and server bindings
@@ -564,18 +572,11 @@ jobs:
       - name: Export applications
         run: |
           set -euo pipefail
-          mkdir -p build/client build/client-linux build/server-windows build/server-linux build/content-studio build/content-studio-linux
+          mkdir -p build/client build/client-linux build/server-windows build/server-linux
           "$GODOT" --headless --export-release "Windows Client" build/client/EreliaClient.exe
           "$GODOT" --headless --export-release "Linux Client" build/client-linux/EreliaClient
           "$GODOT" --headless --export-release "Windows Server" build/server-windows/EreliaServer.exe
           "$GODOT" --headless --export-release "Linux Server" build/server-linux/EreliaServer
-          "$GODOT" --headless --export-release "Windows Content Creator" build/content-studio/EreliaContentCreator.exe
-          "$GODOT" --headless --export-release "Linux Content Creator" build/content-studio-linux/EreliaContentCreator
-          workspace=$(mktemp -d)
-          trap 'rm -rf "$workspace"' EXIT
-          timeout 90s build/content-studio-linux/EreliaContentCreator --headless -- --studio-smoke-workspace="$workspace" 2>&1 | tee exported-studio.log
-          grep -q STUDIO_EXPORTED_SMOKE_PASSED exported-studio.log
-          if grep -E "SCRIPT ERROR|Parse Error" exported-studio.log; then exit 1; fi
       - name: Assemble and verify role-specific installed content
         run: |
           python3 tools/package_content.py
@@ -587,7 +588,7 @@ jobs:
           set -euo pipefail
           timeout 30s build/client-linux/EreliaClient --headless --quit-after 60 2>&1 | tee installed-client.log
           if grep -E "SCRIPT ERROR|Parse Error|ERROR:" installed-client.log; then exit 1; fi
-      - name: Verify the six distribution inventories and platform archives
+      - name: Verify the four distribution inventories and platform archives
         run: |
           set -euo pipefail
           python3 tests/distribution_test.py
@@ -595,8 +596,6 @@ jobs:
           python3 tools/verify_distribution.py build/client-linux EreliaClient linux --archive build/dist/EreliaClient-Linux-x64.tar.gz
           python3 tools/verify_distribution.py build/server-windows EreliaServer windows --archive build/dist/EreliaServer-Windows-x64.zip
           python3 tools/verify_distribution.py build/server-linux EreliaServer linux --archive build/dist/EreliaServer-Linux-x64.tar.gz
-          python3 tools/verify_distribution.py build/content-studio EreliaContentCreator windows --archive build/dist/EreliaContentCreator-Windows-x64.zip
-          python3 tools/verify_distribution.py build/content-studio-linux EreliaContentCreator linux --archive build/dist/EreliaContentCreator-Linux-x64.tar.gz
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
@@ -625,20 +624,7 @@ jobs:
           name: EreliaServer-Linux-x64
           path: build/dist/EreliaServer-Linux-x64.tar.gz
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
-        with:
-          retention-days: 7
-          name: EreliaContentCreator-Windows-x64
-          path: build/dist/EreliaContentCreator-Windows-x64.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: ${{ (github.event_name == 'pull_request' && github.head_ref == 'dev/content-creator-consolidation') || inputs.publish_packages == true }}
-        with:
-          retention-days: 7
-          name: EreliaContentCreator-Linux-x64
-          path: build/dist/EreliaContentCreator-Linux-x64.tar.gz
-          if-no-files-found: error
+
   windows-installed-smoke:
     name: Native Windows application smoke tests
     needs: package
@@ -656,7 +642,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($app in @('EreliaClient', 'EreliaServer', 'EreliaContentCreator')) {
+          foreach ($app in @('EreliaClient', 'EreliaServer')) {
             Expand-Archive -LiteralPath "archives/$app-Windows-x64.zip" -DestinationPath "installed/$app"
           }
       - name: Run native executables and verify persisted workspace and database
