@@ -554,6 +554,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
       - uses: ./.github/actions/setup-godot
         with:
           install-templates: 'true'
@@ -596,6 +600,26 @@ jobs:
           python3 tools/verify_distribution.py build/client-linux EreliaClient linux --archive build/dist/EreliaClient-Linux-x64.tar.gz
           python3 tools/verify_distribution.py build/server-windows EreliaServer windows --archive build/dist/EreliaServer-Windows-x64.zip
           python3 tools/verify_distribution.py build/server-linux EreliaServer linux --archive build/dist/EreliaServer-Linux-x64.tar.gz
+      - name: Test and build the direct account server
+        run: |
+          set -euo pipefail
+          (cd applications/account_server/direct && go test ./...)
+          mkdir -p build/account-server-direct
+          (cd applications/account_server/direct && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o ../../../build/account-server-direct/EreliaAccountServer.exe .)
+      - name: Install NSIS
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis
+      - name: Test the installer builder and build the Windows installer
+        run: |
+          set -euo pipefail
+          python3 tests/installer_test.py
+          python3 tools/build_installer.py
+          python3 - <<'PY'
+          import pathlib
+          path = pathlib.Path("build/dist/EreliaSetup-Windows-x64.exe")
+          assert path.is_file() and path.stat().st_size > 64 * 1024
+          assert path.read_bytes()[:2] == b"MZ"
+          print("WINDOWS_INSTALLER_BUILT", path, path.stat().st_size)
+          PY
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.publish_packages == true || (github.event_name == 'pull_request' && (github.head_ref == 'dev/windows-auth-installer' || github.head_ref == 'dev/content-creator-consolidation')) }}
         with:
@@ -624,6 +648,13 @@ jobs:
           name: EreliaServer-Linux-x64
           path: build/dist/EreliaServer-Linux-x64.tar.gz
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.publish_packages == true }}
+        with:
+          retention-days: 7
+          name: EreliaSetup-Windows-x64
+          path: build/dist/EreliaSetup-Windows-x64.exe
+          if-no-files-found: error
 
   windows-installed-smoke:
     name: Native Windows application smoke tests
@@ -645,6 +676,33 @@ jobs:
           foreach ($app in @('EreliaClient', 'EreliaServer')) {
             Expand-Archive -LiteralPath "archives/$app-Windows-x64.zip" -DestinationPath "installed/$app"
           }
+      - name: Test the Windows installer silently
+        if: ${{ inputs.publish_packages == true }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path 'archives/EreliaSetup-Windows-x64.exe').Path
+          $target = Join-Path $env:RUNNER_TEMP 'EreliaInstalled'
+          $process = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$target") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
+          foreach ($relative in @('Client\EreliaClient.exe', 'Server\EreliaServer.exe', 'AccountServer\EreliaAccountServer.exe')) {
+            if (-not (Test-Path (Join-Path $target $relative))) { throw "Installer did not install $relative" }
+          }
+          $account = Join-Path $target 'AccountServer\EreliaAccountServer.exe'
+          $accountProcess = Start-Process -FilePath $account -ArgumentList @('--listen', '127.0.0.1:18080', '--data', (Join-Path $env:RUNNER_TEMP 'erelia-installer-accounts.json')) -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:18080/healthz' -TimeoutSec 1
+                if ($health.status -eq 'ok') { $ready = $true; break }
+              } catch { Start-Sleep -Milliseconds 200 }
+            }
+            if (-not $ready) { throw 'Installed account server did not become ready' }
+          } finally {
+            if (-not $accountProcess.HasExited) { Stop-Process -Id $accountProcess.Id -Force }
+          }
+          if (-not (Test-Path (Join-Path $target 'Uninstall.exe'))) { throw 'Uninstaller missing' }
       - name: Run native executables and verify persisted workspace and database
         run: python tests/native_distribution_smoke.py installed
   # Assembly and coastal tests also verify Studio/server generation parity.

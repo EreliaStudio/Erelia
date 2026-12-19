@@ -8,7 +8,21 @@ import zipfile
 APPLICATIONS = ("EreliaClient", "EreliaServer", "EreliaAccountServer")
 ASSETS = {f"{app}-{suffix}" for app in APPLICATIONS
           for suffix in ("Windows-x64.zip", "Linux-x64.tar.gz")}
+INSTALLER = "EreliaSetup-Windows-x64.exe"
+ASSETS.add(INSTALLER)
 MANIFEST = "PACKAGE-MANIFEST.sha256"
+
+
+def verify_installer(path):
+    if not path.is_file() or path.is_symlink() or path.stat().st_size < 64 * 1024:
+        raise ValueError(f"Invalid installer asset: {path.name}")
+    with path.open("rb") as stream:
+        header = stream.read(64)
+        if len(header) < 64 or header[:2] != b"MZ":
+            raise ValueError(f"Installer is not a PE executable: {path.name}")
+        stream.seek(int.from_bytes(header[60:64], "little"))
+        if stream.read(4) != b"PE\0\0":
+            raise ValueError(f"Installer PE header missing: {path.name}")
 
 
 def verify_inventory(names, open_member, binary):
@@ -54,7 +68,10 @@ def prepare(root):
         path = root / name
         if not path.is_file() or path.is_symlink() or not path.stat().st_size:
             raise ValueError(f"Invalid release asset: {name}")
-        verify_archive(path)
+        if name == INSTALLER:
+            verify_installer(path)
+        else:
+            verify_archive(path)
         with path.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
         lines.append(f"{checksum}  {name}\n")
