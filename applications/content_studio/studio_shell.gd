@@ -202,6 +202,8 @@ func register_page(page: StudioPage) -> void:
 		_page_host.add_child(page)
 	page.state_changed.connect(_refresh_state)
 	page.status_changed.connect(set_status)
+	page.modal_requested.connect(show_modal)
+	page.modal_close_requested.connect(close_modal)
 	if not _current_path.is_empty():
 		page.open_workspace(_current_path)
 	_rebuild_nav()
@@ -296,7 +298,9 @@ func has_modal() -> bool:
 
 
 func is_compact() -> bool:
-	return size.x < 1280.0
+	var window := get_window()
+	var width := float(window.size.x) if window != null else size.x
+	return width < 1280.0
 
 
 func is_dirty() -> bool:

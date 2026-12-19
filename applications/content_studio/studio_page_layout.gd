@@ -28,6 +28,13 @@ func _init() -> void:
 	resized.connect(_on_resized)
 
 
+func _ready() -> void:
+	var window := get_window()
+	if window != null and not window.size_changed.is_connected(_on_resized):
+		window.size_changed.connect(_on_resized)
+	_on_resized()
+
+
 func configure(library: Control, workspace: Control, inspector: Control, strip: Control = null) -> void:
 	_library = library
 	_workspace = workspace
@@ -86,7 +93,9 @@ func set_input_enabled(enabled: bool) -> void:
 
 func _on_resized() -> void:
 	if _compact_override < 0:
-		_compact = size.x < COMPACT_WIDTH
+		var window := get_window()
+		var width := float(window.size.x) if window != null else size.x
+		_compact = width < COMPACT_WIDTH
 	_apply_layout()
 
 

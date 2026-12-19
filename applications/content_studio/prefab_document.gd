@@ -10,15 +10,54 @@ var size := Vector3i(8, 8, 8)
 var anchor := Vector3i.ZERO
 var cells: Dictionary = {}
 var markers: Dictionary = {}
+# Loaded prefabs are bounded in local coordinates. A new signed workspace
+# draft has no bounds until it is captured as a v1 prefab.
+var bounded := true
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 
 
 func load_data(data: Dictionary) -> void:
 	id = data["id"]
+	bounded = true
 	_restore(data)
 	_undo.clear()
 	_redo.clear()
+
+
+func load_draft(draft_id: String = "new-prefab") -> void:
+	id = draft_id
+	size = Vector3i.ZERO
+	anchor = Vector3i.ZERO
+	cells.clear()
+	markers.clear()
+	bounded = false
+	_undo.clear()
+	_redo.clear()
+
+
+func can_undo() -> bool:
+	return not _undo.is_empty()
+
+
+func can_redo() -> bool:
+	return not _redo.is_empty()
+
+
+func cell_count() -> int:
+	return cells.size()
+
+
+func marker_count() -> int:
+	return markers.size()
+
+
+func is_bounded() -> bool:
+	return bounded
+
+
+func _in_bounds(point: Vector3i) -> bool:
+	return not bounded or Prefab.in_bounds(point, size)
 
 
 func snapshot(sorted: bool = true) -> Dictionary:
@@ -82,7 +121,7 @@ func _apply(change: Dictionary, side: String) -> void:
 
 
 func put(point: Vector3i, voxel: String, orientation: int) -> bool:
-	if not Prefab.in_bounds(point, size) or orientation < 0 or orientation > 7:
+	if not _in_bounds(point) or orientation < 0 or orientation > 7:
 		return false
 	var cell := {"voxel": voxel, "orientation": 0 if voxel == Prefab.AIR else orientation}
 	var previous: Variant = cells.get(point)
@@ -106,7 +145,7 @@ func erase(point: Vector3i) -> bool:
 # Inclusive corners, independent of selection direction. One undo entry per
 # operation; erase removes the sparse entry, whereas AIR explicitly carves.
 func edit_volume(first: Vector3i, last: Vector3i, voxel: String, orientation: int, remove: bool) -> String:
-	if not Prefab.in_bounds(first, size) or not Prefab.in_bounds(last, size):
+	if bounded and (not Prefab.in_bounds(first, size) or not Prefab.in_bounds(last, size)):
 		return "Both brush corners must be inside the prefab."
 	if not remove and (voxel.is_empty() or orientation < 0 or orientation > 7):
 		return "Select a voxel and a valid orientation."

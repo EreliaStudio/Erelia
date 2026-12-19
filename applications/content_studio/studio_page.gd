@@ -2,6 +2,8 @@ extends Control
 
 signal state_changed
 signal status_changed(message: String)
+signal modal_requested(modal: Control)
+signal modal_close_requested
 
 
 func page_id() -> String:
