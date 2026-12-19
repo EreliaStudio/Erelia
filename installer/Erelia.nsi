@@ -1,11 +1,11 @@
-; Erelia Windows installer (NSIS 3). Built by tools/build_installer.py.
+; Erelia Windows game installer (NSIS 3). Built by tools/build_installer.py.
 Unicode true
 
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
 !ifndef SOURCE_DIR
-  !define SOURCE_DIR "build/installer-stage"
+  !define SOURCE_DIR "build/installer-game"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "build/dist/EreliaSetup-Windows-x64.exe"
@@ -28,7 +28,6 @@ UninstPage instfiles
 
 Section "Erelia" SecErelia
   SetOutPath "$INSTDIR"
-
   CreateDirectory "$SMPROGRAMS\Erelia"
 
   ; --- Erelia client and its bundled local server ---
@@ -42,11 +41,6 @@ Section "Erelia" SecErelia
   File /r "${SOURCE_DIR}/server/*"
   CreateShortCut "$SMPROGRAMS\Erelia\Erelia Server.lnk" "$INSTDIR\Server\EreliaServer.exe" "--headless -- --port=8765 --bind=127.0.0.1" "$INSTDIR\Server\EreliaServer.exe" 0
 
-  ; --- Direct account server used by the in-game username/password flow ---
-  SetOutPath "$INSTDIR\AccountServer"
-  File /r "${SOURCE_DIR}/account/*"
-  CreateShortCut "$SMPROGRAMS\Erelia\Erelia Account Server.lnk" "$INSTDIR\AccountServer\EreliaAccountServer.exe" "" "$INSTDIR\AccountServer\EreliaAccountServer.exe" 0
-
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\Erelia\Uninstall Erelia.lnk" "$INSTDIR\Uninstall.exe"
 
@@ -59,15 +53,12 @@ Section "Erelia" SecErelia
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Erelia" "DisplayIcon" "$INSTDIR\Client\EreliaClient.exe"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Erelia" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Erelia" "NoRepair" 1
-
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
   Delete "$DESKTOP\Erelia.lnk"
   Delete "$SMPROGRAMS\Erelia\Erelia.lnk"
   Delete "$SMPROGRAMS\Erelia\Erelia Server.lnk"
-  Delete "$SMPROGRAMS\Erelia\Erelia Account Server.lnk"
   Delete "$SMPROGRAMS\Erelia\Uninstall Erelia.lnk"
   RMDir "$SMPROGRAMS\Erelia"
 
