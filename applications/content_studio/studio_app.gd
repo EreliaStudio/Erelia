@@ -4,6 +4,7 @@ const StudioWorkspace = preload("res://applications/content_studio/studio_worksp
 const StudioShell = preload("res://applications/content_studio/studio_shell.gd")
 const StudioPage = preload("res://applications/content_studio/studio_page.gd")
 const PrefabsPage = preload("res://applications/content_studio/prefabs_page.gd")
+const ShapesPage = preload("res://applications/content_studio/shapes_page.gd")
 const StudioPalette = preload("res://applications/client/ui/game_theme.gd")
 
 signal closed
@@ -37,6 +38,7 @@ func _ready() -> void:
 	_shell.close_requested.connect(_finish_close)
 	_shell.configure(_store.list(), "")
 	_shell.register_page(PrefabsPage.new())
+	_shell.register_page(ShapesPage.new())
 	for page in _pending_pages:
 		_shell.register_page(page)
 	_pending_pages.clear()
