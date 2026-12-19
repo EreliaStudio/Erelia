@@ -76,6 +76,12 @@ func _run() -> void:
 				return false
 		return true, "all owned Heroes visible on both clients"):
 		return
+	# Stop companions explicitly before measuring; Follow is the initial mode.
+	for index in range(ids.size()):
+		var stay_revision: int = local._squad_revision
+		var stay_request: String = view._connection.send_request("squad.mode", {"slot": index, "mode": 1, "revision": stay_revision})
+		if not await _wait(func() -> bool: return _replies.get(stay_request, {}).get("ok", false) and local._squad_revision > stay_revision and local._squad_slots[index].get("mode") == 1, "stay before movement"):
+			return
 	var initial := {}
 	for id in ids:
 		initial[id] = _remote_position(id)
